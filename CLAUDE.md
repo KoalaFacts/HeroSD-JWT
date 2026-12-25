@@ -35,7 +35,8 @@ Run benchmarks (BenchmarkDotNet — requires Release):
 dotnet run -c Release --project benchmarks/HeroSdJwt.Benchmarks -- --filter '*'
 ```
 
-### Build settings that bite (defined in `Directory.Build.props`)
+### Build settings that bite (defined in `Directory.Build.props` / `Directory.Packages.props`)
+- **Central Package Management + Transitive Pinning** is enabled in `Directory.Packages.props` (`ManagePackageVersionsCentrally=true`, `CentralPackageTransitivePinningEnabled=true`, `CentralPackageVersionOverrideEnabled=false`). Manage all NuGet versions (and transitive pins) in `Directory.Packages.props`, omit `Version` on `<PackageReference>`, and regenerate locks with `dotnet restore --force-evaluate`.
 - **`TreatWarningsAsErrors=true`** and **`EnforceCodeStyleInBuild=true`** for `src/` — analyzer warnings and `.editorconfig` style violations fail the build. (Relaxed for `*.Tests`/`*.Benchmarks` projects.)
 - **`RestoreLockedMode=true`** with `packages.lock.json` in every project. If you add/upgrade a `PackageReference`, a normal `restore` fails; regenerate locks with `dotnet restore --force-evaluate`.
 - **`Nullable`** and **`ImplicitUsings`** are enabled. Target frameworks come from `$(SupportedTargetFrameworks)` in `Directory.Build.props` — change versions there, not in individual `.csproj` files.
