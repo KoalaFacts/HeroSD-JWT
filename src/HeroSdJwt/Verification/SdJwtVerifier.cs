@@ -502,6 +502,15 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 return new VerificationResult(errors, string.Join("; ", errorDetails));
             }
 
+            // RFC 9901 §4.3 / §9.10: prevent cross-JWT substitution of a holder
+            // KB-JWT into the issuer-signed SD-JWT verification path.
+            if (IsKeyBindingJwtType(header))
+            {
+                errors.Add(ErrorCode.InvalidInput);
+                errorDetails.Add("Key binding JWT cannot be verified as an issuer-signed SD-JWT");
+                return new VerificationResult(errors, string.Join("; ", errorDetails));
+            }
+
             // Refuse JOSE algorithm confusion before invoking an application
             // resolver: a bad algorithm must not trigger remote key lookups.
             if (!header.TryGetProperty("alg", out var algElement) ||
@@ -774,6 +783,16 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 return new VerificationResult(errors, string.Join("; ", errorDetails));
             }
 
+            // Match resolver preflight: reject non-canonical compact payloads before
+            // invoking cryptographic verification so they report InvalidInput rather
+            // than being misclassified as InvalidSignature.
+            if (!SignatureValidator.HasCanonicalBase64UrlEncoding(jwtParts[1]))
+            {
+                errors.Add(ErrorCode.InvalidInput);
+                errorDetails.Add("JWT payload has invalid base64url encoding");
+                return new VerificationResult(errors, string.Join("; ", errorDetails));
+            }
+
             // Parse JWT header for algorithm and kid extraction
             JsonElement header;
             try
@@ -793,6 +812,15 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             {
                 errors.Add(ErrorCode.InvalidInput);
                 errorDetails.Add("JWT protected header has invalid or unsupported parameters");
+                return new VerificationResult(errors, string.Join("; ", errorDetails));
+            }
+
+            // RFC 9901 §4.3 / §9.10: prevent cross-JWT substitution of a holder
+            // KB-JWT into the issuer-signed SD-JWT verification path.
+            if (IsKeyBindingJwtType(header))
+            {
+                errors.Add(ErrorCode.InvalidInput);
+                errorDetails.Add("Key binding JWT cannot be verified as an issuer-signed SD-JWT");
                 return new VerificationResult(errors, string.Join("; ", errorDetails));
             }
 
@@ -994,6 +1022,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             // Collect all _sd array digests from both the JWT payload AND disclosure values
             // This supports nested selective disclosure per SD-JWT spec
             var expectedDigests = new List<Digest>();
+            var objectDigests = new List<Digest>();
             var arrayDigests = new List<Digest>();
             var seenDigests = new HashSet<string>(StringComparer.Ordinal);
             var nonArrayDisclosures = new List<string>();
@@ -1005,7 +1034,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             try
             {
                 payloadDigestsValid = CollectAllSdDigests(
-                    payload, expectedDigests, arrayDigests, algorithm, seenDigests, allowTopLevelSdAlg: true);
+                    payload, expectedDigests, objectDigests, arrayDigests, algorithm, seenDigests, allowTopLevelSdAlg: true);
             }
             catch (ArgumentException)
             {
@@ -1038,7 +1067,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                             nonArrayDisclosures.Remove(disclosure);
                             arrayDisclosures.Add(disclosure);
                         }
-                        if (!CollectAllSdDigests(value, expectedDigests, arrayDigests, algorithm, seenDigests))
+                        if (!CollectAllSdDigests(value, expectedDigests, objectDigests, arrayDigests, algorithm, seenDigests))
                         {
                             errors.Add(ErrorCode.InvalidInput);
                             return new VerificationResult(errors, "Invalid or repeated SD-JWT disclosure digest reference");
@@ -1067,8 +1096,12 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             // callers. A failed validator must always reject the presentation.
             try
             {
-                if (nonArrayDisclosures.Any(disclosure => arrayDigests.Any(digest =>
-                    _digestValidator.ValidateDigest(disclosure, digest, algorithm))))
+                var arrayPlaceholderMismatch = _digestValidator is DigestValidator builtInForArray
+                    && _digestValidator.GetType() == typeof(DigestValidator)
+                    ? builtInForArray.ContainsAnyMatchingDigest(nonArrayDisclosures, arrayDigests, algorithm)
+                    : nonArrayDisclosures.Any(disclosure => arrayDigests.Any(digest =>
+                        _digestValidator.ValidateDigest(disclosure, digest, algorithm)));
+                if (arrayPlaceholderMismatch)
                 {
                     errors.Add(ErrorCode.InvalidInput);
                     return new VerificationResult(errors, "Array placeholders require two-element disclosures");
@@ -1076,9 +1109,12 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
 
                 // A two-element Disclosure is valid only for an array placeholder.
                 // A matching object _sd digest cannot turn it into a claim value.
-                if (arrayDisclosures.Any(disclosure => expectedDigests.Any(digest =>
-                    !arrayDigests.Any(arrayDigest => arrayDigest.Value == digest.Value) &&
-                    _digestValidator.ValidateDigest(disclosure, digest, algorithm))))
+                var objectDigestMismatch = _digestValidator is DigestValidator builtInForObject
+                    && _digestValidator.GetType() == typeof(DigestValidator)
+                    ? builtInForObject.ContainsAnyMatchingDigest(arrayDisclosures, objectDigests, algorithm)
+                    : arrayDisclosures.Any(disclosure => objectDigests.Any(digest =>
+                        _digestValidator.ValidateDigest(disclosure, digest, algorithm)));
+                if (objectDigestMismatch)
                 {
                     errors.Add(ErrorCode.InvalidInput);
                     return new VerificationResult(errors, "Object disclosure digests require three-element disclosures");
@@ -1494,7 +1530,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
     /// Unpresented digest references (including decoys) must have the same
     /// encoded width and alphabet as a real digest for the selected hash.
     /// </summary>
-    private static bool HasCanonicalDigestEncoding(string? digest, HashAlgorithm algorithm)
+    internal static bool HasCanonicalDigestEncoding(string? digest, HashAlgorithm algorithm)
     {
         var expectedLength = algorithm switch
         {
@@ -1544,9 +1580,41 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
     /// Recursively collects all _sd array digests from a JSON element.
     /// This supports nested selective disclosure structures per SD-JWT spec.
     /// </summary>
+    private static bool IsKeyBindingJwtType(JsonElement header)
+    {
+        if (!header.TryGetProperty("typ", out var typElement) ||
+            typElement.ValueKind != JsonValueKind.String)
+        {
+            return false;
+        }
+
+        if (!TryGetString(typElement, out var typ) || string.IsNullOrEmpty(typ))
+        {
+            return false;
+        }
+
+        return typ.Equals("kb+jwt", StringComparison.OrdinalIgnoreCase) ||
+            typ.Equals("application/kb+jwt", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool TryGetString(JsonElement element, out string? value)
+    {
+        try
+        {
+            value = element.GetString();
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            value = null;
+            return false;
+        }
+    }
+
     private static bool CollectAllSdDigests(
         JsonElement element,
         List<Digest> digests,
+        List<Digest> objectDigests,
         List<Digest> arrayDigests,
         HashAlgorithm algorithm,
         HashSet<string> seenDigests,
@@ -1590,13 +1658,17 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                             return false;
                         }
 
-                        var digest = digestValue.GetString();
-                        if (digest == null || !HasCanonicalDigestEncoding(digest, algorithm) || !seenDigests.Add(digest))
+                        if (!TryGetString(digestValue, out var digest) ||
+                            digest == null ||
+                            !HasCanonicalDigestEncoding(digest, algorithm) ||
+                            !seenDigests.Add(digest))
                         {
                             return false;
                         }
 
-                        digests.Add(new Digest(digest, algorithm));
+                        var parsedDigest = new Digest(digest, algorithm);
+                        digests.Add(parsedDigest);
+                        objectDigests.Add(parsedDigest);
                     }
                 }
                 else if (property.Name == "_sd_alg")
@@ -1618,7 +1690,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 else
                 {
                     // Recursively search nested objects and arrays (increment depth)
-                    if (!CollectAllSdDigests(property.Value, digests, arrayDigests, algorithm, seenDigests, depth + 1))
+                    if (!CollectAllSdDigests(property.Value, digests, objectDigests, arrayDigests, algorithm, seenDigests, depth + 1))
                     {
                         return false;
                     }
@@ -1635,11 +1707,13 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 {
                     if (item.EnumerateObject().Count() != 1 ||
                         arrayDigest.ValueKind != JsonValueKind.String ||
-                        !HasCanonicalDigestEncoding(arrayDigest.GetString(), algorithm))
+                        !TryGetString(arrayDigest, out var digestValue) ||
+                        digestValue == null ||
+                        !HasCanonicalDigestEncoding(digestValue, algorithm))
                     {
                         return false;
                     }
-                    var digestValue = arrayDigest.GetString()!;
+
                     if (!seenDigests.Add(digestValue))
                     {
                         return false;
@@ -1654,7 +1728,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                     continue;
                 }
 
-                if (!CollectAllSdDigests(item, digests, arrayDigests, algorithm, seenDigests, depth + 1))
+                if (!CollectAllSdDigests(item, digests, objectDigests, arrayDigests, algorithm, seenDigests, depth + 1))
                 {
                     return false;
                 }

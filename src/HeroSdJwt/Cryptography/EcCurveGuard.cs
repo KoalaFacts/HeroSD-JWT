@@ -10,9 +10,13 @@ internal static class EcCurveGuard
     {
         try
         {
+            var curve = key.ExportParameters(false).Curve;
             return key.KeySize == 256 &&
-                string.Equals(key.ExportParameters(false).Curve.Oid.Value,
-                    ECCurve.NamedCurves.nistP256.Oid.Value, StringComparison.Ordinal);
+                curve.IsNamed &&
+                string.Equals(
+                    curve.Oid?.Value,
+                    ECCurve.NamedCurves.nistP256.Oid?.Value ?? "1.2.840.10045.3.1.7",
+                    StringComparison.Ordinal);
         }
         catch (CryptographicException)
         {
