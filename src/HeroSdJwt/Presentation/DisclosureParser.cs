@@ -45,6 +45,16 @@ public class DisclosureParser : IDisclosureParser
             throw new MalformedDisclosureException("Disclosure contains invalid base64url or UTF-8 encoding", ex);
         }
 
+        // Reject non-canonical base64url (e.g., nonzero unused trailing bits)
+        // after decoding so malformed alphabet/padding/empty inputs retain
+        // their existing inner-exception contracts.
+        if (base64UrlDisclosure.Length > 0 &&
+            !Verification.SignatureValidator.HasCanonicalBase64UrlEncoding(base64UrlDisclosure))
+        {
+            throw new MalformedDisclosureException(
+                "Disclosure contains non-canonical base64url encoding.");
+        }
+
         // Parse JSON array
         using var document = ParseJsonDocument(json);
         var jsonArray = document.RootElement;

@@ -142,4 +142,48 @@ public class DigestValidator(IDigestCalculator digestCalculator) : IDigestValida
 
         return true;
     }
+
+    internal bool ContainsAnyMatchingDigest(
+        IReadOnlyList<string> disclosures,
+        IReadOnlyList<Digest> targetDigests,
+        HashAlgorithm algorithm)
+    {
+        if (disclosures.Count == 0 || targetDigests.Count == 0)
+        {
+            return false;
+        }
+
+        HashSet<Digest>? lookup = null;
+        if (targetDigests.Count >= 8)
+        {
+            lookup = [.. targetDigests];
+        }
+
+        foreach (var disclosure in disclosures)
+        {
+            var computedDigest = new Digest(
+                _digestCalculator.ComputeDigest(disclosure, algorithm),
+                algorithm);
+
+            if (lookup is not null)
+            {
+                if (lookup.Contains(computedDigest))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            foreach (var targetDigest in targetDigests)
+            {
+                if (computedDigest.Equals(targetDigest))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
 }

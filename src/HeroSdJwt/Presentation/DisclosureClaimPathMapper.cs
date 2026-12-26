@@ -18,6 +18,7 @@ namespace HeroSdJwt.Presentation;
 /// </remarks>
 public class DisclosureClaimPathMapper(IDigestCalculator digestCalculator, IDisclosureParser disclosureParser) : IDisclosureClaimPathMapper
 {
+    private const int MAX_NESTING_DEPTH = 64;
     private readonly IDigestCalculator _digestCalculator = digestCalculator ?? throw new ArgumentNullException(nameof(digestCalculator));
     private readonly IDisclosureParser _disclosureParser = disclosureParser ?? throw new ArgumentNullException(nameof(disclosureParser));
 
@@ -60,6 +61,11 @@ public class DisclosureClaimPathMapper(IDigestCalculator digestCalculator, IDisc
         // issuance, so it must not impose the verifier's token-size policy.
         var jwtParts = CompactJwtSplitter.Split(sdJwt.Jwt)
             ?? throw new ArgumentException("Invalid JWT format", nameof(sdJwt));
+
+        if (!SignatureValidator.HasCanonicalBase64UrlEncoding(jwtParts[1]))
+        {
+            throw new ArgumentException("JWT payload has invalid base64url encoding.", nameof(sdJwt));
+        }
 
         var payloadJson = Base64UrlEncoder.DecodeString(jwtParts[1]);
         using var payloadDocument = JsonDocument.Parse(payloadJson);
@@ -139,15 +145,22 @@ public class DisclosureClaimPathMapper(IDigestCalculator digestCalculator, IDisc
         Dictionary<string, int> mapping,
         Dictionary<string, int>? nestedPaths,
         HashSet<Digest> seenDigests,
-        HashAlgorithm algorithm)
+        HashAlgorithm algorithm,
+        int depth = 0)
     {
+        if (depth > MAX_NESTING_DEPTH)
+        {
+            throw new MalformedDisclosureException(
+                $"Maximum disclosure nesting depth of {MAX_NESTING_DEPTH} exceeded.");
+        }
+
         if (element.ValueKind == JsonValueKind.Object)
         {
-            ProcessObject(element, currentPath, digestToIndex, disclosures, mapping, nestedPaths, seenDigests, algorithm);
+            ProcessObject(element, currentPath, digestToIndex, disclosures, mapping, nestedPaths, seenDigests, algorithm, depth);
         }
         else if (element.ValueKind == JsonValueKind.Array)
         {
-            ProcessArray(element, currentPath, digestToIndex, disclosures, mapping, nestedPaths, seenDigests, algorithm);
+            ProcessArray(element, currentPath, digestToIndex, disclosures, mapping, nestedPaths, seenDigests, algorithm, depth);
         }
     }
 
@@ -162,7 +175,8 @@ public class DisclosureClaimPathMapper(IDigestCalculator digestCalculator, IDisc
         Dictionary<string, int> mapping,
         Dictionary<string, int>? nestedPaths,
         HashSet<Digest> seenDigests,
-        HashAlgorithm algorithm)
+        HashAlgorithm algorithm,
+        int depth)
     {
         List<string>? sdDigests = null;
 
@@ -187,7 +201,7 @@ public class DisclosureClaimPathMapper(IDigestCalculator digestCalculator, IDisc
                             "An object _sd array must contain only digest strings.");
                     }
 
-                    sdDigests.Add(digest.GetString()!);
+                    sdDigests.Add(ReadDigestString(digest));
                 }
             }
             else if (property.Name == "...")
@@ -214,7 +228,7 @@ public class DisclosureClaimPathMapper(IDigestCalculator digestCalculator, IDisc
                 var newPath = string.IsNullOrEmpty(currentPath)
                     ? property.Name
                     : $"{currentPath}.{property.Name}";
-                ProcessElement(property.Value, newPath, digestToIndex, disclosures, mapping, nestedPaths, seenDigests, algorithm);
+                ProcessElement(property.Value, newPath, digestToIndex, disclosures, mapping, nestedPaths, seenDigests, algorithm, depth + 1);
             }
         }
 
@@ -264,7 +278,7 @@ public class DisclosureClaimPathMapper(IDigestCalculator digestCalculator, IDisc
 
                         // Recursively process the disclosure value if it's an object or array
                         // This handles nested _sd arrays within selectively disclosable claims
-                        ProcessElement(disclosure.ClaimValue, fullPath, digestToIndex, disclosures, mapping, nestedPaths, seenDigests, algorithm);
+                        ProcessElement(disclosure.ClaimValue, fullPath, digestToIndex, disclosures, mapping, nestedPaths, seenDigests, algorithm, depth + 1);
                     }
                 }
             }
@@ -282,7 +296,8 @@ public class DisclosureClaimPathMapper(IDigestCalculator digestCalculator, IDisc
         Dictionary<string, int> mapping,
         Dictionary<string, int>? nestedPaths,
         HashSet<Digest> seenDigests,
-        HashAlgorithm algorithm)
+        HashAlgorithm algorithm,
+        int depth)
     {
         var index = 0;
         foreach (var item in array.EnumerateArray())
@@ -293,7 +308,7 @@ public class DisclosureClaimPathMapper(IDigestCalculator digestCalculator, IDisc
                 item.EnumerateObject().Count() == 1)
             {
                 // This is an array element placeholder
-                var digest = digestProp.GetString()!;
+                var digest = ReadDigestString(digestProp);
                 RejectRepeatedDigestReference(seenDigests, digest, algorithm);
                 if (digestToIndex.TryGetValue(digest, out var disclosureIndex))
                 {
@@ -312,22 +327,42 @@ public class DisclosureClaimPathMapper(IDigestCalculator digestCalculator, IDisc
                             "An array digest must reference a two-element Disclosure.");
                     }
 
-                    ProcessElement(disclosure.ClaimValue, arrayPath, digestToIndex, disclosures, mapping, nestedPaths, seenDigests, algorithm);
+                    ProcessElement(disclosure.ClaimValue, arrayPath, digestToIndex, disclosures, mapping, nestedPaths, seenDigests, algorithm, depth + 1);
                 }
             }
             else
             {
                 // Recursively process nested elements
                 var newPath = $"{currentPath}[{index}]";
-                ProcessElement(item, newPath, digestToIndex, disclosures, mapping, nestedPaths, seenDigests, algorithm);
+                ProcessElement(item, newPath, digestToIndex, disclosures, mapping, nestedPaths, seenDigests, algorithm, depth + 1);
             }
 
             index++;
         }
     }
+
+    private static string ReadDigestString(JsonElement element)
+    {
+        try
+        {
+            return element.GetString()
+                ?? throw new MalformedDisclosureException("An SD-JWT digest value cannot be null.");
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new MalformedDisclosureException("An SD-JWT digest value contains invalid Unicode.", ex);
+        }
+    }
+
     private static void RejectRepeatedDigestReference(
         HashSet<Digest> seenDigests, string digest, HashAlgorithm algorithm)
     {
+        if (!SdJwtVerifier.HasCanonicalDigestEncoding(digest, algorithm))
+        {
+            throw new MalformedDisclosureException(
+                "An SD-JWT digest value has invalid or non-canonical base64url encoding.");
+        }
+
         if (!seenDigests.Add(new Digest(digest, algorithm)))
         {
             throw new MalformedDisclosureException(

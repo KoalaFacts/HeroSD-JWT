@@ -609,11 +609,13 @@ public class SdJwtIssuer(
         {
             foreach (System.Collections.DictionaryEntry entry in dictionary)
             {
-                if (entry.Key is string propertyName)
+                if (entry.Key is not string propertyName)
                 {
-                    ValidateReservedSdControlName(propertyName, claimPath);
-                    ValidateNoUntrustedSdControlMembers(entry.Value, $"{claimPath}.{propertyName}", depth + 1);
+                    throw new ArgumentException("JSON claim dictionary keys must be strings.", nameof(value));
                 }
+
+                ValidateReservedSdControlName(propertyName, claimPath);
+                ValidateNoUntrustedSdControlMembers(entry.Value, $"{claimPath}.{propertyName}", depth + 1);
             }
 
             return;
