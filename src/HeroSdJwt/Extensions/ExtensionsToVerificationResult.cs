@@ -1,6 +1,6 @@
 using HeroSdJwt.Models;
+using System.Buffers;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 
 // ReSharper disable once CheckNamespace
 #pragma warning disable IDE0130 // Namespace does not match folder structure - intentional for extension methods
@@ -40,7 +40,8 @@ public static class ExtensionsToVerificationResult
         }
 
         // Find all array element claims for this base name
-        var arrayElements = new SortedDictionary<int, JsonElement>();
+        var arrayElements = new Dictionary<int, JsonElement>();
+        var maxIndex = -1;
         var arrayPrefix = $"{claimName}[";
 
         foreach (var (key, value) in result.DisclosedClaims)
@@ -54,7 +55,12 @@ public static class ExtensionsToVerificationResult
 
             if (path.BaseName == claimName && path.IsArrayElement)
             {
-                arrayElements[path.ArrayIndex!.Value] = value;
+                var index = path.ArrayIndex!.Value;
+                arrayElements[index] = value;
+                if (index > maxIndex)
+                {
+                    maxIndex = index;
+                }
             }
         }
 
@@ -64,25 +70,27 @@ public static class ExtensionsToVerificationResult
             return null;
         }
 
-        // Build sparse array with nulls for missing indices
-        var maxIndex = arrayElements.Keys.Max();
-        var jsonArray = new JsonArray();
-
-        for (int i = 0; i <= maxIndex; i++)
+        // Build sparse array directly with Utf8JsonWriter (no intermediate JsonNode/string DOM).
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
         {
-            if (arrayElements.TryGetValue(i, out var element))
+            writer.WriteStartArray();
+            for (int i = 0; i <= maxIndex; i++)
             {
-                jsonArray.Add(JsonNode.Parse(element.GetRawText()));
+                if (arrayElements.TryGetValue(i, out var element))
+                {
+                    element.WriteTo(writer);
+                }
+                else
+                {
+                    writer.WriteNullValue();
+                }
             }
-            else
-            {
-                jsonArray.Add(null);
-            }
+
+            writer.WriteEndArray();
         }
 
-        // Convert JsonArray to JsonElement
-        var jsonString = jsonArray.ToJsonString();
-        using var document = JsonDocument.Parse(jsonString);
+        using var document = JsonDocument.Parse(buffer.WrittenMemory);
         return document.RootElement.Clone();
     }
 
@@ -154,38 +162,59 @@ public static class ExtensionsToVerificationResult
             }
         }
 
-        // Build hierarchical object using bottom-up tree construction
-        var rootObject = new JsonObject();
+        // Build hierarchical object directly without JsonNode/string round-trips.
+        var rootObject = new Dictionary<string, object>(StringComparer.Ordinal);
 
         foreach (var (pathComponents, value) in nestedProperties)
         {
-            // Skip the base name (first component) since we're building the object under it
-            var relativePath = pathComponents.Skip(1).ToArray();
+            var currentObject = rootObject;
 
-            // Navigate/create nested structure
-            JsonObject currentObject = rootObject;
-
-            for (int i = 0; i < relativePath.Length - 1; i++)
+            for (int i = 1; i < pathComponents.Length - 1; i++)
             {
-                var component = relativePath[i];
+                var component = pathComponents[i];
 
-                if (!currentObject.ContainsKey(component))
+                if (!currentObject.TryGetValue(component, out var existing))
                 {
-                    currentObject[component] = new JsonObject();
+                    var child = new Dictionary<string, object>(StringComparer.Ordinal);
+                    currentObject[component] = child;
+                    currentObject = child;
                 }
-
-                currentObject = (JsonObject)currentObject[component]!;
+                else
+                {
+                    currentObject = (Dictionary<string, object>)existing;
+                }
             }
 
-            // Set the final value
-            var finalKey = relativePath[^1];
-            currentObject[finalKey] = JsonNode.Parse(value.GetRawText());
+            currentObject[pathComponents[^1]] = value;
         }
 
-        // Convert JsonObject to JsonElement
-        var jsonString = rootObject.ToJsonString();
-        using var document = JsonDocument.Parse(jsonString);
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            WriteReconstructedObject(writer, rootObject);
+        }
+
+        using var document = JsonDocument.Parse(buffer.WrittenMemory);
         return document.RootElement.Clone();
+    }
+
+    private static void WriteReconstructedObject(Utf8JsonWriter writer, Dictionary<string, object> obj)
+    {
+        writer.WriteStartObject();
+        foreach (var (key, val) in obj)
+        {
+            writer.WritePropertyName(key);
+            if (val is Dictionary<string, object> child)
+            {
+                WriteReconstructedObject(writer, child);
+            }
+            else
+            {
+                ((JsonElement)val).WriteTo(writer);
+            }
+        }
+
+        writer.WriteEndObject();
     }
 
     /// <summary>

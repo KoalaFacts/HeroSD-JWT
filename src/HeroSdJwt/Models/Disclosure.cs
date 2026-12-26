@@ -196,7 +196,7 @@ public readonly struct Disclosure : IEquatable<Disclosure>
         return Salt == other.Salt &&
                ClaimName == other.ClaimName &&
                ClaimValue.ValueKind == other.ClaimValue.ValueKind &&
-               ClaimValue.ToString() == other.ClaimValue.ToString();
+               string.Equals(GetNormalizedClaimValue(), other.GetNormalizedClaimValue(), StringComparison.Ordinal);
     }
 
     /// <inheritdoc/>
@@ -208,7 +208,23 @@ public readonly struct Disclosure : IEquatable<Disclosure>
     /// <inheritdoc/>
     public override int GetHashCode()
     {
-        return HashCode.Combine(Salt, ClaimName, ClaimValue.ValueKind, ClaimValue.ToString());
+        return HashCode.Combine(Salt, ClaimName, ClaimValue.ValueKind, GetNormalizedClaimValue());
+    }
+
+    private string GetNormalizedClaimValue()
+    {
+        if (ClaimValue.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array))
+        {
+            return ClaimValue.ToString();
+        }
+
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            ClaimValue.WriteTo(writer);
+        }
+
+        return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
 
     /// <summary>

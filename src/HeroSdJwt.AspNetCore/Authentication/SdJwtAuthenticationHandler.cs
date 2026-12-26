@@ -5,6 +5,7 @@ using HeroSdJwt.Verification;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using System.Buffers;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -342,12 +343,19 @@ public class SdJwtAuthenticationHandler : AuthenticationHandler<SdJwtAuthenticat
             throw new JsonException("Verified JWT payload must be a JSON object.");
         }
 
+        HashSet<string>? payloadArrayClaimNames = null;
         foreach (var property in payload.EnumerateObject())
         {
             // Skip SD-JWT-specific claims
             if (property.Name is "_sd" or "_sd_alg" or "cnf")
             {
                 continue;
+            }
+
+            if (property.Value.ValueKind == JsonValueKind.Array)
+            {
+                payloadArrayClaimNames ??= [with(StringComparer.Ordinal)];
+                _ = payloadArrayClaimNames.Add(property.Name);
             }
 
             AddClaimFromJsonElement(claims, property.Name, property.Value);
@@ -357,45 +365,146 @@ public class SdJwtAuthenticationHandler : AuthenticationHandler<SdJwtAuthenticat
         foreach (var (claimName, claimValue) in result.DisclosedClaims)
         {
             AddClaimFromJsonElement(claims, claimName, claimValue);
+
+            // Also project selectively disclosed top-level array elements under
+            // their base claim name so role/array checks (e.g. IsInRole) match
+            // while retaining indexed paths for backwards compatibility.
+            if (payloadArrayClaimNames is not null &&
+                TryGetTopLevelArrayBaseName(claimName, out var baseName) &&
+                payloadArrayClaimNames.Contains(baseName))
+            {
+                AddClaimFromJsonElement(claims, baseName, claimValue);
+            }
         }
 
         return claims;
     }
 
+    private static bool TryGetTopLevelArrayBaseName(string claimName, out string baseName)
+    {
+        var openBracket = claimName.IndexOf('[');
+        if (openBracket > 0 && claimName.EndsWith(']'))
+        {
+            var candidate = claimName[..openBracket];
+            if (!candidate.Contains('.'))
+            {
+                var indexSpan = claimName.AsSpan(openBracket + 1, claimName.Length - openBracket - 2);
+                if (int.TryParse(indexSpan, out var index) && index >= 0)
+                {
+                    baseName = candidate;
+                    return true;
+                }
+            }
+        }
+
+        baseName = string.Empty;
+        return false;
+    }
+
     /// <summary>
     /// Adds a claim from a JSON element, handling different value types and arrays.
     /// </summary>
-    private void AddClaimFromJsonElement(List<Claim> claims, string claimName, JsonElement claimValue)
+    private static void AddClaimFromJsonElement(List<Claim> claims, string claimName, JsonElement claimValue)
     {
-        // Handle different JSON value types
-        var claimValueString = claimValue.ValueKind switch
+        // Handle array claims (roles, scopes, etc.) - add each non-placeholder element as separate claim
+        if (claimValue.ValueKind is JsonValueKind.Array)
+        {
+            foreach (var arrayElement in claimValue.EnumerateArray())
+            {
+                if (IsArrayPlaceholder(arrayElement))
+                {
+                    continue;
+                }
+
+                claims.Add(new Claim(claimName, FormatClaimValue(arrayElement)));
+            }
+
+            return;
+        }
+
+        claims.Add(new Claim(claimName, FormatClaimValue(claimValue)));
+    }
+
+    private static string FormatClaimValue(JsonElement claimValue) =>
+        claimValue.ValueKind switch
         {
             JsonValueKind.String => claimValue.GetString() ?? string.Empty,
             JsonValueKind.Number => claimValue.ToString(),
             JsonValueKind.True => "true",
             JsonValueKind.False => "false",
             JsonValueKind.Null => string.Empty,
-            JsonValueKind.Object => claimValue.GetRawText(),
-            JsonValueKind.Array => claimValue.GetRawText(),
+            JsonValueKind.Object => SerializeWithoutSdControlMembers(claimValue),
+            JsonValueKind.Array => SerializeWithoutSdControlMembers(claimValue),
             JsonValueKind.Undefined => string.Empty,
             _ => claimValue.ToString()
         };
 
-        // Handle array claims (roles, scopes, etc.) - add each element as separate claim
-        if (claimValue.ValueKind is JsonValueKind.Array)
+    private static bool IsArrayPlaceholder(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty("...", out _))
         {
-            foreach (var arrayElement in claimValue.EnumerateArray())
-            {
-                var elementValue = arrayElement.ValueKind == JsonValueKind.String
-                    ? arrayElement.GetString() ?? string.Empty
-                    : arrayElement.ToString();
-
-                claims.Add(new Claim(claimName, elementValue));
-            }
+            return false;
         }
-        else
+
+        var enumerator = element.EnumerateObject();
+        return enumerator.MoveNext() && !enumerator.MoveNext();
+    }
+
+    private static string SerializeWithoutSdControlMembers(JsonElement element)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
         {
-            claims.Add(new Claim(claimName, claimValueString));
+            WriteWithoutSdControlMembers(writer, element);
+        }
+
+        return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    private static void WriteWithoutSdControlMembers(Utf8JsonWriter writer, JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                writer.WriteStartObject();
+                foreach (var property in element.EnumerateObject())
+                {
+                    if (property.Name == "_sd")
+                    {
+                        continue;
+                    }
+
+                    writer.WritePropertyName(property.Name);
+                    WriteWithoutSdControlMembers(writer, property.Value);
+                }
+
+                writer.WriteEndObject();
+                break;
+
+            case JsonValueKind.Array:
+                writer.WriteStartArray();
+                foreach (var item in element.EnumerateArray())
+                {
+                    if (IsArrayPlaceholder(item))
+                    {
+                        continue;
+                    }
+
+                    WriteWithoutSdControlMembers(writer, item);
+                }
+
+                writer.WriteEndArray();
+                break;
+
+            case JsonValueKind.Undefined:
+            case JsonValueKind.String:
+            case JsonValueKind.Number:
+            case JsonValueKind.True:
+            case JsonValueKind.False:
+            case JsonValueKind.Null:
+            default:
+                element.WriteTo(writer);
+                break;
         }
     }
 

@@ -80,7 +80,8 @@ public class EcPublicKeyConverter : IEcPublicKeyConverter
     {
         // JSON member lookup is last-wins. Reject repeated names (including
         // escaped aliases) instead of converting an ambiguous holder key.
-        if (JsonObjectMemberGuard.HasInvalidOrDuplicateNames(jwk))
+        if (jwk.ValueKind != JsonValueKind.Object ||
+            JsonObjectMemberGuard.HasInvalidOrDuplicateNamesRecursively(jwk))
         {
             throw new ArgumentException("JWK must be an object with unique, valid member names", nameof(jwk));
         }

@@ -49,7 +49,10 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
     /// </summary>
     public InMemoryRevocationStore()
     {
-        _cleanupTask = RunCleanupLoopAsync(_cleanupCts.Token);
+        using (ExecutionContext.SuppressFlow())
+        {
+            _cleanupTask = RunCleanupLoopAsync(_cleanupCts.Token);
+        }
     }
 
     // ═══════════════════════════════════════════════════════════════════════

@@ -64,7 +64,7 @@ public static class ExtensionsToSdJwt
         params string[] claimsToReveal)
     {
         ArgumentNullException.ThrowIfNull(sdJwt);
-        ArgumentNullException.ThrowIfNull(keyBindingJwt);
+        ArgumentException.ThrowIfNullOrWhiteSpace(keyBindingJwt);
 
         var presenter = new SdJwtPresenter();
         var presentation = presenter.CreatePresentation(sdJwt, claimsToReveal, keyBindingJwt);

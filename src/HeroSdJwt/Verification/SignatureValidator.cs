@@ -62,7 +62,7 @@ public class SignatureValidator : ISignatureValidator
 
         // Decode and parse header
         var headerJson = Base64UrlEncoder.DecodeString(headerBase64);
-        using var headerDocument = JsonDocument.Parse(headerJson);
+        using var headerDocument = ParseHeaderDocument(headerJson);
         var header = headerDocument.RootElement;
 
         if (JoseHeaderGuard.HasInvalidOrUnsupportedParameters(header))
@@ -485,7 +485,7 @@ public class SignatureValidator : ISignatureValidator
 
         // Decode and parse header
         var headerJson = Base64UrlEncoder.DecodeString(headerBase64);
-        using var headerDocument = JsonDocument.Parse(headerJson);
+        using var headerDocument = ParseHeaderDocument(headerJson);
         var header = headerDocument.RootElement;
 
         if (JoseHeaderGuard.HasInvalidOrUnsupportedParameters(header))
@@ -804,6 +804,18 @@ public class SignatureValidator : ISignatureValidator
             3 => (lastSextet & 0x03) == 0,
             _ => true
         };
+    }
+
+    private static JsonDocument ParseHeaderDocument(string headerJson)
+    {
+        try
+        {
+            return JsonDocument.Parse(headerJson);
+        }
+        catch (JsonException ex)
+        {
+            throw new SdJwtException("Invalid JWT header JSON", ErrorCode.InvalidInput, ex);
+        }
     }
 
 }

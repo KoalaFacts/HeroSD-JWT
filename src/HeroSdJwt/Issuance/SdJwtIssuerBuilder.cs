@@ -49,6 +49,11 @@ public class SdJwtIssuerBuilder
     {
         if (value is JsonElement element)
         {
+            if (element.ValueKind == JsonValueKind.Undefined)
+            {
+                throw new ArgumentException("Claim value cannot be an undefined JsonElement.", nameof(value));
+            }
+
             return element.Clone();
         }
 

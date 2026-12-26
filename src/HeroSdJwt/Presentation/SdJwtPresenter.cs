@@ -156,6 +156,7 @@ public class SdJwtPresenter(IDisclosureClaimPathMapper claimPathMapper) : ISdJwt
             // Also include parent disclosures for nested paths (e.g., for "address.geo.lat", include "address.geo")
             var selectedDisclosureIndices = new HashSet<int>();
             IReadOnlyDictionary<string, int>? trustedNestedPaths = null;
+            DigestCalculator? digestCalculator = null;
 
             foreach (var requestedPath in selectedClaimsList)
             {
@@ -169,13 +170,14 @@ public class SdJwtPresenter(IDisclosureClaimPathMapper claimPathMapper) : ISdJwt
                     string? matchedKey = null;
                     if (!claimPath.Contains('.') && !claimPath.Contains('[') && !claimPath.Contains(']'))
                     {
+                        var suffix = $".{claimPath}";
                         foreach (var kvp in claimPathToIndex)
                         {
                             // A top-level claim can literally contain dots. Suffix
                             // matching alone can disclose an unrelated opaque claim.
                             // Trust only paths proven by the signed nested structure.
-                            if (kvp.Key.EndsWith($".{claimPath}", StringComparison.Ordinal) &&
-                                (trustedNestedPaths ??= new DisclosureClaimPathMapper()
+                            if (kvp.Key.EndsWith(suffix, StringComparison.Ordinal) &&
+                                (trustedNestedPaths ??= (_claimPathMapper as DisclosureClaimPathMapper ?? new DisclosureClaimPathMapper())
                                     .BuildNestedClaimPathMapping(sdJwt))
                                 .TryGetValue(kvp.Key, out var trustedIndex) &&
                                 trustedIndex == kvp.Value)
@@ -218,7 +220,7 @@ public class SdJwtPresenter(IDisclosureClaimPathMapper claimPathMapper) : ISdJwt
                 // Prefix text alone is unsafe: issuers may use literal names such as
                 // "profile.email", unrelated to a separately disclosed "profile".
                 int childIndex = disclosureIndex;
-                var digestCalculator = new DigestCalculator();
+                string? childDigest = null;
                 for (int position = claimPath.Length - 1; position >= 1; position--)
                 {
                     if (claimPath[position] is '.' or '[')
@@ -235,11 +237,13 @@ public class SdJwtPresenter(IDisclosureClaimPathMapper claimPathMapper) : ISdJwt
                                 $"Invalid disclosure index {parentIndex} for claim '{parentPath}'");
                         }
 
-                        var childDigest = digestCalculator.ComputeDigest(sdJwt.Disclosures[childIndex], sdJwt.HashAlgorithm);
+                        digestCalculator ??= new DigestCalculator();
+                        childDigest ??= digestCalculator.ComputeDigest(sdJwt.Disclosures[childIndex], sdJwt.HashAlgorithm);
                         if (ReferencesDigest(sdJwt.Disclosures[parentIndex], childDigest))
                         {
                             _ = selectedDisclosureIndices.Add(parentIndex);
                             childIndex = parentIndex;
+                            childDigest = null;
                         }
                     }
                 }
@@ -471,7 +475,7 @@ public class SdJwtPresenter(IDisclosureClaimPathMapper claimPathMapper) : ISdJwt
             {
                 if (item.ValueKind == JsonValueKind.Object &&
                     item.TryGetProperty("...", out var placeholder) &&
-                    item.EnumerateObject().Count() == 1 &&
+                    HasSingleProperty(item) &&
                     placeholder.ValueKind == JsonValueKind.String &&
                     string.Equals(placeholder.GetString(), digest, StringComparison.Ordinal))
                 {
@@ -486,6 +490,12 @@ public class SdJwtPresenter(IDisclosureClaimPathMapper claimPathMapper) : ISdJwt
         }
 
         return false;
+    }
+
+    private static bool HasSingleProperty(JsonElement obj)
+    {
+        var enumerator = obj.EnumerateObject();
+        return enumerator.MoveNext() && !enumerator.MoveNext();
     }
 
 }

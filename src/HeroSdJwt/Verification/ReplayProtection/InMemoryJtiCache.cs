@@ -16,6 +16,7 @@ public class InMemoryJtiCache : IJtiCache, IDisposable
     private readonly int _maxEntries;
     private readonly TimeProvider _timeProvider;
     private readonly Timer _cleanupTimer;
+    private DateTimeOffset _earliestExpiration = DateTimeOffset.MaxValue;
     private bool _disposed;
 
     /// <summary>
@@ -37,11 +38,14 @@ public class InMemoryJtiCache : IJtiCache, IDisposable
 
         _maxEntries = options.MaxCacheEntries;
         _timeProvider = timeProvider;
-        _cleanupTimer = new Timer(
-            CleanupExpiredEntries,
-            null,
-            TimeSpan.FromMinutes(5),
-            TimeSpan.FromMinutes(5));
+        using (ExecutionContext.SuppressFlow())
+        {
+            _cleanupTimer = new Timer(
+                CleanupExpiredEntries,
+                null,
+                TimeSpan.FromMinutes(5),
+                TimeSpan.FromMinutes(5));
+        }
     }
 
     /// <summary>
@@ -79,7 +83,11 @@ public class InMemoryJtiCache : IJtiCache, IDisposable
 
             if (_cache.Count >= _maxEntries)
             {
-                RemoveExpiredEntries(now);
+                if (now >= _earliestExpiration)
+                {
+                    RemoveExpiredEntries(now);
+                }
+
                 if (_cache.Count >= _maxEntries)
                 {
                     throw new InvalidOperationException(
@@ -88,6 +96,10 @@ public class InMemoryJtiCache : IJtiCache, IDisposable
             }
 
             _cache.Add(cacheKey, expiration);
+            if (expiration < _earliestExpiration)
+            {
+                _earliestExpiration = expiration;
+            }
             return Task.FromResult(true);
         }
     }
@@ -153,13 +165,20 @@ public class InMemoryJtiCache : IJtiCache, IDisposable
         // .NET 8+ Dictionary.Remove does not invalidate active enumerators.
         // Avoid allocating a temporary key array proportional to the number
         // of expired markers when the cache is full or during timer cleanup.
+        var earliest = DateTimeOffset.MaxValue;
         foreach (var entry in _cache)
         {
             if (entry.Value <= now)
             {
                 _ = _cache.Remove(entry.Key);
             }
+            else if (entry.Value < earliest)
+            {
+                earliest = entry.Value;
+            }
         }
+
+        _earliestExpiration = earliest;
     }
 
     private void ThrowIfDisposed()
@@ -210,6 +229,7 @@ public class InMemoryJtiCache : IJtiCache, IDisposable
 
             _disposed = true;
             _cache.Clear();
+            _earliestExpiration = DateTimeOffset.MaxValue;
         }
 
         _cleanupTimer.Dispose();

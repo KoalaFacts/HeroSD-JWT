@@ -112,26 +112,36 @@ public class SdJwtIssuer(
             expClaim = DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds();
         }
 
-        if (hasExplicitExpiration || addDefaultExpiration)
+        if (hasExplicitExpiration)
         {
-            try
+            if (expClaim is int or long)
             {
-#pragma warning disable IL2026, IL3050 // JsonSerializer.SerializeToElement at API boundary
-                var expElement = JsonSerializer.SerializeToElement(expClaim);
-#pragma warning restore IL2026, IL3050
-                if (!NumericDateParser.TryParseUnixTicks(expElement, out _))
-                {
-                    throw new ArgumentException(
-                        "The 'exp' claim must be a representable numeric Unix timestamp (seconds since epoch).",
-                        nameof(claims));
-                }
+                // Integer Unix timestamps are always representable numeric dates.
             }
-            catch (JsonException ex)
+            else
             {
-                throw new ArgumentException(
-                    "The 'exp' claim must be a numeric Unix timestamp (seconds since epoch).",
-                    nameof(claims),
-                    ex);
+                try
+                {
+                    using var expDocument = JwtSigner.SerializeClaimValueDocument(expClaim);
+                    if (!NumericDateParser.TryParseUnixTicks(expDocument.RootElement, out _))
+                    {
+                        throw new ArgumentException(
+                            "The 'exp' claim must be a representable numeric Unix timestamp (seconds since epoch).",
+                            nameof(claims));
+                    }
+                }
+                catch (Exception ex) when (ex is ArgumentException or JsonException or NotSupportedException or InvalidOperationException)
+                {
+                    if (ex is ArgumentException argEx && argEx.ParamName == nameof(claims))
+                    {
+                        throw;
+                    }
+
+                    throw new ArgumentException(
+                        "The 'exp' claim must be a numeric Unix timestamp (seconds since epoch).",
+                        nameof(claims),
+                        ex);
+                }
             }
         }
 
@@ -223,7 +233,7 @@ public class SdJwtIssuer(
 
             // Validate the caller's original claim tree before selective
             // disclosure processing can remove a reserved member from it.
-            foreach (var claim in claims)
+            foreach (var claim in modifiedClaims)
             {
                 // A caller must never choose disclosure digests for the issuer
                 // to sign. Otherwise they can later reveal arbitrary claims
@@ -316,7 +326,7 @@ public class SdJwtIssuer(
             foreach (var (arrayClaimName, indicesToDisclose) in arrayElementsToDisclose)
             {
                 // Validated above: the selected array base must exist.
-                var arrayValue = claims[arrayClaimName];
+                var arrayValue = modifiedClaims[arrayClaimName];
 
                 // Convert to JsonElement to work with array
                 // Suppression: This is at the public API boundary where users provide arbitrary claim values.

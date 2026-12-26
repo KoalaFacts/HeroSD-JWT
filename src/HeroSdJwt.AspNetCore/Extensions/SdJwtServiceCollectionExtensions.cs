@@ -129,7 +129,7 @@ public static class SdJwtServiceCollectionExtensions
     public static IServiceCollection AddSdJwtDistributedRevocation(this IServiceCollection services, string keyPrefix = "sdjwt:revocation")
     {
         ArgumentNullException.ThrowIfNull(services);
-        services.TryAddSingleton<IRevocationStore>(sp => new DistributedRevocationStore(
+        services.TryAddScoped<IRevocationStore>(sp => new DistributedRevocationStore(
             sp.GetRequiredService<IDistributedCache>(),
             keyPrefix));
         return services;
