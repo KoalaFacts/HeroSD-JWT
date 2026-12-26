@@ -163,7 +163,7 @@ public class InMemoryJtiCache : IJtiCache, IDisposable
     private void RemoveExpiredEntries(DateTimeOffset now)
     {
         var earliest = DateTimeOffset.MaxValue;
-#if NETSTANDARD2_0
+#if NETSTANDARD
         List<JtiCacheKey>? expiredKeys = null;
         foreach (var entry in _cache)
         {

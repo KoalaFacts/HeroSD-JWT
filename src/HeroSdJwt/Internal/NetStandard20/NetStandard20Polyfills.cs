@@ -1,4 +1,4 @@
-#if NETSTANDARD2_0
+#if NETSTANDARD
 #pragma warning disable IDE0130 // Namespace does not match folder structure
 #pragma warning disable CS1591 // Internal polyfills do not require XML docs
 #pragma warning disable IDE0032 // _index is mutated in multiple buffer methods
@@ -6,7 +6,9 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+#if NETSTANDARD2_0
 using System.Text;
+#endif
 
 namespace System.Runtime.CompilerServices
 {
@@ -41,6 +43,7 @@ namespace System.Diagnostics.CodeAnalysis
     {
     }
 
+#if NETSTANDARD2_0
     [AttributeUsage(AttributeTargets.Field | AttributeTargets.Parameter | AttributeTargets.Property | AttributeTargets.ReturnValue, Inherited = false)]
     internal sealed class NotNullAttribute : Attribute
     {
@@ -63,6 +66,7 @@ namespace System.Diagnostics.CodeAnalysis
     {
         public bool ParameterValue { get; } = parameterValue;
     }
+#endif
 
     [AttributeUsage(AttributeTargets.Method | AttributeTargets.Property, Inherited = true, AllowMultiple = true)]
     internal sealed class MemberNotNullWhenAttribute : Attribute
@@ -86,6 +90,7 @@ namespace System.Diagnostics.CodeAnalysis
 
 namespace System
 {
+#if NETSTANDARD2_0
     internal struct HashCode
     {
         private int _value;
@@ -135,6 +140,7 @@ namespace System
             return hc.ToHashCode();
         }
     }
+#endif
 
     internal static class NetStandard20SystemExtensions
     {
@@ -214,6 +220,7 @@ namespace System
             }
         }
 
+#if NETSTANDARD2_0
         extension(DateTimeOffset)
         {
             internal static DateTimeOffset UnixEpoch => new(1970, 1, 1, 0, 0, 0, TimeSpan.Zero);
@@ -295,11 +302,13 @@ namespace System
                 return new string(chars);
             }
         }
+#endif
     }
 }
 
 namespace System.Buffers
 {
+#if NETSTANDARD2_0
     internal delegate void SpanAction<T, in TArg>(Span<T> span, TArg arg);
 
     internal sealed class ArrayBufferWriter<T> : IBufferWriter<T>
@@ -375,8 +384,10 @@ namespace System.Buffers
             }
         }
     }
+#endif
 }
 
+#if NETSTANDARD2_0
 namespace System.Text
 {
     internal static class NetStandard20EncodingExtensions
@@ -459,6 +470,7 @@ namespace System.Collections.Generic
         }
     }
 }
+#endif
 
 namespace System.Threading
 {
@@ -511,6 +523,7 @@ namespace System.Security.Cryptography
         Rfc3279DerSequence = 1
     }
 
+#if NETSTANDARD2_0
     internal static class CryptographicOperations
     {
         [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.NoOptimization)]
@@ -613,6 +626,7 @@ namespace System.Security.Cryptography
             }
         }
     }
+#endif
 
     internal static class NetStandard20Sha256Extensions
     {

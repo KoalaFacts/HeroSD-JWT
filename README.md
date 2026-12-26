@@ -4,7 +4,7 @@
 [![NuGet Downloads](https://img.shields.io/nuget/dt/HeroSD-JWT.svg?style=flat-square&logo=nuget&label=Downloads)](https://www.nuget.org/packages/HeroSD-JWT/)
 [![Build Status](https://img.shields.io/github/actions/workflow/status/KoalaFacts/HeroSD-JWT/ci.yml?branch=main&style=flat-square&logo=github&label=Build)](https://github.com/KoalaFacts/HeroSD-JWT/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
-[![.NET](https://img.shields.io/badge/.NET-Standard%202.0%2B%20%7C%208.0%20%7C%209.0%20%7C%2010.0%20%7C%2011.0-512BD4?style=flat-square&logo=.net)](https://dotnet.microsoft.com/)
+[![.NET](https://img.shields.io/badge/.NET-Standard%202.0%2F2.1%20%7C%208.0%20%7C%209.0%20%7C%2010.0%20%7C%2011.0-512BD4?style=flat-square&logo=.net)](https://dotnet.microsoft.com/)
 [![Native AOT requires validation](https://img.shields.io/badge/Native%20AOT-verify%20per%20path-blue?style=flat-square)](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/)
 
 A .NET library implementing SD-JWT (Selective Disclosure for JSON Web Tokens) according to the IETF [draft-ietf-oauth-selective-disclosure-jwt](https://datatracker.ietf.org/doc/draft-ietf-oauth-selective-disclosure-jwt/) specification.
@@ -51,7 +51,7 @@ SD-JWT enables privacy-preserving credential sharing by allowing holders to sele
 - Uses .NET BCL APIs plus `Microsoft.Bcl.Memory` on .NET 8; Ed25519 uses vendored source (see [Requirements](#requirements))
 - Constant-time comparison for security-critical operations
 - Algorithm confusion prevention (rejects "none" algorithm)
-- Multi-targeting .NET Standard 2.0+ (core library) and .NET 8.0, .NET 9.0, .NET 10.0, and .NET 11.0
+- Multi-targeting .NET Standard 2.0/2.1 (core library) and .NET 8.0, .NET 9.0, .NET 10.0, and .NET 11.0
 
 ## Installation
 
@@ -512,9 +512,9 @@ For vulnerability reporting and security best practices, see:
 
 ## Requirements
 
-- **Package consumers**: `HeroSD-JWT` targets `netstandard2.0`, `net8.0`, `net9.0`, `net10.0`, and `net11.0` (.NET 8 and 9 left Microsoft support on 2026-11-10; their targets are kept). `HeroSD-JWT.AspNetCore` targets `net8.0`, `net9.0`, `net10.0`, and `net11.0`.
+- **Package consumers**: `HeroSD-JWT` targets `netstandard2.0`, `netstandard2.1`, `net8.0`, `net9.0`, `net10.0`, and `net11.0` (.NET 8 and 9 left Microsoft support on 2026-11-10; their targets are kept). `HeroSD-JWT.AspNetCore` targets `net8.0`, `net9.0`, `net10.0`, and `net11.0`.
 - **Building this repository**: install exactly **.NET SDK 11.0.100** (the .NET 11 GA SDK) as pinned by [global.json](global.json), with SDK roll-forward disabled. Install the .NET 8, 9 and 10 runtimes (and ASP.NET Core runtimes) to run tests for all four target frameworks.
-- **Core package dependencies**: `net9.0`/`net10.0`/`net11.0` have zero third-party dependencies (BCL only). `net8.0` references `Microsoft.Bcl.Memory` for `Base64Url` APIs. `netstandard2.0` references official Microsoft BCL polyfills (`Microsoft.Bcl.Memory`, `Microsoft.Bcl.TimeProvider`, `System.Formats.Asn1`, and `System.Text.Json`).
+- **Core package dependencies**: `net9.0`/`net10.0`/`net11.0` have zero third-party dependencies (BCL only). `net8.0` references `Microsoft.Bcl.Memory` for `Base64Url` APIs. `netstandard2.0`/`netstandard2.1` reference official Microsoft BCL polyfills (`Microsoft.Bcl.Memory`, `Microsoft.Bcl.TimeProvider`, `System.Formats.Asn1`, and `System.Text.Json`).
 - **Vendored cryptography**: Ed25519 includes source ported from Chaos.NaCl; see [third-party notices](src/HeroSdJwt/Internal/Ed25519/THIRD-PARTY-NOTICES.txt).
 
 ## Native AOT and Trimming Compatibility

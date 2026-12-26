@@ -4,7 +4,7 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>F:HeroSdJwt.Primitives.Constants.ReservedClaims</Target>
-    <Left>lib/netstandard2.0/HeroSdJwt.dll</Left>
+    <Left>lib/netstandard2.1/HeroSdJwt.dll</Left>
     <Right>lib/net8.0/HeroSdJwt.dll</Right>
   </Suppression>
 </Suppressions>

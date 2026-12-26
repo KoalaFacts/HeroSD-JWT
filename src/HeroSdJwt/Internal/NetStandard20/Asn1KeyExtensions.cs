@@ -1,4 +1,4 @@
-#if NETSTANDARD2_0
+#if NETSTANDARD
 #pragma warning disable IDE0130 // Namespace does not match folder structure
 using System.Formats.Asn1;
 using System.Numerics;

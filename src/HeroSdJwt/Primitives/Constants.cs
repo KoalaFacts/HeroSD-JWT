@@ -1,4 +1,4 @@
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
 using System.Collections.Frozen;
 #else
 using System.Collections.ObjectModel;
@@ -64,7 +64,7 @@ public static class Constants
     /// </summary>
     public const int MAX_JWT_SIZE_BYTES = 65536; // 64 KB
 
-#if NETSTANDARD2_0
+#if NETSTANDARD
     private static readonly HashSet<string> _reservedClaimsSet =
     [
         with(StringComparer.Ordinal),
@@ -107,7 +107,7 @@ public static class Constants
 #endif
 
     internal static bool IsReservedClaim(string claimName) =>
-#if NETSTANDARD2_0
+#if NETSTANDARD
         _reservedClaimsSet.Contains(claimName);
 #else
         ReservedClaims.Contains(claimName);
@@ -133,7 +133,7 @@ public static class Constants
     /// Mapping of hash algorithm enum to string representation in JWT.
     /// </summary>
     public static readonly IReadOnlyDictionary<HashAlgorithm, string> HashAlgorithmNames =
-#if NETSTANDARD2_0
+#if NETSTANDARD
         new ReadOnlyDictionary<HashAlgorithm, string>(
             new Dictionary<HashAlgorithm, string>
             {
@@ -154,7 +154,7 @@ public static class Constants
     /// Reverse mapping of hash algorithm string to enum.
     /// </summary>
     public static readonly IReadOnlyDictionary<string, HashAlgorithm> HashAlgorithmFromName =
-#if NETSTANDARD2_0
+#if NETSTANDARD
         new ReadOnlyDictionary<string, HashAlgorithm>(
             new Dictionary<string, HashAlgorithm>(StringComparer.Ordinal)
             {
