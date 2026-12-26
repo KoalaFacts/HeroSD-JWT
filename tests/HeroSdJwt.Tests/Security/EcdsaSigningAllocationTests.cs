@@ -1,6 +1,5 @@
 using HeroSdJwt.Cryptography;
 using HeroSdJwt.Primitives;
-using System.Reflection;
 using System.Security.Cryptography;
 
 namespace HeroSdJwt.Tests.Security;
@@ -12,19 +11,18 @@ namespace HeroSdJwt.Tests.Security;
 public class EcdsaSigningAllocationTests
 {
     [Theory]
-    [InlineData(SignatureAlgorithm.ES256, "SignEcdsa256", 64)]
-    [InlineData(SignatureAlgorithm.ES384, "SignEcdsa384", 96)]
-    [InlineData(SignatureAlgorithm.ES512, "SignEcdsa512", 132)]
+    [InlineData(SignatureAlgorithm.ES256, 64)]
+    [InlineData(SignatureAlgorithm.ES384, 96)]
+    [InlineData(SignatureAlgorithm.ES512, 132)]
     public void Should_AvoidCopyingRawSignature_When_SigningEcdsa(
         SignatureAlgorithm algorithm,
-        string methodName,
         int expectedSignatureSize)
     {
-        var (curve, hash, curveOid) = algorithm switch
+        var (curve, hash, curveOid, algName, curveDisplayName) = algorithm switch
         {
-            SignatureAlgorithm.ES256 => (ECCurve.NamedCurves.nistP256, HashAlgorithmName.SHA256, "1.2.840.10045.3.1.7"),
-            SignatureAlgorithm.ES384 => (ECCurve.NamedCurves.nistP384, HashAlgorithmName.SHA384, "1.3.132.0.34"),
-            SignatureAlgorithm.ES512 => (ECCurve.NamedCurves.nistP521, HashAlgorithmName.SHA512, "1.3.132.0.35"),
+            SignatureAlgorithm.ES256 => (ECCurve.NamedCurves.nistP256, HashAlgorithmName.SHA256, CryptoBackend.P256_OID, "ES256", "P-256 (secp256r1)"),
+            SignatureAlgorithm.ES384 => (ECCurve.NamedCurves.nistP384, HashAlgorithmName.SHA384, CryptoBackend.P384_OID, "ES384", "P-384 (secp384r1)"),
+            SignatureAlgorithm.ES512 => (ECCurve.NamedCurves.nistP521, HashAlgorithmName.SHA512, CryptoBackend.P521_OID, "ES512", "P-521 (secp521r1)"),
             _ => throw new ArgumentOutOfRangeException(nameof(algorithm))
         };
 
@@ -32,11 +30,6 @@ public class EcdsaSigningAllocationTests
         var privateKey = key.ExportPkcs8PrivateKey();
         var signingInput = System.Text.Encoding.ASCII.GetBytes("header.payload");
 
-        // The existing private signing entry points are measured directly to
-        // isolate the signature copy from JSON, Base64, and JWT construction.
-        var method = typeof(JwtSigner).GetMethod(methodName, BindingFlags.NonPublic | BindingFlags.Static)
-            ?? throw new InvalidOperationException($"Missing signing method: {methodName}");
-        var sign = method.CreateDelegate<Func<byte[], byte[], byte[]>>();
         byte[] DirectSign()
         {
             return SignP1363(signingInput, privateKey, hash, curveOid);
@@ -44,7 +37,8 @@ public class EcdsaSigningAllocationTests
 
         byte[] ProductSign()
         {
-            return sign(signingInput, privateKey);
+            return CryptoBackend.SignEcdsa(
+                signingInput, privateKey, hash, curveOid, algName, curveDisplayName, "signingKey");
         }
 
         var signature = ProductSign();

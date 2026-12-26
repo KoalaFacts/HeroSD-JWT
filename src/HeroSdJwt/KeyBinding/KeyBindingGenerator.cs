@@ -3,7 +3,6 @@ using HeroSdJwt.Encoding;
 using HeroSdJwt.Primitives;
 using System.Buffers;
 using System.Buffers.Text;
-using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace HeroSdJwt.KeyBinding;
@@ -126,50 +125,6 @@ public class KeyBindingGenerator : IKeyBindingGenerator
                 $"Key binding JWT exceeds the maximum allowed size of {Constants.MAX_JWT_SIZE_BYTES} bytes.");
         }
 
-        // Sign with holder's private key
-        using var ecdsa = ECDsa.Create();
-        try
-        {
-            int bytesRead;
-            try
-            {
-                // Existing callers provide SEC1 ECPrivateKey data.
-                ecdsa.ImportECPrivateKey(holderPrivateKey, out bytesRead);
-            }
-            catch (CryptographicException)
-            {
-                // KeyGenerator.GenerateEcdsaKeyPair exports PKCS#8, not SEC1.
-                // Both are standard private-key containers for P-256.
-                ecdsa.ImportPkcs8PrivateKey(holderPrivateKey, out bytesRead);
-            }
-
-            // Import methods accept a valid ASN.1 prefix. Do not sign using
-            // a private key with unconsumed attacker-controlled suffix bytes.
-            if (bytesRead != holderPrivateKey.Length)
-            {
-                throw new ArgumentException(
-                    "ECDSA private key must contain exactly one ASN.1 key.",
-                    nameof(holderPrivateKey));
-            }
-        }
-        catch (CryptographicException ex)
-        {
-            throw new ArgumentException("Invalid ECDSA private key format", nameof(holderPrivateKey), ex);
-        }
-        catch (PlatformNotSupportedException ex)
-        {
-            // The platform may refuse secp256k1 before the named-curve guard runs.
-            throw new ArgumentException("Unsupported ECDSA private key curve", nameof(holderPrivateKey), ex);
-        }
-
-        // Validate elliptic curve - only P-256 (ES256) is supported
-        if (!EcCurveGuard.IsP256(ecdsa))
-        {
-            throw new ArgumentException(
-                "Only the named NIST P-256 elliptic curve is supported for ES256.",
-                nameof(holderPrivateKey));
-        }
-
         // Base64url segments contain ASCII only. Encode the signed bytes
         // directly, without allocating an intermediate JWT signing-input string
         // or a UTF-8 byte[] for the common short holder proof.
@@ -184,9 +139,10 @@ public class KeyBindingGenerator : IKeyBindingGenerator
         var payloadByteCount = System.Text.Encoding.ASCII.GetBytes(
             payloadBase64.AsSpan(), signingInputBytes[(headerByteCount + 1)..]);
 
-        var signature = ecdsa.SignData(
+        var signature = CryptoBackend.SignEcdsaP256Holder(
             signingInputBytes[..(headerByteCount + 1 + payloadByteCount)],
-            HashAlgorithmName.SHA256);
+            holderPrivateKey,
+            nameof(holderPrivateKey));
 
         var signatureBase64 = Base64UrlEncoder.Encode(signature);
         return $"{headerBase64}.{payloadBase64}.{signatureBase64}";

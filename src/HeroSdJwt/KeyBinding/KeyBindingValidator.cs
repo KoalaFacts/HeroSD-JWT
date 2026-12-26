@@ -163,32 +163,9 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
                 return false;
             }
 
-            using var ecdsa = ECDsa.Create();
-            try
-            {
-                ecdsa.ImportSubjectPublicKeyInfo(holderPublicKey, out var bytesRead);
-                // The holder key must be exactly one SPKI object. Ignore no
-                // trailing data, even when the SPKI prefix is otherwise valid.
-                if (bytesRead != holderPublicKey.Length)
-                {
-                    return false;
-                }
-            }
-            catch (CryptographicException)
-            {
-                return false; // Invalid key format
-            }
-
-            if (!EcCurveGuard.IsP256(ecdsa))
-            {
-                return false; // Only P-256 (ES256) is supported
-            }
-
             // The compact protected header and payload are canonical
             // base64url (ASCII), validated by DecodeString above. Signatures
             // authenticate the exact header.payload bytes, including the dot.
-            // Decode directly from the original input instead of allocating
-            // both an interpolated string and a UTF-8 byte[] per verification.
             const int StackSigningInputLimit = 1024;
             Span<byte> signingInputBytes = secondSeparator <= StackSigningInputLimit
                 ? stackalloc byte[secondSeparator]
@@ -196,11 +173,10 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
             var byteCount = System.Text.Encoding.ASCII.GetBytes(
                 keyBindingJwt.AsSpan(0, secondSeparator), signingInputBytes);
 
-            if (!ecdsa.VerifyData(
+            if (!CryptoBackend.VerifyEcdsaP256Holder(
                 signingInputBytes[..byteCount],
                 signature,
-                HashAlgorithmName.SHA256,
-                DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+                holderPublicKey))
             {
                 return false;
             }

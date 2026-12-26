@@ -1,6 +1,6 @@
+using HeroSdJwt.Cryptography;
 using HeroSdJwt.Encoding;
 using HeroSdJwt.Exceptions;
-using HeroSdJwt.Internal.Ed25519;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Constants = HeroSdJwt.Primitives.Constants;
@@ -14,10 +14,6 @@ namespace HeroSdJwt.Verification;
 /// </summary>
 public class SignatureValidator : ISignatureValidator
 {
-    // RFC 8410 Ed25519 SPKI DER prefix (the 32-byte raw public key follows).
-    private static readonly byte[] _ed25519SpkiPrefix =
-        [0x30, 0x2A, 0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x70, 0x03, 0x21, 0x00];
-
     /// <summary>
     /// Verifies the signature of a JWT.
     /// </summary>
@@ -104,9 +100,9 @@ public class SignatureValidator : ISignatureValidator
 
             return algorithm switch
             {
-                "HS256" => VerifyHmacSha256(input, signatureBytes, publicKey),
-                "HS384" => VerifyHmacSha384(input, signatureBytes, publicKey),
-                _ => VerifyHmacSha512(input, signatureBytes, publicKey)
+                "HS256" => CryptoBackend.VerifyHmacSha256(input, signatureBytes, publicKey),
+                "HS384" => CryptoBackend.VerifyHmacSha384(input, signatureBytes, publicKey),
+                _ => CryptoBackend.VerifyHmacSha512(input, signatureBytes, publicKey)
             };
         }
 
@@ -118,330 +114,21 @@ public class SignatureValidator : ISignatureValidator
 
         return algorithm switch
         {
-            "HS256" => VerifyHmacSha256(signingInputBytes, signatureBytes, publicKey),
-            "HS384" => VerifyHmacSha384(signingInputBytes, signatureBytes, publicKey),
-            "HS512" => VerifyHmacSha512(signingInputBytes, signatureBytes, publicKey),
-            "RS256" => VerifyRsa256(signingInputBytes, signatureBytes, publicKey),
-            "PS256" => VerifyPss256(signingInputBytes, signatureBytes, publicKey),
-            "ES256" => VerifyEcdsa256(signingInputBytes, signatureBytes, publicKey),
-            "ES384" => VerifyEcdsa384(signingInputBytes, signatureBytes, publicKey),
-            "ES512" => VerifyEcdsa512(signingInputBytes, signatureBytes, publicKey),
-            "EdDSA" => VerifyEdDsa(signingInputBytes, signatureBytes, publicKey),
+            "HS256" => CryptoBackend.VerifyHmacSha256(signingInputBytes, signatureBytes, publicKey),
+            "HS384" => CryptoBackend.VerifyHmacSha384(signingInputBytes, signatureBytes, publicKey),
+            "HS512" => CryptoBackend.VerifyHmacSha512(signingInputBytes, signatureBytes, publicKey),
+            "RS256" => CryptoBackend.VerifyRsa256(signingInputBytes, signatureBytes, publicKey, RSASignaturePadding.Pkcs1),
+            "PS256" => CryptoBackend.VerifyRsa256(signingInputBytes, signatureBytes, publicKey, RSASignaturePadding.Pss),
+            "ES256" => CryptoBackend.VerifyEcdsa(signingInputBytes, signatureBytes, publicKey, HashAlgorithmName.SHA256, CryptoBackend.P256_OID, 64, "ES256", "P-256 (secp256r1)"),
+            "ES384" => CryptoBackend.VerifyEcdsa(signingInputBytes, signatureBytes, publicKey, HashAlgorithmName.SHA384, CryptoBackend.P384_OID, 96, "ES384", "P-384 (secp384r1)"),
+            "ES512" => CryptoBackend.VerifyEcdsa(signingInputBytes, signatureBytes, publicKey, HashAlgorithmName.SHA512, CryptoBackend.P521_OID, 132, "ES512", "P-521 (secp521r1)"),
+            "EdDSA" => CryptoBackend.VerifyEd25519(signingInputBytes, signatureBytes, publicKey),
 #if NET10_0_OR_GREATER
-            "MLDSA65" => VerifyMlDsa65(signingInputBytes, signatureBytes, publicKey),
-            "MLDSA87" => VerifyMlDsa87(signingInputBytes, signatureBytes, publicKey),
+            "MLDSA65" => CryptoBackend.VerifyMlDsa65(signingInputBytes, signatureBytes, publicKey),
+            "MLDSA87" => CryptoBackend.VerifyMlDsa87(signingInputBytes, signatureBytes, publicKey),
 #endif
             _ => throw new AlgorithmNotSupportedException($"Algorithm '{algorithm}' verification not implemented")
         };
-    }
-
-    /// <summary>
-    /// Verifies an HMAC-SHA256 signature using constant-time comparison.
-    /// </summary>
-    private static bool VerifyHmacSha256(ReadOnlySpan<byte> data, byte[] signature, byte[] key)
-    {
-        // RFC 7518 Section 3.2 forbids authenticating HMAC JWTs with
-        // keys shorter than the algorithm's digest, even when the MAC matches.
-        if (key.Length < 32 || signature.Length != 32)
-        {
-            return false;
-        }
-
-        // Compute into stack memory: neither an HMAC instance nor a digest
-        // byte array is needed for this high-frequency verification path.
-        Span<byte> computedSignature = stackalloc byte[32];
-        _ = HMACSHA256.HashData(key, data, computedSignature);
-        return CryptographicOperations.FixedTimeEquals(computedSignature, signature);
-    }
-
-
-    /// <summary>
-    /// Verifies an HMAC-SHA384 signature using constant-time comparison.
-    /// </summary>
-    private static bool VerifyHmacSha384(ReadOnlySpan<byte> data, byte[] signature, byte[] key)
-    {
-        // RFC 7518 Section 3.2 forbids authenticating HMAC JWTs with
-        // keys shorter than the algorithm's digest, even when the MAC matches.
-        if (key.Length < 48 || signature.Length != 48)
-        {
-            return false;
-        }
-
-        // Compute into stack memory: neither an HMAC instance nor a digest
-        // byte array is needed for this high-frequency verification path.
-        Span<byte> computedSignature = stackalloc byte[48];
-        _ = HMACSHA384.HashData(key, data, computedSignature);
-        return CryptographicOperations.FixedTimeEquals(computedSignature, signature);
-    }
-
-    /// <summary>
-    /// Verifies an HMAC-SHA512 signature using constant-time comparison.
-    /// </summary>
-    private static bool VerifyHmacSha512(ReadOnlySpan<byte> data, byte[] signature, byte[] key)
-    {
-        // RFC 7518 Section 3.2 forbids authenticating HMAC JWTs with
-        // keys shorter than the algorithm's digest, even when the MAC matches.
-        if (key.Length < 64 || signature.Length != 64)
-        {
-            return false;
-        }
-
-        // Compute into stack memory: neither an HMAC instance nor a digest
-        // byte array is needed for this high-frequency verification path.
-        Span<byte> computedSignature = stackalloc byte[64];
-        _ = HMACSHA512.HashData(key, data, computedSignature);
-        return CryptographicOperations.FixedTimeEquals(computedSignature, signature);
-    }
-
-    /// <summary>
-    /// Verifies an RSA-SHA256 signature.
-    /// Requires minimum 2048-bit RSA keys for security.
-    /// </summary>
-    private static bool VerifyRsa256(byte[] data, byte[] signature, byte[] publicKeyBytes)
-    {
-        try
-        {
-            using var rsa = RSA.Create();
-            rsa.ImportSubjectPublicKeyInfo(publicKeyBytes, out var bytesRead);
-            // ImportSubjectPublicKeyInfo accepts an ASN.1 prefix. The trusted
-            // verification key must be exactly one SPKI object, no suffix.
-            if (bytesRead != publicKeyBytes.Length)
-            {
-                return false;
-            }
-
-            // Validate minimum key size (2048 bits per NIST recommendations)
-            const int MinimumRsaKeySize = 2048;
-            return rsa.KeySize >= MinimumRsaKeySize
-                ? rsa.VerifyData(data, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
-                : throw new SdJwtException(
-                    $"RSA key size {rsa.KeySize} is below minimum required size of {MinimumRsaKeySize} bits",
-                    ErrorCode.InvalidInput);
-        }
-        catch (SdJwtException)
-        {
-            throw; // Re-throw our validation exceptions
-        }
-        catch (CryptographicException)
-        {
-            // Signature verification failed - legitimate cryptographic failure
-            return false;
-        }
-        catch (ArgumentException)
-        {
-            // Invalid key format
-            return false;
-        }
-        catch
-        {
-            // Other unexpected errors - fail safely
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// Verifies an RSA-PSS signature with SHA-256.
-    /// Requires minimum 2048-bit RSA keys for security.
-    /// </summary>
-    private static bool VerifyPss256(byte[] data, byte[] signature, byte[] publicKeyBytes)
-    {
-        try
-        {
-            using var rsa = RSA.Create();
-            rsa.ImportSubjectPublicKeyInfo(publicKeyBytes, out var bytesRead);
-            // ImportSubjectPublicKeyInfo accepts an ASN.1 prefix. The trusted
-            // verification key must be exactly one SPKI object, no suffix.
-            if (bytesRead != publicKeyBytes.Length)
-            {
-                return false;
-            }
-
-            // Validate minimum key size (2048 bits per NIST recommendations)
-            const int MinimumRsaKeySize = 2048;
-            return rsa.KeySize >= MinimumRsaKeySize
-                ? rsa.VerifyData(data, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pss)
-                : throw new SdJwtException(
-                    $"RSA key size {rsa.KeySize} is below minimum required size of {MinimumRsaKeySize} bits",
-                    ErrorCode.InvalidInput);
-        }
-        catch (SdJwtException)
-        {
-            throw; // Re-throw our validation exceptions
-        }
-        catch (CryptographicException)
-        {
-            // Signature verification failed - legitimate cryptographic failure
-            return false;
-        }
-        catch (ArgumentException)
-        {
-            // Invalid key format
-            return false;
-        }
-        catch
-        {
-            // Other unexpected errors - fail safely
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// Verifies an ECDSA-SHA256 signature.
-    /// Validates that the curve is P-256 (secp256r1) as required for ES256.
-    /// </summary>
-    private static bool VerifyEcdsa256(byte[] data, byte[] signature, byte[] publicKeyBytes)
-    {
-        try
-        {
-            using var ecdsa = ECDsa.Create();
-            ecdsa.ImportSubjectPublicKeyInfo(publicKeyBytes, out var bytesRead);
-            // ImportSubjectPublicKeyInfo accepts an ASN.1 prefix. The trusted
-            // verification key must be exactly one SPKI object, no suffix.
-            if (bytesRead != publicKeyBytes.Length)
-            {
-                return false;
-            }
-
-            // Validate curve parameters for ES256 (must be P-256/secp256r1)
-            var parameters = ecdsa.ExportParameters(false);
-            if (parameters.Curve.Oid?.Value != "1.2.840.10045.3.1.7") // P-256 OID
-            {
-                throw new SdJwtException(
-                    "ES256 requires P-256 (secp256r1) curve",
-                    ErrorCode.InvalidInput);
-            }
-
-            // JOSE ECDSA signatures use fixed-width R||S (IEEE P1363), not DER.
-            // Reject invalid signatures without a second cryptographic attempt.
-            return signature.Length == 64 &&
-                ecdsa.VerifyData(data, signature, HashAlgorithmName.SHA256,
-                    DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
-        }
-        catch (SdJwtException)
-        {
-            throw; // Re-throw our validation exceptions
-        }
-        catch (CryptographicException)
-        {
-            // Signature verification failed - legitimate cryptographic failure
-            return false;
-        }
-        catch (ArgumentException)
-        {
-            // Invalid key format
-            return false;
-        }
-        catch
-        {
-            // Other unexpected errors - fail safely
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// Verifies an ECDSA-SHA384 signature.
-    /// Validates that the curve is P-384 (secp384r1) as required for ES384.
-    /// </summary>
-    private static bool VerifyEcdsa384(byte[] data, byte[] signature, byte[] publicKeyBytes)
-    {
-        try
-        {
-            using var ecdsa = ECDsa.Create();
-            ecdsa.ImportSubjectPublicKeyInfo(publicKeyBytes, out var bytesRead);
-            // ImportSubjectPublicKeyInfo accepts an ASN.1 prefix. The trusted
-            // verification key must be exactly one SPKI object, no suffix.
-            if (bytesRead != publicKeyBytes.Length)
-            {
-                return false;
-            }
-
-            // Validate curve parameters for ES384 (must be P-384/secp384r1)
-            var parameters = ecdsa.ExportParameters(false);
-            if (parameters.Curve.Oid?.Value != "1.3.132.0.34") // P-384 OID
-            {
-                throw new SdJwtException(
-                    "ES384 requires P-384 (secp384r1) curve",
-                    ErrorCode.InvalidInput);
-            }
-
-            // JOSE ECDSA signatures use fixed-width R||S (IEEE P1363), not DER.
-            // Reject invalid signatures without a second cryptographic attempt.
-            return signature.Length == 96 &&
-                ecdsa.VerifyData(data, signature, HashAlgorithmName.SHA384,
-                    DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
-        }
-        catch (SdJwtException)
-        {
-            throw; // Re-throw our validation exceptions
-        }
-        catch (CryptographicException)
-        {
-            // Signature verification failed - legitimate cryptographic failure
-            return false;
-        }
-        catch (ArgumentException)
-        {
-            // Invalid key format
-            return false;
-        }
-        catch
-        {
-            // Other unexpected errors - fail safely
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// Verifies an ECDSA-SHA512 signature.
-    /// Validates that the curve is P-521 (secp521r1) as required for ES512.
-    /// </summary>
-    private static bool VerifyEcdsa512(byte[] data, byte[] signature, byte[] publicKeyBytes)
-    {
-        try
-        {
-            using var ecdsa = ECDsa.Create();
-            ecdsa.ImportSubjectPublicKeyInfo(publicKeyBytes, out var bytesRead);
-            // ImportSubjectPublicKeyInfo accepts an ASN.1 prefix. The trusted
-            // verification key must be exactly one SPKI object, no suffix.
-            if (bytesRead != publicKeyBytes.Length)
-            {
-                return false;
-            }
-
-            // Validate curve parameters for ES512 (must be P-521/secp521r1)
-            var parameters = ecdsa.ExportParameters(false);
-            if (parameters.Curve.Oid?.Value != "1.3.132.0.35") // P-521 OID
-            {
-                throw new SdJwtException(
-                    "ES512 requires P-521 (secp521r1) curve",
-                    ErrorCode.InvalidInput);
-            }
-
-            // JOSE ECDSA signatures use fixed-width R||S (IEEE P1363), not DER.
-            // Reject invalid signatures without a second cryptographic attempt.
-            return signature.Length == 132 &&
-                ecdsa.VerifyData(data, signature, HashAlgorithmName.SHA512,
-                    DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
-        }
-        catch (SdJwtException)
-        {
-            throw; // Re-throw our validation exceptions
-        }
-        catch (CryptographicException)
-        {
-            // Signature verification failed - legitimate cryptographic failure
-            return false;
-        }
-        catch (ArgumentException)
-        {
-            // Invalid key format
-            return false;
-        }
-        catch
-        {
-            // Other unexpected errors - fail safely
-            return false;
-        }
     }
 
     /// <summary>
@@ -577,49 +264,6 @@ public class SignatureValidator : ISignatureValidator
     }
 
     /// <summary>
-    /// Verifies an EdDSA signature using Ed25519.
-    /// </summary>
-    private static bool VerifyEdDsa(byte[] data, byte[] signature, byte[] publicKeyBytes)
-    {
-        try
-        {
-            // An RFC 8410 Ed25519 SubjectPublicKeyInfo is exactly 44 bytes
-            // of DER: SEQUENCE, Ed25519 OID with absent parameters, then a
-            // BIT STRING with zero unused bits and the raw 32-byte key.
-            // Require the complete canonical prefix rather than accepting
-            // a permissively parsed SPKI or a trailing ASN.1 object.
-            if (publicKeyBytes.Length == 44 &&
-                publicKeyBytes.AsSpan(0, _ed25519SpkiPrefix.Length).SequenceEqual(_ed25519SpkiPrefix))
-            {
-                publicKeyBytes = publicKeyBytes.AsSpan(_ed25519SpkiPrefix.Length).ToArray();
-            }
-            else if (publicKeyBytes.Length != 32)
-            {
-                throw new SdJwtException(
-                    $"Ed25519 public key must be 32 raw bytes or a 44-byte RFC 8410 SPKI. Provided key is {publicKeyBytes.Length} bytes.",
-                    ErrorCode.InvalidInput);
-            }
-
-            // Validate signature size
-            if (signature.Length != 64)
-            {
-                return false; // Invalid signature length
-            }
-
-            return Ed25519Operations.CryptoSignVerify(signature, 0, data, 0, data.Length, publicKeyBytes, 0);
-        }
-        catch (SdJwtException)
-        {
-            throw; // Re-throw our validation exceptions
-        }
-        catch
-        {
-            // Any other error - fail safely
-            return false;
-        }
-    }
-
-    /// <summary>
     /// Validates the signed JOSE algorithm selection before cryptographic work
     /// or invocation of an application-provided key resolver.
     /// </summary>
@@ -707,65 +351,6 @@ public class SignatureValidator : ISignatureValidator
             _ => false
         };
     }
-
-#if NET10_0_OR_GREATER
-    /// <summary>
-    /// Verifies an ML-DSA-65 post-quantum digital signature.
-    /// Public key must be in binary format per FIPS 204.
-    /// </summary>
-    /// <param name="data">Data that was signed.</param>
-    /// <param name="signature">ML-DSA-65 signature (~3,309 bytes).</param>
-    /// <param name="publicKeyBytes">ML-DSA-65 public key (~1,952 bytes).</param>
-    /// <returns>True if signature is valid; otherwise, false.</returns>
-    private static bool VerifyMlDsa65(byte[] data, byte[] signature, byte[] publicKeyBytes)
-    {
-        // Placeholder for HeroCrypt integration once available
-        throw new NotSupportedException(
-            "ML-DSA-65 verification requires the HeroCrypt PQC package (pending release).");
-
-        // Expected implementation (when .NET 10 PQC APIs are available):
-        // try
-        // {
-        //     using var mlDsa = MLDsa65.Create();
-        //     mlDsa.ImportPublicKey(publicKeyBytes);
-        //     return mlDsa.VerifyData(data, signature);
-        // }
-        // catch (CryptographicException)
-        // {
-        //     // Invalid key format or verification failure
-        //     return false;
-        // }
-    }
-
-    /// <summary>
-    /// Verifies an ML-DSA-87 post-quantum digital signature.
-    /// Public key must be in binary format per FIPS 204.
-    /// </summary>
-    /// <param name="data">Data that was signed.</param>
-    /// <param name="signature">ML-DSA-87 signature (~4,627 bytes).</param>
-    /// <param name="publicKeyBytes">ML-DSA-87 public key (~2,592 bytes).</param>
-    /// <returns>True if signature is valid; otherwise, false.</returns>
-    private static bool VerifyMlDsa87(byte[] data, byte[] signature, byte[] publicKeyBytes)
-    {
-        // Placeholder for HeroCrypt integration once available
-        throw new NotSupportedException(
-            "ML-DSA-87 verification requires the HeroCrypt PQC package (pending release).");
-
-        // Expected implementation (when .NET 10 PQC APIs are available):
-        // try
-        // {
-        //     using var mlDsa = MLDsa87.Create();
-        //     mlDsa.ImportPublicKey(publicKeyBytes);
-        //     return mlDsa.VerifyData(data, signature);
-        // }
-        // catch (CryptographicException)
-        // {
-        //     // Invalid key format or verification failure
-        //     return false;
-        // }
-    }
-#endif
-
 
     // Compact JWS payload and signature segments must be unpadded ASCII
     // base64url with zero unused bits. Validate their original text before

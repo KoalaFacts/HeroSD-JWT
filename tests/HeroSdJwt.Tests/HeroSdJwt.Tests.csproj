@@ -36,4 +36,18 @@
     <ProjectReference Include="..\..\src\HeroSdJwt.AspNetCore\HeroSdJwt.AspNetCore.csproj" />
   </ItemGroup>
 
+  <!-- Ensure netstandard2.0 and netstandard2.1 core assemblies and their runtime polyfill DLLs
+       are staged under the test output directory for NetStandardInteropTests, including on
+       single-TFM CI builds (e.g. dotnet build -f net11.0). -->
+  <Target Name="EnsureNetStandardHeroSdJwtBuilt" AfterTargets="Build" Condition="'$(TargetFramework)' != ''">
+    <MSBuild Projects="..\..\src\HeroSdJwt\HeroSdJwt.csproj"
+             Properties="TargetFramework=netstandard2.0;Configuration=$(Configuration);CopyLocalLockFileAssemblies=true;OutDir=$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/$(OutputPath)ns-interop/netstandard2.0/'))"
+             BuildInParallel="false"
+             Targets="Build" />
+    <MSBuild Projects="..\..\src\HeroSdJwt\HeroSdJwt.csproj"
+             Properties="TargetFramework=netstandard2.1;Configuration=$(Configuration);CopyLocalLockFileAssemblies=true;OutDir=$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/$(OutputPath)ns-interop/netstandard2.1/'))"
+             BuildInParallel="false"
+             Targets="Build" />
+  </Target>
+
 </Project>
