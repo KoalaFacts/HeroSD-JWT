@@ -56,6 +56,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         IRevocationStore? revocationStore = null)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(ecPublicKeyConverter);
         ArgumentNullException.ThrowIfNull(signatureValidator);
         ArgumentNullException.ThrowIfNull(digestValidator);
         ArgumentNullException.ThrowIfNull(keyBindingValidator);

@@ -51,6 +51,7 @@ internal static class StorageFailureClassifier
             // These IOException subclasses can reflect corrupt records or
             // broken local configuration rather than temporary transport faults.
             InvalidDataException or EndOfStreamException or FileNotFoundException or
+                FileLoadException or DriveNotFoundException or
                 DirectoryNotFoundException or PathTooLongException => false,
             IOException => true,
             TimeoutException => true,

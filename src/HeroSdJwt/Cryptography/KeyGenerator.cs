@@ -56,15 +56,22 @@ public class KeyGenerator : IKeyGenerator
     {
         // Generate a random 32-byte seed
         byte[] seed = new byte[32];
-        RandomNumberGenerator.Fill(seed);
-
-        // Generate Ed25519 key pair from seed
         byte[] publicKey = new byte[32];
         byte[] expandedPrivateKey = new byte[64];
 
-        Ed25519Operations.CryptoSignKeypair(publicKey, 0, expandedPrivateKey, 0, seed, 0);
+        try
+        {
+            RandomNumberGenerator.Fill(seed);
 
-        return new KeyPair(expandedPrivateKey, publicKey);
+            // Generate Ed25519 key pair from seed
+            Ed25519Operations.CryptoSignKeypair(publicKey, 0, expandedPrivateKey, 0, seed, 0);
+
+            return new KeyPair(expandedPrivateKey, publicKey);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(seed);
+        }
     }
 
     /// <inheritdoc/>

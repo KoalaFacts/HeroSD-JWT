@@ -4,6 +4,8 @@
 //
 // Curve25519 and Ed25519 by Dan Bernstein - public domain (Ref10 from SUPERCOP)
 
+using System.Security.Cryptography;
+
 namespace HeroSdJwt.Internal.Ed25519;
 
 /// <summary>
@@ -115,9 +117,14 @@ internal static class Ed25519
 
         var publicKey = new byte[PUBLIC_KEY_SIZE_IN_BYTES];
         var expandedPrivateKey = new byte[EXPANDED_PRIVATE_KEY_SIZE_IN_BYTES];
-
-        Ed25519Operations.CryptoSignKeypair(publicKey, 0, expandedPrivateKey, 0, privateKeySeed, 0);
-
-        return publicKey;
+        try
+        {
+            Ed25519Operations.CryptoSignKeypair(publicKey, 0, expandedPrivateKey, 0, privateKeySeed, 0);
+            return publicKey;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(expandedPrivateKey);
+        }
     }
 }

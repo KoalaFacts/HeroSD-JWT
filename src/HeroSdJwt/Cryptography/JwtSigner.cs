@@ -6,6 +6,7 @@ using System.Buffers;
 using System.Formats.Asn1;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace HeroSdJwt.Cryptography;
 
@@ -230,7 +231,7 @@ public class JwtSigner : IJwtSigner
             // Do not copy or DER-convert the signing result.
             return ecdsa.SignData(data, HashAlgorithmName.SHA256);
         }
-        catch (CryptographicException ex)
+        catch (Exception ex) when (ex is CryptographicException or PlatformNotSupportedException)
         {
             throw new ArgumentException(
                 "Invalid ECDSA private key format. Expected PKCS#8 PrivateKeyInfo format with P-256 curve.",
@@ -290,11 +291,10 @@ public class JwtSigner : IJwtSigner
                     nameof(privateKeyBytes));
             }
 
-            // Temporary key material is not retained after signing.
-            var publicKey = new byte[Ed25519.PUBLIC_KEY_SIZE_IN_BYTES];
+            // CryptoSign re-derives both the scalar and nonce prefix from seed
+            // (ignoring trailing bytes), so avoid a redundant CryptoSignKeypair.
             expandedPrivateKey = new byte[Ed25519.EXPANDED_PRIVATE_KEY_SIZE_IN_BYTES];
-            Ed25519Operations.CryptoSignKeypair(
-                publicKey, 0, expandedPrivateKey, 0, seed, 0);
+            Buffer.BlockCopy(seed, 0, expandedPrivateKey, 0, seed.Length);
             return Ed25519.Sign(data, expandedPrivateKey);
         }
         catch (AsnContentException ex)
@@ -405,7 +405,7 @@ public class JwtSigner : IJwtSigner
             // Do not copy or DER-convert the signing result.
             return ecdsa.SignData(data, HashAlgorithmName.SHA384);
         }
-        catch (CryptographicException ex)
+        catch (Exception ex) when (ex is CryptographicException or PlatformNotSupportedException)
         {
             throw new ArgumentException(
                 "Invalid ECDSA private key format. Expected PKCS#8 PrivateKeyInfo format with P-384 curve.",
@@ -446,7 +446,7 @@ public class JwtSigner : IJwtSigner
             // Do not copy or DER-convert the signing result.
             return ecdsa.SignData(data, HashAlgorithmName.SHA512);
         }
-        catch (CryptographicException ex)
+        catch (Exception ex) when (ex is CryptographicException or PlatformNotSupportedException)
         {
             throw new ArgumentException(
                 "Invalid ECDSA private key format. Expected PKCS#8 PrivateKeyInfo format with P-521 curve.",
@@ -556,6 +556,24 @@ public class JwtSigner : IJwtSigner
             case long l:
                 writer.WriteNumberValue(l);
                 break;
+            case uint ui:
+                writer.WriteNumberValue(ui);
+                break;
+            case ulong ul:
+                writer.WriteNumberValue(ul);
+                break;
+            case short sh:
+                writer.WriteNumberValue(sh);
+                break;
+            case ushort ush:
+                writer.WriteNumberValue(ush);
+                break;
+            case byte by:
+                writer.WriteNumberValue(by);
+                break;
+            case sbyte sby:
+                writer.WriteNumberValue(sby);
+                break;
             case double d:
                 writer.WriteNumberValue(d);
                 break;
@@ -568,6 +586,19 @@ public class JwtSigner : IJwtSigner
             case bool b:
                 writer.WriteBooleanValue(b);
                 break;
+            case Guid guid:
+                writer.WriteStringValue(guid);
+                break;
+            case DateTime dateTime:
+                writer.WriteStringValue(dateTime);
+                break;
+            case DateTimeOffset dateTimeOffset:
+                writer.WriteStringValue(dateTimeOffset);
+                break;
+            case Uri uri:
+                EnsureClaimStringFits(uri.OriginalString);
+                writer.WriteStringValue(uri.OriginalString);
+                break;
             case JsonElement je:
                 // A valid signature must not sign ambiguous claim values that
                 // the verifier will reject (including escaped-name aliases).
@@ -579,6 +610,10 @@ public class JwtSigner : IJwtSigner
                 }
 
                 je.WriteTo(writer);
+                break;
+            case JsonNode node:
+                ValidateJsonNode(node);
+                node.WriteTo(writer);
                 break;
             case null:
                 writer.WriteNullValue();
@@ -620,6 +655,29 @@ public class JwtSigner : IJwtSigner
 
                     writer.WritePropertyName(name);
                     WriteValue(writer, entry.Value!);
+                }
+
+                writer.WriteEndObject();
+                break;
+            case IReadOnlyDictionary<string, object> readOnlyObjectDict:
+                writer.WriteStartObject();
+                foreach (var kvp in readOnlyObjectDict)
+                {
+                    EnsureClaimStringFits(kvp.Key);
+                    writer.WritePropertyName(kvp.Key);
+                    WriteValue(writer, kvp.Value);
+                }
+
+                writer.WriteEndObject();
+                break;
+            case IReadOnlyDictionary<string, string> readOnlyStringDict:
+                writer.WriteStartObject();
+                foreach (var kvp in readOnlyStringDict)
+                {
+                    EnsureClaimStringFits(kvp.Key);
+                    writer.WritePropertyName(kvp.Key);
+                    EnsureClaimStringFits(kvp.Value);
+                    writer.WriteStringValue(kvp.Value);
                 }
 
                 writer.WriteEndObject();
@@ -668,6 +726,51 @@ public class JwtSigner : IJwtSigner
             throw new ArgumentException(
                 $"JWT claim JSON exceeds the maximum allowed size of {Constants.MAX_JWT_SIZE_BYTES} bytes.",
                 nameof(value));
+        }
+    }
+
+    private static void ValidateJsonNode(JsonNode? node, int depth = 0)
+    {
+        if (depth > MAX_VERIFIER_JSON_DEPTH)
+        {
+            throw new ArgumentException(
+                $"JWT claim nesting exceeds the maximum allowed depth of {MAX_VERIFIER_JSON_DEPTH}.",
+                nameof(node));
+        }
+
+        switch (node)
+        {
+            case null:
+                break;
+            case JsonObject obj:
+                foreach (var property in obj)
+                {
+                    EnsureClaimStringFits(property.Key);
+                    ValidateJsonNode(property.Value, depth + 1);
+                }
+
+                break;
+            case JsonArray array:
+                foreach (var item in array)
+                {
+                    ValidateJsonNode(item, depth + 1);
+                }
+
+                break;
+            case JsonValue val when val.TryGetValue<string>(out var text):
+                EnsureClaimStringFits(text);
+                break;
+            case JsonValue val when val.TryGetValue<JsonElement>(out var element):
+                if (JsonObjectMemberGuard.HasInvalidOrDuplicateNamesRecursively(element))
+                {
+                    throw new ArgumentException(
+                        "JWT claim value contains duplicate or invalid JSON object member names.",
+                        nameof(node));
+                }
+
+                break;
+            default:
+                break;
         }
     }
 

@@ -143,6 +143,10 @@ internal readonly struct ClaimPath
             }
 
             var baseName = claimSpec[..openBracket];
+            if (string.IsNullOrWhiteSpace(baseName))
+            {
+                throw new ArgumentException($"Invalid claim specification '{claimSpec}': claim name before '[' cannot be whitespace", nameof(claimSpec));
+            }
 
             // Find closing bracket
             var closeBracket = claimSpec.IndexOf(']', openBracket);
