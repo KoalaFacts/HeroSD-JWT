@@ -4,7 +4,7 @@
 [![NuGet Downloads](https://img.shields.io/nuget/dt/HeroSD-JWT.svg?style=flat-square&logo=nuget&label=Downloads)](https://www.nuget.org/packages/HeroSD-JWT/)
 [![Build Status](https://img.shields.io/github/actions/workflow/status/KoalaFacts/HeroSD-JWT/ci.yml?branch=main&style=flat-square&logo=github&label=Build)](https://github.com/KoalaFacts/HeroSD-JWT/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
-[![.NET](https://img.shields.io/badge/.NET-8.0%20%7C%209.0%20%7C%2010.0-512BD4?style=flat-square&logo=.net)](https://dotnet.microsoft.com/)
+[![.NET](https://img.shields.io/badge/.NET-8.0%20%7C%209.0%20%7C%2010.0%20%7C%2011.0-512BD4?style=flat-square&logo=.net)](https://dotnet.microsoft.com/)
 [![Native AOT requires validation](https://img.shields.io/badge/Native%20AOT-verify%20per%20path-blue?style=flat-square)](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/)
 
 A .NET library implementing SD-JWT (Selective Disclosure for JSON Web Tokens) according to the IETF [draft-ietf-oauth-selective-disclosure-jwt](https://datatracker.ietf.org/doc/draft-ietf-oauth-selective-disclosure-jwt/) specification.
@@ -31,7 +31,7 @@ SD-JWT enables privacy-preserving credential sharing by allowing holders to sele
 - [Development](#development)
 - [Testing](#testing)
 - [Performance](#performance)
-- [Roadmap](#roadmap)
+- [Roadmap](docs/contributors/roadmap.md)
 - [Documentation](#documentation)
 - [Contributing](#contributing)
 - [License](#license)
@@ -499,9 +499,10 @@ This library implements security best practices:
 
 - **Hash algorithms**: SHA-256 (default), SHA-384, SHA-512
 - **Signature algorithms**:
-  - **HS256** (HMAC-SHA256) - Symmetric signing with HMAC
-  - **RS256** (RSA-SHA256) - Asymmetric signing with RSA (minimum 2048 bits)
-  - **ES256** (ECDSA-P256-SHA256) - Asymmetric signing with ECDSA (P-256 curve)
+  - **HS256 / HS384 / HS512** (HMAC-SHA256/384/512) - Symmetric signing with HMAC
+  - **RS256 / PS256** (RSA-SHA256 / RSA-PSS-SHA256) - Asymmetric signing with RSA (minimum 2048 bits)
+  - **ES256 / ES384 / ES512** (ECDSA P-256/P-384/P-521) - Asymmetric signing with ECDSA (IEEE P1363 raw `R||S`)
+  - **EdDSA** (Ed25519) - Asymmetric signing with Ed25519
 
 ### Security Policy
 
@@ -513,7 +514,7 @@ For vulnerability reporting and security best practices, see:
 
 - **Package consumers**: supported target frameworks are `net8.0`, `net9.0`, `net10.0`, and `net11.0` (.NET 8 and 9 left Microsoft support on 2026-11-10; their targets are kept).
 - **Building this repository**: install exactly **.NET SDK 11.0.100** (the .NET 11 GA SDK) as pinned by [global.json](global.json), with SDK roll-forward disabled. Install the .NET 8, 9 and 10 runtimes (and ASP.NET Core runtimes) to run tests for all four target frameworks.
-- **Core package dependencies**: the .NET 8 target references `Microsoft.Bcl.Memory` to provide `Base64Url` APIs; .NET 9/10 use the native BCL APIs.
+- **Core package dependencies**: the .NET 8 target references `Microsoft.Bcl.Memory` to provide `Base64Url` APIs; .NET 9/10/11 use the native BCL APIs.
 - **Vendored cryptography**: Ed25519 includes source ported from Chaos.NaCl; see [third-party notices](src/HeroSdJwt/Internal/Ed25519/THIRD-PARTY-NOTICES.txt).
 
 ## Native AOT and Trimming Compatibility

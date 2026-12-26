@@ -43,7 +43,8 @@ By participating in this project, you agree to maintain a respectful and inclusi
 
 ### Prerequisites
 
-- .NET 8.0 SDK or .NET 9.0 SDK
+- .NET SDK **11.0.100** (pinned by `global.json`, with roll-forward disabled)
+- .NET 8.0, 9.0, and 10.0 runtimes (and ASP.NET Core runtimes) to execute tests across all four target frameworks
 - Your favorite C# IDE (Visual Studio, VS Code, Rider)
 - Git
 
@@ -68,17 +69,14 @@ dotnet build -c Release
 ```
 HeroSD-JWT/
 ├── src/
-│   ├── Core/               # Domain models
-│   ├── Common/             # Shared utilities
-│   ├── Issuance/          # SD-JWT creation
-│   ├── Presentation/      # Presentation creation
-│   └── Verification/      # Verification logic
+│   ├── HeroSdJwt/             # Core SD-JWT library (Issuance, Presentation, Verification, Cryptography, KeyBinding, Models, Primitives)
+│   └── HeroSdJwt.AspNetCore/  # ASP.NET Core integration (DI, AuthenticationHandler, distributed replay/revocation)
 ├── tests/
-│   ├── Unit/              # Unit tests
-│   ├── Integration/       # Integration tests
-│   ├── Contract/          # API contract tests
-│   └── Security/          # Security tests
-└── docs/                  # Documentation
+│   ├── HeroSdJwt.Tests/           # Unit, Integration, Contract, Scenarios, Security, Fuzz, Load, Verification tests
+│   └── HeroSdJwt.AspNetCore.Tests/ # ASP.NET Core unit and integration tests
+├── benchmarks/                # BenchmarkDotNet suite
+├── examples/                  # Sample ASP.NET Core applications
+└── docs/                      # Documentation
 ```
 
 ## Making Changes
@@ -148,7 +146,7 @@ test(security): add timing attack resistance tests
 
 ### Running Tests
 
-Tests use xUnit **4.0.2**, via the official `xunit.v3.mtp-off` NuGet package, with `xunit.runner.visualstudio` **4.0.1** for VSTest discovery. The NuGet package name retains `v3`, but its resolved framework version is 4.0.2; this repository intentionally uses the VSTest integration to preserve its TRX and Coverlet workflows on .NET 8/9/10. Update the two test-project lock files when upgrading the framework or adapter (`dotnet restore --force-evaluate -p:RestoreLockedMode=false`), then restore normally in locked mode and run all test targets.
+Tests use xUnit **4.0.2**, via the official `xunit.v3.mtp-off` NuGet package, with `xunit.runner.visualstudio` **4.0.1** for VSTest discovery. The NuGet package name retains `v3`, but its resolved framework version is 4.0.2; this repository intentionally uses the VSTest integration to preserve its TRX and Coverlet workflows on .NET 8/9/10/11. Update the two test-project lock files when upgrading the framework or adapter (`dotnet restore --force-evaluate -p:RestoreLockedMode=false`), then restore normally in locked mode and run all test targets.
 
 ```bash
 # Run all tests

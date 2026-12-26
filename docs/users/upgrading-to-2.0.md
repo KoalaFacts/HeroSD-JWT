@@ -1,10 +1,10 @@
-# Upgrade guide: 1.1.7 to 2.0 (forthcoming)
+# Upgrade guide: 1.1.7 to 2.0.0
 
-**Release preparation (29 October 2026):** the 2.0 package had not been published when this guide was written. Verify the exact tagged version and availability on NuGet before upgrading.
+**Released (29 October 2026):** `v2.0.0` has been published (tag `v2.0.0`). Verify the exact version and availability on NuGet before upgrading.
 
 ## Key-type verification
 
-The verifier default changed from **Either** in 1.1.7 to **Asymmetric** in the development code. Applications signing with HS256 must explicitly configure ExpectedKeyType as VerificationKeyType.Symmetric (on SdJwtVerificationOptions or via SdJwtVerifierBuilder.WithExpectedKeyType). RSA/ECDSA use Asymmetric. Only use Either when accepting both kinds is an intentional, reviewed protocol decision. Never treat a public key as an HMAC secret.
+The verifier default changed from **Either** in 1.1.7 to **Asymmetric** in 2.0.0. Applications signing with HS256 must explicitly configure ExpectedKeyType as VerificationKeyType.Symmetric (on SdJwtVerificationOptions or via SdJwtVerifierBuilder.WithExpectedKeyType). RSA/ECDSA use Asymmetric. Only use Either when accepting both kinds is an intentional, reviewed protocol decision. Never treat a public key as an HMAC secret.
 
 ## Authentication schemes and DI
 
@@ -26,6 +26,6 @@ ISdJwtVerifierAsync avoids synchronous blocking for asynchronous replay/revocati
 
 ## Validate your upgrade
 
-Test real issue/present/verify and authentication flows using the exact published package after the release. Include HS256, invalid signature, wrong issuer/audience, KB-JWT string audience, custom verifier factories and request scopes. The repository's package consumer smoke test installs a **locally packed** artifact on .NET 8/9/10; passing it does not establish that NuGet.org is already serving 2.0.
+Test real issue/present/verify and authentication flows using the exact published package after the release. Include HS256, invalid signature, wrong issuer/audience, KB-JWT string audience, custom verifier factories and request scopes. The repository's package consumer smoke test installs a **locally packed** artifact on .NET 8/9/10/11.
 
 See [authentication policy details](authentication-policy.md) and [changelog](../../CHANGELOG.md).

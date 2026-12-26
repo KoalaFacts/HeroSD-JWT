@@ -617,7 +617,7 @@ HeroSD-JWT includes comprehensive security tests. Run them regularly:
 dotnet test
 
 # Run only security tests
-dotnet test --filter Category=Security
+dotnet test --filter "FullyQualifiedName~HeroSdJwt.Tests.Security"
 ```
 
 Security test categories:
