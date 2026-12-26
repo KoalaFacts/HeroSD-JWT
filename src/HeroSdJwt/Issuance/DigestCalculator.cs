@@ -1,5 +1,6 @@
 using System.Buffers.Text;
 using System.Security.Cryptography;
+using System.Text;
 using Constants = HeroSdJwt.Primitives.Constants;
 using HashAlgorithm = HeroSdJwt.Primitives.HashAlgorithm;
 
@@ -13,7 +14,7 @@ public class DigestCalculator : IDigestCalculator
 {
     // Disclosure hashing must not silently turn malformed UTF-16 into the
     // replacement character: two different caller inputs could then hash alike.
-    private static readonly System.Text.UTF8Encoding _strictUtf8 = new(false, true);
+    private static readonly UTF8Encoding _strictUtf8 = new(false, true);
 
     /// <summary>
     /// Computes the digest of a disclosure using the specified hash algorithm.
@@ -73,7 +74,7 @@ public class DigestCalculator : IDigestCalculator
         {
             return _strictUtf8.GetBytes(disclosure, destination);
         }
-        catch (System.Text.EncoderFallbackException ex)
+        catch (EncoderFallbackException ex)
         {
             throw new ArgumentException("Disclosure contains invalid UTF-16 text.", nameof(disclosure), ex);
         }
@@ -85,7 +86,7 @@ public class DigestCalculator : IDigestCalculator
         {
             return _strictUtf8.GetBytes(disclosure);
         }
-        catch (System.Text.EncoderFallbackException ex)
+        catch (EncoderFallbackException ex)
         {
             throw new ArgumentException("Disclosure contains invalid UTF-16 text.", nameof(disclosure), ex);
         }
@@ -97,7 +98,7 @@ public class DigestCalculator : IDigestCalculator
         {
             return _strictUtf8.GetByteCount(disclosure);
         }
-        catch (System.Text.EncoderFallbackException ex)
+        catch (EncoderFallbackException ex)
         {
             throw new ArgumentException("Disclosure contains invalid UTF-16 text.", nameof(disclosure), ex);
         }

@@ -152,7 +152,7 @@ public class SdJwtVerificationOptions
     {
         var audiences = new List<string>();
 
-        if (!string.IsNullOrWhiteSpace(ExpectedAudience))
+        if (ExpectedAudience is not null && !string.IsNullOrWhiteSpace(ExpectedAudience))
         {
             audiences.Add(ExpectedAudience);
         }

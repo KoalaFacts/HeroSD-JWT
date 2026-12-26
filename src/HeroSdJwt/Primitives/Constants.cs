@@ -1,4 +1,8 @@
+#if !NETSTANDARD2_0
 using System.Collections.Frozen;
+#else
+using System.Collections.ObjectModel;
+#endif
 
 namespace HeroSdJwt.Primitives;
 
@@ -60,6 +64,29 @@ public static class Constants
     /// </summary>
     public const int MAX_JWT_SIZE_BYTES = 65536; // 64 KB
 
+#if NETSTANDARD2_0
+    private static readonly HashSet<string> _reservedClaimsSet =
+    [
+        with(StringComparer.Ordinal),
+        "iss",   // Issuer - identifies who created the JWT
+        "aud",   // Audience - identifies intended recipients
+        "exp",   // Expiration - critical for validity window
+        "nbf",   // Not Before - critical for validity window
+        "cnf",   // Confirmation - holder public key for key binding
+        "iat",   // Issued At - important for replay prevention
+        "sub",   // Subject - often security-sensitive identity
+        "jti",   // JWT ID - important for deduplication/tracking
+        "_sd",   // Selective Disclosure array - internal SD-JWT claim
+        "_sd_alg" // Hash algorithm - internal SD-JWT claim
+    ];
+
+    /// <summary>
+    /// Security-critical JWT claims that MUST NOT be selectively disclosable.
+    /// Per SD-JWT spec section 5.3, these claims are critical for evaluating authenticity and validity.
+    /// </summary>
+    public static readonly IReadOnlyCollection<string> ReservedClaims =
+        new ReadOnlyCollection<string>([.. _reservedClaimsSet]);
+#else
     /// <summary>
     /// Security-critical JWT claims that MUST NOT be selectively disclosable.
     /// Per SD-JWT spec section 5.3, these claims are critical for evaluating authenticity and validity.
@@ -77,6 +104,14 @@ public static class Constants
         "_sd",   // Selective Disclosure array - internal SD-JWT claim
         "_sd_alg" // Hash algorithm - internal SD-JWT claim
     }.ToFrozenSet(StringComparer.Ordinal);
+#endif
+
+    internal static bool IsReservedClaim(string claimName) =>
+#if NETSTANDARD2_0
+        _reservedClaimsSet.Contains(claimName);
+#else
+        ReservedClaims.Contains(claimName);
+#endif
 
     /// <summary>
     /// Maximum age of key binding JWT in seconds (default: 5 minutes).
@@ -98,21 +133,41 @@ public static class Constants
     /// Mapping of hash algorithm enum to string representation in JWT.
     /// </summary>
     public static readonly IReadOnlyDictionary<HashAlgorithm, string> HashAlgorithmNames =
+#if NETSTANDARD2_0
+        new ReadOnlyDictionary<HashAlgorithm, string>(
+            new Dictionary<HashAlgorithm, string>
+            {
+                { HashAlgorithm.Sha256, "sha-256" },
+                { HashAlgorithm.Sha384, "sha-384" },
+                { HashAlgorithm.Sha512, "sha-512" }
+            });
+#else
         new Dictionary<HashAlgorithm, string>
         {
             { HashAlgorithm.Sha256, "sha-256" },
             { HashAlgorithm.Sha384, "sha-384" },
             { HashAlgorithm.Sha512, "sha-512" }
         }.ToFrozenDictionary();
+#endif
 
     /// <summary>
     /// Reverse mapping of hash algorithm string to enum.
     /// </summary>
     public static readonly IReadOnlyDictionary<string, HashAlgorithm> HashAlgorithmFromName =
+#if NETSTANDARD2_0
+        new ReadOnlyDictionary<string, HashAlgorithm>(
+            new Dictionary<string, HashAlgorithm>(StringComparer.Ordinal)
+            {
+                { "sha-256", HashAlgorithm.Sha256 },
+                { "sha-384", HashAlgorithm.Sha384 },
+                { "sha-512", HashAlgorithm.Sha512 }
+            });
+#else
         new Dictionary<string, HashAlgorithm>
         {
             { "sha-256", HashAlgorithm.Sha256 },
             { "sha-384", HashAlgorithm.Sha384 },
             { "sha-512", HashAlgorithm.Sha512 }
         }.ToFrozenDictionary(StringComparer.Ordinal);
+#endif
 }

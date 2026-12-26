@@ -61,12 +61,14 @@ public class EcPublicKeyConverter : IEcPublicKeyConverter
         // - crv: Curve (P-256 for ES256)
         // - x: X coordinate (base64url encoded)
         // - y: Y coordinate (base64url encoded)
+        var x = parameters.Q.X ?? throw new ArgumentException("EC public key is missing X coordinate.", nameof(publicKeyBytes));
+        var y = parameters.Q.Y ?? throw new ArgumentException("EC public key is missing Y coordinate.", nameof(publicKeyBytes));
         return new Dictionary<string, object>
         {
             { "kty", "EC" },
             { "crv", "P-256" },
-            { "x", Base64UrlEncoder.Encode(parameters.Q.X!) },
-            { "y", Base64UrlEncoder.Encode(parameters.Q.Y!) }
+            { "x", Base64UrlEncoder.Encode(x) },
+            { "y", Base64UrlEncoder.Encode(y) }
         };
     }
 

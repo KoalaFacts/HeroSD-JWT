@@ -1145,7 +1145,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             }
 
             // Step 5: Validate key binding if present or required
-            if (!string.IsNullOrWhiteSpace(keyBindingJwt))
+            if (keyBindingJwt is not null && !string.IsNullOrWhiteSpace(keyBindingJwt))
             {
                 // Extract holder's public key from cnf claim
                 if (!payload.TryGetProperty("cnf", out var cnfElement) ||
@@ -1282,7 +1282,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 // Only derive issuer/verifier audience intersections when
                 // a holder-signed proof actually exists. Ordinary presentations
                 // must not rebuild expected-audience sets for unused KB policy.
-                IReadOnlyList<string> keyBindingAudiences = string.IsNullOrWhiteSpace(_options.ExpectedKeyBindingAudience)
+                IReadOnlyList<string> keyBindingAudiences = _options.ExpectedKeyBindingAudience is null || string.IsNullOrWhiteSpace(_options.ExpectedKeyBindingAudience)
                     ? GetMatchingAudiences(expectedAudiences, ExtractAudiences(payload))
                     : [_options.ExpectedKeyBindingAudience];
 
@@ -1589,7 +1589,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             return false;
         }
 
-        if (!TryGetString(typElement, out var typ) || string.IsNullOrEmpty(typ))
+        if (!TryGetString(typElement, out var typ) || typ is null || string.IsNullOrEmpty(typ))
         {
             return false;
         }
@@ -1882,7 +1882,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         if (audElement.ValueKind == JsonValueKind.String)
         {
             var value = audElement.GetString();
-            return string.IsNullOrWhiteSpace(value)
+            return value is null || string.IsNullOrWhiteSpace(value)
                 ? []
                 : [value];
         }

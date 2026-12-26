@@ -141,7 +141,7 @@ public class ClaimValidator : IClaimValidator
     /// <returns>True if any present audience is well-formed and matches the configured audience, or no matching policy is configured; otherwise, false.</returns>
     public bool ValidateAudience(JsonElement payload, string? expectedAudience)
     {
-        var audiences = string.IsNullOrWhiteSpace(expectedAudience)
+        var audiences = expectedAudience is null || string.IsNullOrWhiteSpace(expectedAudience)
             ? Array.Empty<string>()
             : [expectedAudience];
 

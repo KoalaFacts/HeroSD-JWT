@@ -162,10 +162,33 @@ public class InMemoryJtiCache : IJtiCache, IDisposable
     // Called only while holding _sync.
     private void RemoveExpiredEntries(DateTimeOffset now)
     {
+        var earliest = DateTimeOffset.MaxValue;
+#if NETSTANDARD2_0
+        List<JtiCacheKey>? expiredKeys = null;
+        foreach (var entry in _cache)
+        {
+            if (entry.Value <= now)
+            {
+                expiredKeys ??= [];
+                expiredKeys.Add(entry.Key);
+            }
+            else if (entry.Value < earliest)
+            {
+                earliest = entry.Value;
+            }
+        }
+
+        if (expiredKeys is not null)
+        {
+            foreach (var key in expiredKeys)
+            {
+                _ = _cache.Remove(key);
+            }
+        }
+#else
         // .NET 8+ Dictionary.Remove does not invalidate active enumerators.
         // Avoid allocating a temporary key array proportional to the number
         // of expired markers when the cache is full or during timer cleanup.
-        var earliest = DateTimeOffset.MaxValue;
         foreach (var entry in _cache)
         {
             if (entry.Value <= now)
@@ -177,6 +200,7 @@ public class InMemoryJtiCache : IJtiCache, IDisposable
                 earliest = entry.Value;
             }
         }
+#endif
 
         _earliestExpiration = earliest;
     }

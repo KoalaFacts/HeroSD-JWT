@@ -7,8 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 HeroSD-JWT is a .NET library implementing **SD-JWT** (Selective Disclosure for JSON Web Tokens) per the IETF `draft-ietf-oauth-selective-disclosure-jwt` spec. It lets an issuer mint credentials whose individual claims can be selectively revealed by a holder and cryptographically verified by a verifier, without disclosing the rest.
 
 Two shipped packages:
-- **`HeroSdJwt`** (`src/HeroSdJwt`) — the core library. Zero third-party runtime dependencies (BCL only; .NET 8 adds the `Microsoft.Bcl.Memory` polyfill for `Base64Url`). Multi-targets `net8.0;net9.0;net10.0;net11.0` and is AOT-compatible.
-- **`HeroSdJwt.AspNetCore`** (`src/HeroSdJwt.AspNetCore`) — DI registration, an authentication handler, and distributed (`IDistributedCache`-backed) replay-protection / revocation adapters.
+- **`HeroSdJwt`** (`src/HeroSdJwt`) — the core library. Multi-targets `netstandard2.0;net8.0;net9.0;net10.0;net11.0` (`.NET Standard 2.0+` through `.NET 8–11`). Zero third-party runtime dependencies on `net9.0–net11.0` (BCL only; `net8.0` adds `Microsoft.Bcl.Memory`, and `netstandard2.0` adds `Microsoft.Bcl.Memory`, `Microsoft.Bcl.TimeProvider`, `System.Formats.Asn1`, and `System.Text.Json`). AOT-compatible on `net8.0–net11.0`.
+- **`HeroSdJwt.AspNetCore`** (`src/HeroSdJwt.AspNetCore`) — DI registration, an authentication handler, and distributed (`IDistributedCache`-backed) replay-protection / revocation adapters. Multi-targets `net8.0;net9.0;net10.0;net11.0`.
 
 ## Build, Test, Format
 
@@ -39,7 +39,8 @@ dotnet run -c Release --project benchmarks/HeroSdJwt.Benchmarks -- --filter '*'
 - **Central Package Management + Transitive Pinning** is enabled in `Directory.Packages.props` (`ManagePackageVersionsCentrally=true`, `CentralPackageTransitivePinningEnabled=true`, `CentralPackageVersionOverrideEnabled=false`). Manage all NuGet versions (and transitive pins) in `Directory.Packages.props`, omit `Version` on `<PackageReference>`, and regenerate locks with `dotnet restore --force-evaluate`.
 - **`TreatWarningsAsErrors=true`** and **`EnforceCodeStyleInBuild=true`** for `src/` — analyzer warnings and `.editorconfig` style violations fail the build. (Relaxed for `*.Tests`/`*.Benchmarks` projects.)
 - **`RestoreLockedMode=true`** with `packages.lock.json` in every project. If you add/upgrade a `PackageReference`, a normal `restore` fails; regenerate locks with `dotnet restore --force-evaluate`.
-- **`Nullable`** and **`ImplicitUsings`** are enabled. Target frameworks come from `$(SupportedTargetFrameworks)` in `Directory.Build.props` — change versions there, not in individual `.csproj` files.
+- **`Nullable`** and **`ImplicitUsings`** are enabled. Core library targets `netstandard2.0;$(SupportedTargetFrameworks)`; ASP.NET Core, tests, benchmarks, and examples target `$(SupportedTargetFrameworks)` from `Directory.Build.props`.
+- **`.NET Standard 2.0` compatibility**: `src/HeroSdJwt/Internal/NetStandard20/` holds `#if NETSTANDARD2_0`-guarded internal polyfills and pure managed DER ASN.1 SPKI/PKCS#8 RSA & ECDSA codecs. `Constants.ReservedClaims` uses `IReadOnlyCollection<string>` on `netstandard2.0` vs `IReadOnlySet<string>` on `net8.0+` (recorded in `src/HeroSdJwt/CompatibilitySuppressions.xml`). Keep new core library changes compiling cleanly for `netstandard2.0` as well as `net8.0–net11.0`.
 
 ## Architecture
 

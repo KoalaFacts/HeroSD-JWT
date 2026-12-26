@@ -591,7 +591,7 @@ public class SignatureValidator : ISignatureValidator
             if (publicKeyBytes.Length == 44 &&
                 publicKeyBytes.AsSpan(0, _ed25519SpkiPrefix.Length).SequenceEqual(_ed25519SpkiPrefix))
             {
-                publicKeyBytes = publicKeyBytes[_ed25519SpkiPrefix.Length..];
+                publicKeyBytes = publicKeyBytes.AsSpan(_ed25519SpkiPrefix.Length).ToArray();
             }
             else if (publicKeyBytes.Length != 32)
             {
@@ -633,7 +633,7 @@ public class SignatureValidator : ISignatureValidator
         }
 
         var algorithm = algElement.GetString();
-        if (string.IsNullOrWhiteSpace(algorithm))
+        if (algorithm is null || string.IsNullOrWhiteSpace(algorithm))
         {
             throw new SdJwtException(
                 "JWT 'alg' claim cannot be empty",

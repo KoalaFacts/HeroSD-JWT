@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- .NET Standard 2.0+: `HeroSD-JWT` adds the `netstandard2.0` target (spanning `.NET Standard 2.0+` through `.NET 8–11`), backed by official Microsoft BCL polyfills (`Microsoft.Bcl.Memory`, `Microsoft.Bcl.TimeProvider`, `System.Formats.Asn1`, `System.Text.Json` 10.0.16) and managed DER ASN.1 SPKI/PKCS#8 RSA & ECDSA codecs. `net9.0`–`net11.0` remain dependency-free.
 - .NET 11: both packages add the `net11.0` target (.NET 11 GA, 2026-11-10); CI and integration matrices run net11.0. Source builds pin the GA SDK 11.0.100. Benchmarks stay on net8.0–net10.0: the benchmark evidence pipeline pins BenchmarkDotNet 0.15.8, which does not run on .NET 11.
 
 ## [2.0.0] - 2026-10-29

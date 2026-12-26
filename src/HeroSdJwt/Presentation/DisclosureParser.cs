@@ -88,7 +88,7 @@ public class DisclosureParser : IDisclosureParser
         }
 
         var salt = ReadMetadataString(saltElement, "salt");
-        if (string.IsNullOrWhiteSpace(salt))
+        if (salt is null || string.IsNullOrWhiteSpace(salt))
         {
             throw new MalformedDisclosureException("Disclosure salt cannot be empty or whitespace");
         }
@@ -114,7 +114,7 @@ public class DisclosureParser : IDisclosureParser
             }
 
             var claimName = ReadMetadataString(claimNameElement, "claim name");
-            if (string.IsNullOrWhiteSpace(claimName))
+            if (claimName is null || string.IsNullOrWhiteSpace(claimName))
             {
                 throw new MalformedDisclosureException("Disclosure claim name cannot be empty or whitespace");
             }

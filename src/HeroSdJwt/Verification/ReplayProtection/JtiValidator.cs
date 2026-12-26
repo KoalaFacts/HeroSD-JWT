@@ -97,7 +97,7 @@ public class JtiValidator
         }
 
         var issuer = GetRegisteredClaimString(issElement, "iss");
-        if (string.IsNullOrWhiteSpace(issuer))
+        if (issuer is null || string.IsNullOrWhiteSpace(issuer))
         {
             throw new SdJwtException("Issuer claim (iss) cannot be empty", Primitives.ErrorCode.InvalidInput);
         }
@@ -119,7 +119,7 @@ public class JtiValidator
         }
 
         var jti = GetRegisteredClaimString(jtiElement, "jti");
-        if (string.IsNullOrWhiteSpace(jti))
+        if (jti is null || string.IsNullOrWhiteSpace(jti))
         {
             throw new SdJwtException("JWT ID claim (jti) cannot be empty", Primitives.ErrorCode.InvalidInput);
         }

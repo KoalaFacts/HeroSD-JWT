@@ -36,7 +36,12 @@ public class KeyGenerator : IKeyGenerator
             throw new ArgumentException("RSA key size must be at least 2048 bits for security", nameof(keySizeBits));
         }
 
+#if NETSTANDARD2_0
+        using RSA rsa = RSA.Create();
+        rsa.KeySize = keySizeBits;
+#else
         using RSA rsa = RSA.Create(keySizeBits);
+#endif
         byte[] privateKey = rsa.ExportPkcs8PrivateKey();
         byte[] publicKey = rsa.ExportSubjectPublicKeyInfo();
         return new KeyPair(privateKey, publicKey);

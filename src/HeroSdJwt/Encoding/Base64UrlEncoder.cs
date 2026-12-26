@@ -1,5 +1,6 @@
 using HeroSdJwt.Exceptions;
 using System.Buffers.Text;
+using System.Text;
 using ErrorCode = HeroSdJwt.Primitives.ErrorCode;
 
 namespace HeroSdJwt.Encoding;
@@ -22,7 +23,7 @@ public static class Base64UrlEncoder
     private const int MAX_ENCODED_INPUT_LENGTH = ((MAX_INPUT_LENGTH + 2) / 3) * 4;
 
     // Reject non-UTF-8 JSON rather than silently replacing invalid bytes with U+FFFD.
-    private static readonly System.Text.UTF8Encoding _strictUtf8 = new(false, true);
+    private static readonly UTF8Encoding _strictUtf8 = new(false, true);
 
     /// <summary>
     /// Converts a byte array to a base64url-encoded string.
@@ -89,7 +90,7 @@ public static class Base64UrlEncoder
             byte[] bytes = _strictUtf8.GetBytes(text);
             return Encode(bytes);
         }
-        catch (System.Text.EncoderFallbackException ex)
+        catch (EncoderFallbackException ex)
         {
             throw new SdJwtException(
                 "Invalid UTF-16 text in base64url input",
@@ -177,7 +178,7 @@ public static class Base64UrlEncoder
         {
             return _strictUtf8.GetString(bytes);
         }
-        catch (System.Text.DecoderFallbackException ex)
+        catch (DecoderFallbackException ex)
         {
             throw new SdJwtException(
                 "Invalid UTF-8 text in base64url input",

@@ -33,6 +33,7 @@ internal static class StorageFailureClassifier
     private static bool IsKnownTemporaryFailure(Exception cause) =>
         cause switch
         {
+#if NET8_0_OR_GREATER
             // Provider-reported nontransient errors include schema/constraint faults.
             DbException databaseError => databaseError.IsTransient,
             // .NET 8+ reports specific HTTP failures even without a response
@@ -48,6 +49,7 @@ internal static class StorageFailureClassifier
             // oversized response is not a temporary network interruption.
             HttpIOException httpIoError =>
                 httpIoError.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded,
+#endif
             // These IOException subclasses can reflect corrupt records or
             // broken local configuration rather than temporary transport faults.
             InvalidDataException or EndOfStreamException or FileNotFoundException or

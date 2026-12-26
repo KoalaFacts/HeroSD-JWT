@@ -218,7 +218,7 @@ public class SdJwtIssuer(
             // Even one disclosed array element would conceal part of a
             // security-critical claim such as an RFC 7519 audience array.
             var reservedClaimsInList = parsedClaims
-                .Where(p => Constants.ReservedClaims.Contains(p.BaseName))
+                .Where(p => Constants.IsReservedClaim(p.BaseName))
                 .Select(p => p.BaseName)
                 .ToList();
 

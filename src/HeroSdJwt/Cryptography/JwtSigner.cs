@@ -86,7 +86,7 @@ public class JwtSigner : IJwtSigner
         };
 
         // Add key ID if provided (RFC 7515 Section 4.1.4)
-        if (!string.IsNullOrWhiteSpace(keyId))
+        if (keyId is not null && !string.IsNullOrWhiteSpace(keyId))
         {
             // Only emit key IDs that the verifier and revocation stores accept.
             KeyIdValidator.Validate(keyId);
@@ -654,7 +654,9 @@ public class JwtSigner : IJwtSigner
                     EnsureClaimStringFits(name);
 
                     writer.WritePropertyName(name);
+#pragma warning disable IDE0370 // netstandard2.0 DictionaryEntry.Value is unannotated
                     WriteValue(writer, entry.Value!);
+#pragma warning restore IDE0370
                 }
 
                 writer.WriteEndObject();

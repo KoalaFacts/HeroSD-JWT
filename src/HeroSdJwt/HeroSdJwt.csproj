@@ -1,12 +1,12 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-		<TargetFrameworks>$(SupportedTargetFrameworks)</TargetFrameworks>
+		<TargetFrameworks>netstandard2.0;$(SupportedTargetFrameworks)</TargetFrameworks>
     <RootNamespace>HeroSdJwt</RootNamespace>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
 
     <!-- AOT Compatibility -->
-    <IsAotCompatible>true</IsAotCompatible>
+    <IsAotCompatible Condition="'$(TargetFramework)' != 'netstandard2.0'">true</IsAotCompatible>
 
     <!-- Package Metadata -->
     <PackageId>HeroSD-JWT</PackageId>
@@ -17,7 +17,7 @@
     <Authors>KoalaFacts</Authors>
     <Company>KoalaFacts</Company>
     <Product>HeroSD-JWT</Product>
-    <Description>A production-ready .NET library implementing SD-JWT (Selective Disclosure for JSON Web Tokens) according to IETF draft-ietf-oauth-selective-disclosure-jwt. Supports array element disclosure, nested claims, key binding, and multiple signature algorithms (HS256/384/512, RS256, PS256, ES256/384/512, EdDSA/Ed25519). Uses .NET BCL APIs plus Microsoft.Bcl.Memory on .NET 8.</Description>
+    <Description>A production-ready .NET library implementing SD-JWT (Selective Disclosure for JSON Web Tokens) according to IETF draft-ietf-oauth-selective-disclosure-jwt. Supports .NET Standard 2.0+ through .NET 8-11, array element disclosure, nested claims, key binding, and multiple signature algorithms (HS256/384/512, RS256, PS256, ES256/384/512, EdDSA/Ed25519). Uses .NET BCL APIs plus Microsoft.Bcl.Memory on .NET 8 and official Microsoft BCL polyfills on .NET Standard 2.0.</Description>
     <PackageTags>sd-jwt;selective-disclosure;jwt;verifiable-credentials;privacy;zero-knowledge;cryptography;security;json-web-token</PackageTags>
     <PackageProjectUrl>https://github.com/KoalaFacts/HeroSD-JWT</PackageProjectUrl>
     <RepositoryUrl>https://github.com/KoalaFacts/HeroSD-JWT</RepositoryUrl>
@@ -40,6 +40,14 @@
     <!-- Package Validation -->
     <EnablePackageValidation>true</EnablePackageValidation>
   </PropertyGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
+    <Using Include="System.Text" />
+    <PackageReference Include="Microsoft.Bcl.Memory" />
+    <PackageReference Include="Microsoft.Bcl.TimeProvider" />
+    <PackageReference Include="System.Formats.Asn1" />
+    <PackageReference Include="System.Text.Json" />
+  </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
     <PackageReference Include="Microsoft.Bcl.Memory" />
