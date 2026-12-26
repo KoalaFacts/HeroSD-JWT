@@ -198,6 +198,17 @@ public class JwtSigner : IJwtSigner
         return JsonDocument.Parse(buffer.WrittenMemory);
     }
 
+    /// <summary>
+    /// Returns a <see cref="JsonElement"/> representation of <paramref name="value"/>
+    /// normalized through the signer's AOT-safe <see cref="Utf8JsonWriter"/> path.
+    /// Callers must dispose <paramref name="ownedDocument"/> when non-null.
+    /// </summary>
+    internal static JsonElement ToJsonElement(object? value, out JsonDocument? ownedDocument)
+    {
+        ownedDocument = SerializeClaimValueDocument(value);
+        return ownedDocument.RootElement;
+    }
+
     // A UTF-8 JSON string cannot use fewer bytes than its UTF-16 code units.
     // Escaping can only increase its size. Reject an impossible individual
     // property name or value before Utf8JsonWriter grows its backing buffer;

@@ -638,6 +638,6 @@ If you discover a security vulnerability:
 
 ## Additional Resources
 
-- [IETF SD-JWT Specification](https://datatracker.ietf.org/doc/draft-ietf-oauth-selective-disclosure-jwt/)
+- [IETF RFC 9901: SD-JWT Specification](https://www.rfc-editor.org/rfc/rfc9901.html)
 - [RFC 7800: Proof-of-Possession Key Semantics](https://www.rfc-editor.org/rfc/rfc7800.html)
 - [OWASP JWT Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_for_Java_Cheat_Sheet.html)

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-HeroSD-JWT is a .NET library implementing **SD-JWT** (Selective Disclosure for JSON Web Tokens) per the IETF `draft-ietf-oauth-selective-disclosure-jwt` spec. It lets an issuer mint credentials whose individual claims can be selectively revealed by a holder and cryptographically verified by a verifier, without disclosing the rest.
+HeroSD-JWT is a .NET library implementing **SD-JWT** (Selective Disclosure for JSON Web Tokens) per the IETF [RFC 9901](https://www.rfc-editor.org/rfc/rfc9901.html) spec. It lets an issuer mint credentials whose individual claims can be selectively revealed by a holder and cryptographically verified by a verifier, without disclosing the rest.
 
 Two shipped packages:
 - **`HeroSdJwt`** (`src/HeroSdJwt`) — the core library. Multi-targets `netstandard2.0;netstandard2.1;net8.0;net9.0;net10.0;net11.0` (`.NET Standard 2.0/2.1` through `.NET 8–11`). Zero third-party runtime dependencies on `net9.0–net11.0` (BCL only; `net8.0` adds `Microsoft.Bcl.Memory`, and `netstandard2.0`/`netstandard2.1` add `Microsoft.Bcl.Memory`, `Microsoft.Bcl.TimeProvider`, `System.Formats.Asn1`, and `System.Text.Json`). AOT-compatible on `net8.0–net11.0`.
@@ -68,7 +68,7 @@ Everything is built around **constructor-injected interfaces**. Built-in statele
 ## Conventions
 
 - **No third-party runtime dependencies** in the core library — use only `System.Security.Cryptography`, `System.Text.Json`, `System.Buffers.Text`. Adding a package to `HeroSdJwt` is a deliberate architectural decision.
-- **AOT/trim-safe**: internal JSON uses `Utf8JsonWriter` and direct dictionary parsing, not reflection-based serialize/deserialize. Reflection is confined to the API boundary where users pass `Dictionary<string, object>` claim values; those sites are explicitly guarded with `#pragma warning disable IL2026, IL3050`. Keep new code in this style.
+- **AOT/trim-safe**: internal JSON uses `Utf8JsonWriter` and direct dictionary parsing, not reflection-based serialize/deserialize. All built-in issuance, array-element, and nested-claim paths avoid `JsonSerializer.SerializeToElement`; the sole remaining `IL2026`/`IL3050` suppression is the `default:` fallback in `JwtSigner.WriteValue` for arbitrary caller-supplied POCOs. Keep new code in this style.
 - **Security-critical comparisons** use `CryptographicOperations.FixedTimeEquals`; salts/keys use `RandomNumberGenerator`. The `"none"` algorithm is rejected (upper and lower case). Verification defaults `ExpectedKeyType = Asymmetric` to prevent alg/key confusion.
 - **Public APIs require XML doc comments** (`GenerateDocumentationFile=true`); missing docs are build errors in `src/`.
 - **Branch naming**: `feature/…`, `fix/…`, `docs/…`, `refactor/…`, `test/…`. Commits follow Conventional Commits (`feat(scope): …`, `fix(scope): …`).

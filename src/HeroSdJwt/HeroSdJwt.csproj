@@ -17,7 +17,7 @@
     <Authors>KoalaFacts</Authors>
     <Company>KoalaFacts</Company>
     <Product>HeroSD-JWT</Product>
-    <Description>A production-ready .NET library implementing SD-JWT (Selective Disclosure for JSON Web Tokens) according to IETF draft-ietf-oauth-selective-disclosure-jwt. Supports .NET Standard 2.0/2.1 through .NET 8-11, array element disclosure, nested claims, key binding, and multiple signature algorithms (HS256/384/512, RS256, PS256, ES256/384/512, EdDSA/Ed25519). Uses .NET BCL APIs plus Microsoft.Bcl.Memory on .NET 8 and official Microsoft BCL polyfills on .NET Standard 2.0/2.1.</Description>
+    <Description>A production-ready .NET library implementing SD-JWT (Selective Disclosure for JSON Web Tokens) according to IETF RFC 9901. Supports .NET Standard 2.0/2.1 through .NET 8-11, array element disclosure, nested claims, key binding, and multiple signature algorithms (HS256/384/512, RS256, PS256, ES256/384/512, EdDSA/Ed25519). Uses .NET BCL APIs plus Microsoft.Bcl.Memory on .NET 8 and official Microsoft BCL polyfills on .NET Standard 2.0/2.1.</Description>
     <PackageTags>sd-jwt;selective-disclosure;jwt;verifiable-credentials;privacy;zero-knowledge;cryptography;security;json-web-token</PackageTags>
     <PackageProjectUrl>https://github.com/KoalaFacts/HeroSD-JWT</PackageProjectUrl>
     <RepositoryUrl>https://github.com/KoalaFacts/HeroSD-JWT</RepositoryUrl>

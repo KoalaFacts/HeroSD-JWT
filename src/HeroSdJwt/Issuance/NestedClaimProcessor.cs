@@ -1,3 +1,4 @@
+using HeroSdJwt.Cryptography;
 using HeroSdJwt.Models;
 using System.Text.Json;
 using HashAlgorithm = HeroSdJwt.Primitives.HashAlgorithm;
@@ -55,34 +56,33 @@ internal class NestedClaimProcessor(IDisclosureGenerator disclosureGenerator, ID
                     nameof(nestedClaimPaths));
             }
 
-            // Convert to JsonElement for processing
-            // Suppression: This is at the public API boundary where users provide arbitrary claim values.
-#pragma warning disable IL2026, IL3050 // JsonSerializer.SerializeToElement at API boundary
-            var baseElement = JsonSerializer.SerializeToElement(baseValue);
-#pragma warning restore IL2026, IL3050
-
-            if (baseElement.ValueKind != JsonValueKind.Object)
+            // Convert to JsonElement using the signer's AOT-safe Utf8JsonWriter path.
+            var baseElement = JwtSigner.ToJsonElement(baseValue, out var baseDoc);
+            using (baseDoc)
             {
-                throw new ArgumentException(
-                    $"Claim '{baseName}' is specified with nested property syntax (e.g., '{baseName}.property'), " +
-                    "but the actual value is not an object.",
-                    nameof(nestedClaimPaths));
+                if (baseElement.ValueKind != JsonValueKind.Object)
+                {
+                    throw new ArgumentException(
+                        $"Claim '{baseName}' is specified with nested property syntax (e.g., '{baseName}.property'), " +
+                        "but the actual value is not an object.",
+                        nameof(nestedClaimPaths));
+                }
+
+                // Validate every requested path before generating disclosures.
+                // If an intermediate value is a scalar/array or a leaf is absent,
+                // the recursive builder would otherwise disclose its whole parent
+                // while silently failing to protect the requested leaf.
+                EnsureRequestedPathsExist(baseElement, paths);
+
+                // Build modified object with _sd array
+                var modifiedObject = BuildObjectWithSelectiveDisclosure(
+                    baseElement,
+                    paths,
+                    hashAlgorithm,
+                    disclosures);
+
+                modifiedClaims[baseName] = modifiedObject;
             }
-
-            // Validate every requested path before generating disclosures.
-            // If an intermediate value is a scalar/array or a leaf is absent,
-            // the recursive builder would otherwise disclose its whole parent
-            // while silently failing to protect the requested leaf.
-            EnsureRequestedPathsExist(baseElement, paths);
-
-            // Build modified object with _sd array
-            var modifiedObject = BuildObjectWithSelectiveDisclosure(
-                baseElement,
-                paths,
-                hashAlgorithm,
-                disclosures);
-
-            modifiedClaims[baseName] = modifiedObject;
         }
 
         return modifiedClaims;
@@ -165,6 +165,7 @@ internal class NestedClaimProcessor(IDisclosureGenerator disclosureGenerator, ID
                     .Where(p => p.PathComponents.Length > 2)
                     .ToList();
 
+                JsonDocument? ownedDisclosureDoc = null;
                 JsonElement valueToDisclose;
 
                 if (deeperPaths.Any() && propertyValue.ValueKind == JsonValueKind.Object)
@@ -186,11 +187,9 @@ internal class NestedClaimProcessor(IDisclosureGenerator disclosureGenerator, ID
                         disclosures,
                         depth + 1);
 
-                    // Serialize the nested object back to JsonElement
-                    // Suppression: Converting processed nested object back to JsonElement.
-#pragma warning disable IL2026, IL3050 // JsonSerializer.SerializeToElement for internal processing
-                    valueToDisclose = JsonSerializer.SerializeToElement(nestedObject);
-#pragma warning restore IL2026, IL3050
+                    // Serialize the nested object using the AOT-safe Utf8JsonWriter path.
+                    ownedDisclosureDoc = JwtSigner.SerializeClaimValueDocument(nestedObject);
+                    valueToDisclose = ownedDisclosureDoc.RootElement;
                 }
                 else
                 {
@@ -199,7 +198,12 @@ internal class NestedClaimProcessor(IDisclosureGenerator disclosureGenerator, ID
                 }
 
                 // Generate disclosure for this property (with potentially modified nested value)
-                var disclosure = _disclosureGenerator.GenerateDisclosure(propertyName, valueToDisclose);
+                string disclosure;
+                using (ownedDisclosureDoc)
+                {
+                    disclosure = _disclosureGenerator.GenerateDisclosure(propertyName, valueToDisclose);
+                }
+
                 disclosures.Add(disclosure);
 
                 // Compute digest

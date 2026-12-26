@@ -7,7 +7,7 @@
 [![.NET](https://img.shields.io/badge/.NET-Standard%202.0%2F2.1%20%7C%208.0%20%7C%209.0%20%7C%2010.0%20%7C%2011.0-512BD4?style=flat-square&logo=.net)](https://dotnet.microsoft.com/)
 [![Native AOT requires validation](https://img.shields.io/badge/Native%20AOT-verify%20per%20path-blue?style=flat-square)](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/)
 
-A .NET library implementing SD-JWT (Selective Disclosure for JSON Web Tokens) according to the IETF [draft-ietf-oauth-selective-disclosure-jwt](https://datatracker.ietf.org/doc/draft-ietf-oauth-selective-disclosure-jwt/) specification.
+A .NET library implementing SD-JWT (Selective Disclosure for JSON Web Tokens) according to the IETF [RFC 9901](https://www.rfc-editor.org/rfc/rfc9901.html) specification.
 
 ## Overview
 
@@ -519,7 +519,7 @@ For vulnerability reporting and security best practices, see:
 
 ## Native AOT and Trimming Compatibility
 
-Native AOT compatibility depends on the **exact library version, target platform and claim shapes used**. The core uses explicit JSON writing for several internal paths and avoids JWK serialize/deserialize round-trips, but some issuance and nested-claim paths still call `JsonSerializer` internally and carry IL2026/IL3050 suppressions. Do not interpret a successful regular .NET build, or a `JsonElement` input, as proof that every path works with Native AOT and trimming.
+Native AOT compatibility depends on the **exact library version, target platform and claim shapes used**. Issuance, nested-claim processing, array-element disclosure, presentation, and verification use explicit `Utf8JsonWriter` serialization for built-in claim shapes (`string`, primitives, `decimal`, `Guid`, `DateTime`, `DateTimeOffset`, `Uri`, `JsonElement`, `JsonNode`, dictionaries, and enumerables). The only remaining `IL2026`/`IL3050` fallback is the `default:` branch in `JwtSigner.WriteValue` for arbitrary caller-supplied POCOs/anonymous objects.
 
 - HMAC, RSA and ECDSA use .NET cryptographic APIs; Ed25519 uses vendored source.
 - Basic values and pre-parsed JSON can reduce dependence on reflection at the **caller** boundary. Custom object serialization may require source-generated `JsonSerializerContext` and careful preservation of types.
@@ -646,7 +646,7 @@ MIT License - see [LICENSE](LICENSE) file for details
 
 ## References
 
-- **Specification**: [IETF draft-ietf-oauth-selective-disclosure-jwt](https://datatracker.ietf.org/doc/draft-ietf-oauth-selective-disclosure-jwt/)
+- **Specification**: [IETF RFC 9901: Selective Disclosure for JSON Web Tokens (SD-JWT)](https://www.rfc-editor.org/rfc/rfc9901.html)
 - **Repository**: https://github.com/KoalaFacts/HeroSD-JWT
 - **NuGet Package**: https://www.nuget.org/packages/HeroSD-JWT
 - **RFC 7800**: [Proof-of-Possession Key Semantics for JWTs](https://www.rfc-editor.org/rfc/rfc7800.html)

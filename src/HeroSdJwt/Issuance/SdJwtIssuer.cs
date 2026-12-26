@@ -3,6 +3,7 @@ using HeroSdJwt.Models;
 using HeroSdJwt.Presentation;
 using HeroSdJwt.Verification;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Constants = HeroSdJwt.Primitives.Constants;
 using HashAlgorithm = HeroSdJwt.Primitives.HashAlgorithm;
 using SignatureAlgorithm = HeroSdJwt.Primitives.SignatureAlgorithm;
@@ -328,69 +329,68 @@ public class SdJwtIssuer(
                 // Validated above: the selected array base must exist.
                 var arrayValue = modifiedClaims[arrayClaimName];
 
-                // Convert to JsonElement to work with array
-                // Suppression: This is at the public API boundary where users provide arbitrary claim values.
-#pragma warning disable IL2026, IL3050 // JsonSerializer.SerializeToElement at API boundary
-                var arrayElement = JsonSerializer.SerializeToElement(arrayValue);
-#pragma warning restore IL2026, IL3050
-
-                if (arrayElement.ValueKind != JsonValueKind.Array)
+                // Convert to JsonElement using the signer's AOT-safe Utf8JsonWriter path.
+                var arrayElement = JwtSigner.ToJsonElement(arrayValue, out var arrayDoc);
+                using (arrayDoc)
                 {
-                    throw new ArgumentException(
-                        $"Claim '{arrayClaimName}' is specified with array index syntax (e.g., '{arrayClaimName}[0]'), " +
-                        "but the actual value is not an array.",
-                        nameof(selectivelyDisclosableClaims));
-                }
-
-                var arrayLength = arrayElement.GetArrayLength();
-
-                // Validate all indices are within bounds
-                foreach (var index in indicesToDisclose)
-                {
-                    if (index >= arrayLength)
+                    if (arrayElement.ValueKind != JsonValueKind.Array)
                     {
                         throw new ArgumentException(
-                            $"Array index {index} is out of bounds for claim '{arrayClaimName}' which has {arrayLength} elements.",
+                            $"Claim '{arrayClaimName}' is specified with array index syntax (e.g., '{arrayClaimName}[0]'), " +
+                            "but the actual value is not an array.",
                             nameof(selectivelyDisclosableClaims));
                     }
-                }
 
-                // Build new array with placeholders for selectively disclosable elements
-                var newArray = new List<object>();
+                    var arrayLength = arrayElement.GetArrayLength();
 
-                for (int i = 0; i < arrayLength; i++)
-                {
-                    if (indicesToDisclose.Contains(i))
+                    // Validate all indices are within bounds
+                    foreach (var index in indicesToDisclose)
                     {
-                        // This element should be selectively disclosable
-                        var elementValue = arrayElement[i];
-
-                        // Generate array element disclosure (2-element format)
-                        var disclosure = _disclosureGenerator.GenerateArrayElementDisclosure(elementValue);
-                        disclosures.Add(disclosure);
-
-                        // The array placeholder is the sole signed reference to this
-                        // Disclosure (RFC 9901). Mirroring its digest into the
-                        // top-level _sd array would create a forbidden duplicate.
-                        var digest = _digestCalculator.ComputeDigest(disclosure, hashAlgorithm);
-
-                        // Replace element with placeholder
-                        newArray.Add(new Dictionary<string, string>
-                    {
-                        { "...", digest }
-                    });
+                        if (index >= arrayLength)
+                        {
+                            throw new ArgumentException(
+                                $"Array index {index} is out of bounds for claim '{arrayClaimName}' which has {arrayLength} elements.",
+                                nameof(selectivelyDisclosableClaims));
+                        }
                     }
-                    else
-                    {
-                        // Keep an independent JSON value without a reflection-based roundtrip.
-                        // Preserve the existing JSON null -> CLR null payload representation.
-                        var elementValue = arrayElement[i];
-                        newArray.Add(elementValue.ValueKind == JsonValueKind.Null ? null! : elementValue.Clone());
-                    }
-                }
 
-                // Replace the original array with the modified one
-                modifiedClaims[arrayClaimName] = newArray;
+                    // Build new array with placeholders for selectively disclosable elements
+                    var newArray = new List<object>();
+
+                    for (int i = 0; i < arrayLength; i++)
+                    {
+                        if (indicesToDisclose.Contains(i))
+                        {
+                            // This element should be selectively disclosable
+                            var elementValue = arrayElement[i];
+
+                            // Generate array element disclosure (2-element format)
+                            var disclosure = _disclosureGenerator.GenerateArrayElementDisclosure(elementValue);
+                            disclosures.Add(disclosure);
+
+                            // The array placeholder is the sole signed reference to this
+                            // Disclosure (RFC 9901). Mirroring its digest into the
+                            // top-level _sd array would create a forbidden duplicate.
+                            var digest = _digestCalculator.ComputeDigest(disclosure, hashAlgorithm);
+
+                            // Replace element with placeholder
+                            newArray.Add(new Dictionary<string, string>
+                            {
+                                { "...", digest }
+                            });
+                        }
+                        else
+                        {
+                            // Keep an independent JSON value without a reflection-based roundtrip.
+                            // Preserve the existing JSON null -> CLR null payload representation.
+                            var elementValue = arrayElement[i];
+                            newArray.Add(elementValue.ValueKind == JsonValueKind.Null ? null! : elementValue.Clone());
+                        }
+                    }
+
+                    // Replace the original array with the modified one
+                    modifiedClaims[arrayClaimName] = newArray;
+                }
             }
 
             // Wrap fully selective parent claims only after redacting their nested children
@@ -398,15 +398,14 @@ public class SdJwtIssuer(
             {
                 if (modifiedClaims.TryGetValue(claimPath.BaseName, out var claimValue))
                 {
-                    // Convert claim value to JsonElement
-                    // Suppression: This is at the public API boundary where users provide arbitrary claim values.
-                    // The library's internal processing is fully AOT-compatible (uses Utf8JsonWriter).
-#pragma warning disable IL2026, IL3050 // JsonSerializer.SerializeToElement at API boundary
-                    var jsonElement = JsonSerializer.SerializeToElement(claimValue);
-#pragma warning restore IL2026, IL3050
+                    // Convert claim value using the signer's AOT-safe Utf8JsonWriter path.
+                    var jsonElement = JwtSigner.ToJsonElement(claimValue, out var claimDoc);
+                    string disclosure;
+                    using (claimDoc)
+                    {
+                        disclosure = _disclosureGenerator.GenerateDisclosure(claimPath.BaseName, jsonElement);
+                    }
 
-                    // Generate disclosure
-                    var disclosure = _disclosureGenerator.GenerateDisclosure(claimPath.BaseName, jsonElement);
                     disclosures.Add(disclosure);
 
                     // Compute digest
@@ -608,8 +607,17 @@ public class SdJwtIssuer(
 
         // A string is IEnumerable<char>, but is a JSON scalar. Skip
         // per-character traversal, allocations and redundant serialization.
-        if (value is string || value is decimal || value.GetType().IsPrimitive || value.GetType().IsEnum)
+        if (value is string or decimal or Guid or DateTime or DateTimeOffset or Uri ||
+            value.GetType().IsPrimitive ||
+            value.GetType().IsEnum)
         {
+            return;
+        }
+
+        if (value is JsonNode node)
+        {
+            using var nodeDoc = JwtSigner.SerializeClaimValueDocument(node);
+            ValidateNoUntrustedSdControlMembersElement(nodeDoc.RootElement, claimPath, depth);
             return;
         }
 
@@ -626,6 +634,27 @@ public class SdJwtIssuer(
 
                 ValidateReservedSdControlName(propertyName, claimPath);
                 ValidateNoUntrustedSdControlMembers(entry.Value, $"{claimPath}.{propertyName}", depth + 1);
+            }
+
+            return;
+        }
+
+        if (value is IReadOnlyDictionary<string, object> readOnlyObjectDict)
+        {
+            foreach (var kvp in readOnlyObjectDict)
+            {
+                ValidateReservedSdControlName(kvp.Key, claimPath);
+                ValidateNoUntrustedSdControlMembers(kvp.Value, $"{claimPath}.{kvp.Key}", depth + 1);
+            }
+
+            return;
+        }
+
+        if (value is IReadOnlyDictionary<string, string> readOnlyStringDict)
+        {
+            foreach (var kvp in readOnlyStringDict)
+            {
+                ValidateReservedSdControlName(kvp.Key, claimPath);
             }
 
             return;
@@ -657,23 +686,14 @@ public class SdJwtIssuer(
                 index++;
             }
 
-            // Immutable/read-only dictionaries may expose only an enumerable
-            // interface; their JSON representation can also contain property
-            // names that enumeration alone would miss.
-#pragma warning disable IL2026, IL3050 // Public API accepts arbitrary claim values
-            var collectionJson = JsonSerializer.SerializeToElement(value);
-#pragma warning restore IL2026, IL3050
-            ValidateNoUntrustedSdControlMembersElement(collectionJson, claimPath, depth);
             return;
         }
 
         // For arbitrary serializable objects (including anonymous types and
-        // immutable dictionaries), inspect the same JSON property names that
-        // would appear in the signed JWT rather than reflecting CLR fields.
-#pragma warning disable IL2026, IL3050 // Public API accepts arbitrary claim values
-        var serialized = JsonSerializer.SerializeToElement(value);
-#pragma warning restore IL2026, IL3050
-        ValidateNoUntrustedSdControlMembersElement(serialized, claimPath, depth);
+        // immutable dictionaries), inspect via the signer's single serialization
+        // path so validated and signed JSON representations always match.
+        using var serializedDoc = JwtSigner.SerializeClaimValueDocument(value);
+        ValidateNoUntrustedSdControlMembersElement(serializedDoc.RootElement, claimPath, depth);
     }
 
     private static void ValidateNoUntrustedSdControlMembersElement(JsonElement value, string claimPath, int depth)

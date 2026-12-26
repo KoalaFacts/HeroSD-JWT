@@ -125,7 +125,7 @@ docs/
 
 ## External Resources
 
-- **IETF Specification**: [draft-ietf-oauth-selective-disclosure-jwt](https://datatracker.ietf.org/doc/draft-ietf-oauth-selective-disclosure-jwt/)
+- **IETF Specification**: [RFC 9901: Selective Disclosure for JSON Web Tokens (SD-JWT)](https://www.rfc-editor.org/rfc/rfc9901.html)
 - **RFC 7800**: [Proof-of-Possession Key Semantics for JWTs](https://www.rfc-editor.org/rfc/rfc7800.html)
 - **GitHub Repository**: https://github.com/KoalaFacts/HeroSD-JWT
 - **NuGet Package**: https://www.nuget.org/packages/HeroSD-JWT
