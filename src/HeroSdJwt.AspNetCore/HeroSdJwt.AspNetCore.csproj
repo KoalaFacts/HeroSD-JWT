@@ -2,9 +2,6 @@
 
   <PropertyGroup>
 		<TargetFrameworks>$(SupportedTargetFrameworks)</TargetFrameworks>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
 
     <!-- Package Metadata -->
@@ -23,11 +20,11 @@
     <RepositoryType>git</RepositoryType>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageIcon>icon.png</PackageIcon>
-    <Copyright>Copyright (c) 2025 KoalaFacts</Copyright>
+    <Copyright>Copyright (c) 2025-2026 KoalaFacts</Copyright>
 
-    <!-- Release Notes: CI auto-generates from CHANGELOG.md via -p:PackageReleaseNotes during releases.
-         For local builds, this provides a fallback URL to the releases page. -->
+    <!-- Fallback release notes link for local and CI builds. -->
     <PackageReleaseNotes>See release notes: https://github.com/KoalaFacts/HeroSD-JWT/releases</PackageReleaseNotes>
 
     <!-- Source Link for debugging -->
@@ -50,8 +47,9 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
-  <!-- Include icon in NuGet package -->
+  <!-- Include README and icon in NuGet package -->
   <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
     <None Include="..\..\icon.png" Pack="true" PackagePath="\" />
   </ItemGroup>
 

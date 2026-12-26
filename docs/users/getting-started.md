@@ -4,7 +4,7 @@ This guide will help you get started with HeroSD-JWT, a .NET library for creatin
 
 ## Prerequisites
 
-- .NET 8.0 or .NET 9.0 SDK installed
+- .NET 8.0, 9.0, 10.0, or 11.0 SDK installed
 - Basic understanding of JWT (JSON Web Tokens)
 - Familiarity with C# and .NET
 
@@ -29,7 +29,7 @@ Install-Package HeroSD-JWT
 Add this to your `.csproj` file:
 
 ```xml
-<PackageReference Include="HeroSD-JWT" Version="1.0.7" />
+<PackageReference Include="HeroSD-JWT" Version="2.0.0" />
 ```
 
 ## Your First SD-JWT
@@ -37,8 +37,10 @@ Add this to your `.csproj` file:
 Let's create a simple SD-JWT with selectively disclosable claims:
 
 ```csharp
+using HeroSdJwt.Cryptography;
+using HeroSdJwt.Extensions;
 using HeroSdJwt.Issuance;
-using HeroSdJwt.Common;
+using HeroSdJwt.Primitives;
 using HeroSdJwt.Verification;
 
 // 1. Generate a signing key
@@ -59,8 +61,10 @@ var sdJwt = SdJwtIssuerBuilder.Create()
 // 3. Holder creates a presentation revealing only email
 var presentation = sdJwt.ToPresentation("email");
 
-// 4. Verifier receives and verifies the presentation
-var verifier = new SdJwtVerifier();
+// 4. Verifier receives and verifies the presentation (explicit Symmetric policy for HS256)
+var verifier = SdJwtVerifierBuilder.Create()
+    .WithExpectedKeyType(VerificationKeyType.Symmetric)
+    .Build();
 var result = verifier.VerifyPresentation(presentation, key);
 
 // 5. Access the disclosed claims
@@ -101,7 +105,9 @@ var fullPresentation = sdJwt.ToPresentationWithAllClaims();
 The verifier receives the presentation and verifies the signature and disclosed claims.
 
 ```csharp
-var verifier = new SdJwtVerifier();
+var verifier = SdJwtVerifierBuilder.Create()
+    .WithExpectedKeyType(VerificationKeyType.Symmetric)
+    .Build();
 var result = verifier.VerifyPresentation(presentation, verificationKey);
 
 if (result.IsValid)

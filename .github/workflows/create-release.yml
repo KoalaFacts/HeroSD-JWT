@@ -96,7 +96,7 @@ jobs:
       - name: Smoke-test installed package on each target framework
         shell: bash
         run: |
-          for framework in net8.0 net9.0 net10.0; do
+          for framework in net8.0 net9.0 net10.0 net11.0; do
             bash .github/scripts/smoke_nuget_package.sh "$RELEASE_VERSION" "$framework"
           done
 
@@ -129,7 +129,7 @@ jobs:
           mkdir -p release-sboms
 
           # Generate SBOMs for each framework and SPDX version
-          for framework in net8.0 net9.0 net10.0; do
+          for framework in net8.0 net9.0 net10.0 net11.0; do
             for spdx_version in 2.2 3.0; do
               echo "Generating SBOM for $framework, SPDX $spdx_version..."
 
@@ -178,13 +178,13 @@ jobs:
 
           ### Package Details
           - **NuGet**: [HeroSD-JWT v__VERSION__](https://www.nuget.org/packages/HeroSD-JWT/__VERSION__)
-          - **Frameworks**: net8.0, net9.0, net10.0
+          - **Frameworks**: net8.0, net9.0, net10.0, net11.0
           - **Dependencies**: Microsoft.Bcl.Memory (net8.0 only)
 
           ### SBOMs (Software Bill of Materials)
           Per-framework SBOMs included in this release:
-          - SPDX 2.2 format (net8.0, net9.0, net10.0)
-          - SPDX 3.0 format (net8.0, net9.0, net10.0)
+          - SPDX 2.2 format (net8.0, net9.0, net10.0, net11.0)
+          - SPDX 3.0 format (net8.0, net9.0, net10.0, net11.0)
 
           ### Documentation
           - [README](https://github.com/KoalaFacts/HeroSD-JWT/blob/main/README.md)
@@ -264,7 +264,7 @@ jobs:
           echo "- HeroSD-JWT.$RELEASE_VERSION.snupkg (symbols)" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "**SBOMs (Software Bill of Materials):**" >> $GITHUB_STEP_SUMMARY
-          echo "- 6 SBOMs total (3 frameworks × 2 SPDX formats)" >> $GITHUB_STEP_SUMMARY
+          echo "- 8 SBOMs total (4 frameworks × 2 SPDX formats)" >> $GITHUB_STEP_SUMMARY
           echo "- Per-framework dependency tracking" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### Next Steps" >> $GITHUB_STEP_SUMMARY

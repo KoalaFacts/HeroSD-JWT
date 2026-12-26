@@ -6,7 +6,7 @@ These sections follow the current workflow files. Maintainer release instruction
 
 ### 1. CI (`ci.yml`)
 
-Runs on pushes/PRs/merge groups. Tests Windows/Linux/macOS × .NET 8/9/10; Code Quality validates Release build, formatting and package hash regression; Dependency Review inspects dependency changes. Three local NuGet consumer smoke jobs install the **packed core package**, not a project reference, on .NET 8/9/10. These tests do not verify NuGet.org availability.
+Runs on pushes/PRs/merge groups. Tests Windows/Linux/macOS × .NET 8/9/10/11; Code Quality validates Release build, formatting and package hash regression; Dependency Review inspects dependency changes. Four local NuGet consumer smoke jobs install the **packed core package**, not a project reference, on .NET 8/9/10/11. These tests do not verify NuGet.org availability.
 
 ### 2. Create Release (`create-release.yml`)
 
@@ -27,7 +27,8 @@ The **manual dispatch** emergency path requires an explicit version and does **n
 **Purpose**: Automated security scanning and vulnerability detection
 
 **Jobs**:
-- `nuget-audit`: Scans NuGet packages for known vulnerabilities using Microsoft Security DevOps
+- `nuget-audit`: Scans NuGet packages for known vulnerabilities (`dotnet list package --vulnerable --include-transitive --framework ...`)
+- `microsoft-security-devops`: Runs Microsoft Security DevOps (BinSkim and CredScan) on Windows
 - `security-summary`: Aggregates security scan results
 
 **Key Features**:
@@ -263,7 +264,7 @@ All workflows use multi-layer caching:
 
 **Problem**: Tests fail on specific OS/framework
 - Check test logs in Actions → CI → specific job
-- Run locally: `dotnet test --framework net8.0` or `net9.0` or `net10.0`
+- Run locally: `dotnet test --framework net8.0`, `net9.0`, `net10.0`, or `net11.0`
 
 **Problem**: Code formatting fails
 - Run: `dotnet format`

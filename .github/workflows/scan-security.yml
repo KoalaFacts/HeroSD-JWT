@@ -67,7 +67,7 @@ jobs:
       - name: Restore and audit dependencies
         run: |
           dotnet restore
-          dotnet list package --vulnerable --include-transitive 2>&1 | tee audit-${{ matrix.framework }}.log
+          dotnet list package --vulnerable --include-transitive --framework ${{ matrix.framework }} 2>&1 | tee audit-${{ matrix.framework }}.log
 
           if grep -q "has the following vulnerable packages" audit-${{ matrix.framework }}.log; then
             echo "::error::Vulnerable packages detected!"
@@ -165,7 +165,7 @@ jobs:
 
           echo "### Scan Details" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- **NuGet Audit**: Scans for vulnerable NuGet packages across .NET 8.0, 9.0, and 10.0" >> $GITHUB_STEP_SUMMARY
+          echo "- **NuGet Audit**: Scans for vulnerable NuGet packages across .NET 8.0, 9.0, 10.0, and 11.0" >> $GITHUB_STEP_SUMMARY
           echo "- **Microsoft Security DevOps**: Runs BinSkim (binary analysis) and CredScan (credential scanning)" >> $GITHUB_STEP_SUMMARY
           echo "- **CodeQL**: Automated code scanning via GitHub default setup" >> $GITHUB_STEP_SUMMARY
           echo "- **Secret Scanning**: Automated credential leak detection via GitHub" >> $GITHUB_STEP_SUMMARY

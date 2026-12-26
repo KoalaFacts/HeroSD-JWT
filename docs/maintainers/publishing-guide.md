@@ -1,12 +1,12 @@
 # Publishing HeroSD-JWT
 
-Maintainer runbook, checked against the release workflows on 29 October 2026. At this review the latest GitHub Release was **v1.1.7**; **2.0.0 has not been published**. These instructions do not authorize a release.
+Maintainer runbook, updated after the `v2.0.0` release (29 October 2026). These instructions do not authorize a release.
 
 ## Normal release: current main → GitHub Release → NuGet
 
 1. Review the **exact main SHA** and its Build/Test, Security and local-package consumer results. Queued/cancelled jobs are not passes. Review [the upgrade guide](../users/upgrading-to-2.0.md) and `CHANGELOG.md` before a major release.
 2. An authorized maintainer selects `main` and enters an explicit version such as `2.0.0` in [Actions → Create Release](https://github.com/KoalaFacts/HeroSD-JWT/actions/workflows/create-release.yml). **Do not push a tag manually.**
-3. `create-release.yml` verifies that the checked-out SHA is still remote main and that the release tag is absent. It performs locked restore, Release build, tests, packs the **core** `HeroSD-JWT.<version>.nupkg`/`.snupkg` and smoke-tests installation of the packed package on **.NET 8/9/10**.
+3. `create-release.yml` verifies that the checked-out SHA is still remote main and that the release tag is absent. It performs locked restore, Release build, tests, packs the **core** `HeroSD-JWT.<version>.nupkg`/`.snupkg` and smoke-tests installation of the packed package on **.NET 8/9/10/11**.
 4. That workflow records the source SHA and both SHA-256 package digests in the **release-identity** artifact, generates per-framework SBOMs, then creates the GitHub Release/tag with auto-generated notes and a package-installation footer.
 5. Successful completion triggers `publish-nuget.yml` via `workflow_run`. The automatic path reads the **exact triggering run's** identity artifact, checks release tag → source SHA, downloads the named assets and compares both package hashes **before** attestation, OIDC NuGet login or publishing. The publish job uses the `production` environment and NuGet Trusted Publishing.
 6. Verify the **exact published version** on [NuGet.org](https://www.nuget.org/packages/HeroSD-JWT/), including package metadata and symbols; install it into an independent consumer from NuGet.org to confirm actual distribution. The pre-release smoke tests only verify a locally packed package.
@@ -29,7 +29,7 @@ Do not invoke **Create Release** merely to inspect readiness: it creates a real 
 
 ## Practical verification / failures
 
-- **CI evidence**: `ci.yml` runs .NET 8/9/10 across Windows/Linux/macOS, code-quality/format, dependency review and packed-package consumer tests. Compare checks to the exact release SHA and distinguish queued from passed.
+- **CI evidence**: `ci.yml` runs .NET 8/9/10/11 across Windows/Linux/macOS, code-quality/format, dependency review and packed-package consumer tests. Compare checks to the exact release SHA and distinguish queued from passed.
 - **Security**: review `scan-security.yml` for that same source SHA; failure must be investigated, not bypassed.
 - **Performance**: retain BenchmarkDotNet raw data. Missing job provenance in historical samples is **INCONCLUSIVE**, not a pass or regression; the valid-data **105%** threshold remains in place.
 - **Create Release fails**: inspect main-SHA check, locked restore, tests, smoke, package presence and SBOM generation. Fix via PR and re-dispatch only after confirming the Release/tag was not created.
