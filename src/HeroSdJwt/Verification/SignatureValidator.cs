@@ -56,9 +56,9 @@ public class SignatureValidator : ISignatureValidator
         var payloadBase64 = parts[1];
         var signatureBase64 = parts[2];
 
-        // Decode and parse header
-        var headerJson = Base64UrlEncoder.DecodeString(headerBase64);
-        using var headerDocument = ParseHeaderDocument(headerJson);
+        // Decode and parse header directly from validated UTF-8 bytes
+        var headerUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(headerBase64);
+        using var headerDocument = ParseHeaderDocument(headerUtf8);
         var header = headerDocument.RootElement;
 
         if (JoseHeaderGuard.HasInvalidOrUnsupportedParameters(header))
@@ -170,9 +170,9 @@ public class SignatureValidator : ISignatureValidator
 
         var headerBase64 = parts[0];
 
-        // Decode and parse header
-        var headerJson = Base64UrlEncoder.DecodeString(headerBase64);
-        using var headerDocument = ParseHeaderDocument(headerJson);
+        // Decode and parse header directly from validated UTF-8 bytes
+        var headerUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(headerBase64);
+        using var headerDocument = ParseHeaderDocument(headerUtf8);
         var header = headerDocument.RootElement;
 
         if (JoseHeaderGuard.HasInvalidOrUnsupportedParameters(header))
@@ -391,11 +391,11 @@ public class SignatureValidator : ISignatureValidator
         };
     }
 
-    private static JsonDocument ParseHeaderDocument(string headerJson)
+    private static JsonDocument ParseHeaderDocument(ReadOnlyMemory<byte> headerUtf8)
     {
         try
         {
-            return JsonDocument.Parse(headerJson);
+            return JsonDocument.Parse(headerUtf8);
         }
         catch (JsonException ex)
         {

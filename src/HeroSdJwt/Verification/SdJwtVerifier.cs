@@ -7,6 +7,8 @@ using HeroSdJwt.Presentation;
 using HeroSdJwt.Verification.ReplayProtection;
 using HeroSdJwt.Verification.Revocation;
 using HeroSdJwt.Primitives;
+using System.Buffers;
+using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Constants = HeroSdJwt.Primitives.Constants;
@@ -492,8 +494,8 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 return new VerificationResult(errors, string.Join("; ", errorDetails));
             }
 
-            var headerJson = Base64UrlEncoder.DecodeString(jwtParts[0]);
-            using var headerDocument = JsonDocument.Parse(headerJson);
+            var headerUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(jwtParts[0]);
+            using var headerDocument = JsonDocument.Parse(headerUtf8);
             var header = headerDocument.RootElement;
 
             if (JoseHeaderGuard.HasInvalidOrUnsupportedParameters(header))
@@ -798,8 +800,8 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             JsonElement header;
             try
             {
-                var headerJson = Base64UrlEncoder.DecodeString(jwtParts[0]);
-                headerDocument = JsonDocument.Parse(headerJson);
+                var headerUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(jwtParts[0]);
+                headerDocument = JsonDocument.Parse(headerUtf8);
                 header = headerDocument.RootElement;
             }
             catch (Exception ex)
@@ -917,8 +919,8 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             JsonElement payload;
             try
             {
-                var payloadJson = Base64UrlEncoder.DecodeString(jwtParts[1]);
-                payloadDocument = JsonDocument.Parse(payloadJson);
+                var payloadUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(jwtParts[1]);
+                payloadDocument = JsonDocument.Parse(payloadUtf8);
                 payload = payloadDocument.RootElement;
             }
             catch (Exception ex)
@@ -1054,8 +1056,8 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 nonArrayDisclosures.Add(disclosure);
                 try
                 {
-                    var json = Base64UrlEncoder.DecodeString(disclosure);
-                    using var document = JsonDocument.Parse(json);
+                    var disclosureUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(disclosure);
+                    using var document = JsonDocument.Parse(disclosureUtf8);
                     var array = document.RootElement;
 
                     if (array.ValueKind == JsonValueKind.Array && array.GetArrayLength() >= 2)
@@ -1256,21 +1258,27 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                     // prefix without reconstructing and copying every part
                     // into an additional large UTF-16 string.
                     var prefixLength = presentation.Length - keyBindingJwt.Length;
-                    // Span-based encoding preserves the exact wire input without
-                    // allocating an intermediate UTF-16 substring. The two-argument
-                    // overload writes into the correctly sized UTF-8 destination.
-                    var sdJwtBytes = new byte[System.Text.Encoding.UTF8.GetByteCount(
-                        presentation.AsSpan(0, prefixLength))];
-                    System.Text.Encoding.UTF8.GetBytes(
-                        presentation.AsSpan(0, prefixLength), sdJwtBytes);
-                    var hashBytes = algorithm switch
+                    var prefixSpan = presentation.AsSpan(0, prefixLength);
+                    var maxByteCount = System.Text.Encoding.UTF8.GetByteCount(prefixSpan);
+                    var rented = ArrayPool<byte>.Shared.Rent(maxByteCount);
+                    try
                     {
-                        HashAlgorithm.Sha256 => SHA256.HashData(sdJwtBytes),
-                        HashAlgorithm.Sha384 => SHA384.HashData(sdJwtBytes),
-                        HashAlgorithm.Sha512 => SHA512.HashData(sdJwtBytes),
-                        _ => throw new SdJwtException("Unsupported SD-JWT hash algorithm", ErrorCode.UnsupportedAlgorithm)
-                    };
-                    sdJwtHash = Base64UrlEncoder.Encode(hashBytes);
+                        var bytesWritten = System.Text.Encoding.UTF8.GetBytes(prefixSpan, rented);
+                        var sdJwtBytes = rented.AsSpan(0, bytesWritten);
+                        Span<byte> hashBytes = stackalloc byte[64];
+                        var hashLength = algorithm switch
+                        {
+                            HashAlgorithm.Sha256 => SHA256.HashData(sdJwtBytes, hashBytes),
+                            HashAlgorithm.Sha384 => SHA384.HashData(sdJwtBytes, hashBytes),
+                            HashAlgorithm.Sha512 => SHA512.HashData(sdJwtBytes, hashBytes),
+                            _ => throw new SdJwtException("Unsupported SD-JWT hash algorithm", ErrorCode.UnsupportedAlgorithm)
+                        };
+                        sdJwtHash = Base64Url.EncodeToString(hashBytes[..hashLength]);
+                    }
+                    finally
+                    {
+                        ArrayPool<byte>.Shared.Return(rented);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -1481,8 +1489,8 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             foreach (var (fullPath, disclosureIndex) in claimPathToIndex)
             {
                 var disclosure = disclosures[disclosureIndex];
-                var json = Base64UrlEncoder.DecodeString(disclosure);
-                using var document = JsonDocument.Parse(json);
+                var disclosureUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(disclosure);
+                using var document = JsonDocument.Parse(disclosureUtf8);
                 var array = document.RootElement;
 
                 if (array.ValueKind != JsonValueKind.Array)

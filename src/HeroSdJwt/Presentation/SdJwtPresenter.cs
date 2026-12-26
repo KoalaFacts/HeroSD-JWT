@@ -287,7 +287,7 @@ public class SdJwtPresenter(IDisclosureClaimPathMapper claimPathMapper) : ISdJwt
 
         try
         {
-            using var payload = JsonDocument.Parse(Base64UrlEncoder.DecodeString(segments[1]));
+            using var payload = JsonDocument.Parse(Base64UrlEncoder.DecodeUtf8Bytes(segments[1]));
             return payload.RootElement.ValueKind == JsonValueKind.Object;
         }
         catch (SdJwtException)
@@ -435,7 +435,7 @@ public class SdJwtPresenter(IDisclosureClaimPathMapper claimPathMapper) : ISdJwt
     // The parsed document is disposed before returning; no JsonElement escapes.
     private static bool ReferencesDigest(string parentDisclosure, string childDigest)
     {
-        using var document = JsonDocument.Parse(Base64UrlEncoder.DecodeString(parentDisclosure));
+        using var document = JsonDocument.Parse(Base64UrlEncoder.DecodeUtf8Bytes(parentDisclosure));
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() is not 2 and not 3)
         {

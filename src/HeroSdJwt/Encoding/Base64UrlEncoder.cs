@@ -1,4 +1,5 @@
 using HeroSdJwt.Exceptions;
+using System.Buffers;
 using System.Buffers.Text;
 using System.Text;
 using ErrorCode = HeroSdJwt.Primitives.ErrorCode;
@@ -116,6 +117,57 @@ public static class Base64UrlEncoder
     internal static byte[] DecodeBytesForDigestComparison(string base64Url) =>
         DecodeBytesCore(base64Url, requireJoseCanonical: false);
 
+    // Zero-allocation fast path for Digest.Equals / Digest.GetHashCode on
+    // SHA-256/384/512 digests (32/48/64 bytes). Returns false only when the
+    // decoded value exceeds destination; throws on invalid or oversized input.
+    internal static bool TryDecodeBytesForDigestComparison(
+        string base64Url,
+        Span<byte> destination,
+        out int bytesWritten)
+    {
+        ArgumentNullException.ThrowIfNull(base64Url);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(base64Url.Length, MAX_INPUT_LENGTH, nameof(base64Url));
+
+        // Compute decoded length before calling DecodeFromChars because
+        // DecodeFromChars reports InvalidData rather than DestinationTooSmall
+        // on unpadded final groups (e.g., 87 chars / 65 bytes into a 64-byte span).
+        var effectiveLength = base64Url.Length;
+        if (effectiveLength > 0 && base64Url[^1] == '=')
+        {
+            effectiveLength--;
+            if (effectiveLength > 0 && base64Url[^2] == '=')
+            {
+                effectiveLength--;
+            }
+        }
+
+        var remainder = effectiveLength % 4;
+        if (remainder == 1)
+        {
+            throw new SdJwtException("Invalid base64url encoding", ErrorCode.InvalidInput);
+        }
+
+        var decodedLength = (effectiveLength / 4) * 3 + (remainder == 2 ? 1 : remainder == 3 ? 2 : 0);
+        if (decodedLength > destination.Length)
+        {
+            bytesWritten = 0;
+            return false;
+        }
+
+        var status = Base64Url.DecodeFromChars(
+            base64Url.AsSpan(),
+            destination,
+            out _,
+            out bytesWritten);
+
+        return status switch
+        {
+            OperationStatus.Done => true,
+            OperationStatus.DestinationTooSmall => false,
+            _ => throw new SdJwtException("Invalid base64url encoding", ErrorCode.InvalidInput)
+        };
+    }
+
     private static byte[] DecodeBytesCore(string base64Url, bool requireJoseCanonical)
     {
         ArgumentNullException.ThrowIfNull(base64Url);
@@ -177,6 +229,27 @@ public static class Base64UrlEncoder
         try
         {
             return _strictUtf8.GetString(bytes);
+        }
+        catch (DecoderFallbackException ex)
+        {
+            throw new SdJwtException(
+                "Invalid UTF-8 text in base64url input",
+                ErrorCode.InvalidInput,
+                ex);
+        }
+    }
+
+    // Validates strict UTF-8 and returns raw bytes for JsonDocument.Parse(ReadOnlyMemory<byte>),
+    // avoiding a temporary UTF-16 JSON string and second UTF-8 encode on every parse.
+    internal static byte[] DecodeUtf8Bytes(string base64Url)
+    {
+        ArgumentNullException.ThrowIfNull(base64Url);
+
+        byte[] bytes = DecodeBytes(base64Url);
+        try
+        {
+            _ = _strictUtf8.GetCharCount(bytes);
+            return bytes;
         }
         catch (DecoderFallbackException ex)
         {

@@ -33,12 +33,12 @@ public class DisclosureParser : IDisclosureParser
                 $"Disclosure exceeds the maximum encoded length of {Constants.MAX_JWT_SIZE_BYTES} bytes.");
         }
 
-        // Decode from base64url to JSON. A malformed disclosure must use
-        // the same domain exception for invalid wire bytes and invalid JSON.
-        string json;
+        // Decode from base64url directly to validated UTF-8 bytes to avoid a
+        // redundant UTF-16 JSON string allocation and re-encoding during parse.
+        byte[] jsonUtf8;
         try
         {
-            json = Base64UrlEncoder.DecodeString(base64UrlDisclosure);
+            jsonUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(base64UrlDisclosure);
         }
         catch (SdJwtException ex)
         {
@@ -56,7 +56,7 @@ public class DisclosureParser : IDisclosureParser
         }
 
         // Parse JSON array
-        using var document = ParseJsonDocument(json);
+        using var document = ParseJsonDocument(jsonUtf8);
         var jsonArray = document.RootElement;
 
         if (jsonArray.ValueKind != JsonValueKind.Array)
@@ -151,11 +151,11 @@ public class DisclosureParser : IDisclosureParser
         }
     }
 
-    private static JsonDocument ParseJsonDocument(string json)
+    private static JsonDocument ParseJsonDocument(ReadOnlyMemory<byte> jsonUtf8)
     {
         try
         {
-            return JsonDocument.Parse(json);
+            return JsonDocument.Parse(jsonUtf8);
         }
         catch (JsonException ex)
         {

@@ -67,8 +67,8 @@ public class DisclosureClaimPathMapper(IDigestCalculator digestCalculator, IDisc
             throw new ArgumentException("JWT payload has invalid base64url encoding.", nameof(sdJwt));
         }
 
-        var payloadJson = Base64UrlEncoder.DecodeString(jwtParts[1]);
-        using var payloadDocument = JsonDocument.Parse(payloadJson);
+        var payloadUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(jwtParts[1]);
+        using var payloadDocument = JsonDocument.Parse(payloadUtf8);
         var payload = payloadDocument.RootElement;
 
         // The holder must not derive claim paths from ambiguous issuer JSON.

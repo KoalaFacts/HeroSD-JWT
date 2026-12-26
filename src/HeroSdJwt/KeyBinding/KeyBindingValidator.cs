@@ -135,9 +135,9 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
                 return false;
             }
 
-            // Decode and validate header
-            var headerJson = Base64UrlEncoder.DecodeString(headerBase64);
-            using var headerDocument = JsonDocument.Parse(headerJson);
+            // Decode and validate header directly from validated UTF-8 bytes
+            var headerUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(headerBase64);
+            using var headerDocument = JsonDocument.Parse(headerUtf8);
             var header = headerDocument.RootElement;
 
             // Validate protected JOSE string types and Unicode before reading
@@ -181,9 +181,9 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
                 return false;
             }
 
-            // Decode and validate payload
-            var payloadJson = Base64UrlEncoder.DecodeString(payloadBase64);
-            using var payloadDocument = JsonDocument.Parse(payloadJson);
+            // Decode and validate payload directly from validated UTF-8 bytes
+            var payloadUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(payloadBase64);
+            using var payloadDocument = JsonDocument.Parse(payloadUtf8);
             var payload = payloadDocument.RootElement;
             // A signed KB-JWT may carry supplemental claims. Reject malformed
             // Unicode and duplicate member names at every depth so downstream

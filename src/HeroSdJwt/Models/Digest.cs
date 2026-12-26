@@ -61,11 +61,20 @@ public readonly struct Digest : IEquatable<Digest>
             return Value == other.Value;
         }
 
-        // Use constant-time comparison for digest values to prevent timing attacks
+        // Use constant-time comparison for digest values to prevent timing attacks.
+        // Decode standard SHA-256/384/512 digests on the stack to avoid heap allocations.
         try
         {
-            var valueBytes = Base64UrlEncoder.DecodeBytesForDigestComparison(Value);
-            var otherBytes = Base64UrlEncoder.DecodeBytesForDigestComparison(other.Value);
+            Span<byte> valueStack = stackalloc byte[64];
+            Span<byte> otherStack = stackalloc byte[64];
+
+            ReadOnlySpan<byte> valueBytes = Base64UrlEncoder.TryDecodeBytesForDigestComparison(Value, valueStack, out var valueLength)
+                ? valueStack[..valueLength]
+                : Base64UrlEncoder.DecodeBytesForDigestComparison(Value);
+
+            ReadOnlySpan<byte> otherBytes = Base64UrlEncoder.TryDecodeBytesForDigestComparison(other.Value, otherStack, out var otherLength)
+                ? otherStack[..otherLength]
+                : Base64UrlEncoder.DecodeBytesForDigestComparison(other.Value);
 
             // CryptographicOperations.FixedTimeEquals requires same length
             return valueBytes.Length == otherBytes.Length &&
@@ -100,7 +109,11 @@ public readonly struct Digest : IEquatable<Digest>
         {
             // Equals compares decoded bytes, not encoded spelling. Padded and
             // unpadded forms must therefore have the same hash for collections.
-            var bytes = Base64UrlEncoder.DecodeBytesForDigestComparison(Value);
+            Span<byte> stack = stackalloc byte[64];
+            ReadOnlySpan<byte> bytes = Base64UrlEncoder.TryDecodeBytesForDigestComparison(Value, stack, out var length)
+                ? stack[..length]
+                : Base64UrlEncoder.DecodeBytesForDigestComparison(Value);
+
             var hash = new HashCode();
             hash.Add(Algorithm);
             foreach (var valueByte in bytes)
