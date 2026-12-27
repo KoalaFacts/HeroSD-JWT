@@ -1,6 +1,5 @@
 using HeroSdJwt.Cryptography;
 using HeroSdJwt.Exceptions;
-using HeroSdJwt.Internal.Ed25519;
 using HeroSdJwt.Primitives;
 using System.Formats.Asn1;
 using System.Security.Cryptography;
@@ -134,11 +133,16 @@ public class CryptoBackendContractTests
     [Fact]
     public void Should_RoundTripEd25519_DeriveNonceFromSeed_AndRejectBadKeys()
     {
-        var seed = RandomNumberGenerator.GetBytes(32);
-        var (pub, expanded) = Ed25519.KeyPairFromSeed(seed);
+        var kp = CryptoBackend.GenerateEd25519KeyPair();
+        var pub = kp.PublicKey;
+        var expanded = kp.PrivateKey;
+        Assert.Equal(64, expanded.Length);
+        Assert.Equal(32, pub.Length);
+        var seed = expanded[..32];
         var spki = BuildEd25519Spki(pub);
         var pkcs8 = BuildEd25519Pkcs8(seed);
 
+        var sigFromSeed = CryptoBackend.SignEd25519(_sampleData, seed, "key");
         var sigFromExpanded = CryptoBackend.SignEd25519(_sampleData, expanded, "key");
         var sigFromPkcs8 = CryptoBackend.SignEd25519(_sampleData, pkcs8, "key");
 
@@ -148,6 +152,7 @@ public class CryptoBackendContractTests
         mutatedExpanded[63] ^= 0xAA;
         var sigFromMutated = CryptoBackend.SignEd25519(_sampleData, mutatedExpanded, "key");
 
+        Assert.Equal(sigFromSeed, sigFromExpanded);
         Assert.Equal(sigFromExpanded, sigFromPkcs8);
         Assert.Equal(sigFromExpanded, sigFromMutated);
 
@@ -167,6 +172,58 @@ public class CryptoBackendContractTests
             CryptoBackend.VerifyEd25519(_sampleData, sigFromExpanded, [.. spki, 0x00]));
         Assert.Equal(ErrorCode.InvalidInput, spkiEx.ErrorCode);
     }
+
+#if NET10_0_OR_GREATER
+    [Fact]
+    public void Should_RoundTripMlDsa65And87_OrThrowPlatformNotSupported()
+    {
+        if (!HeroCrypt.Operations.MLDsaOperations.IsSupported())
+        {
+            Assert.Throws<PlatformNotSupportedException>(() => CryptoBackend.GenerateMlDsa65KeyPair());
+            Assert.Throws<PlatformNotSupportedException>(() => CryptoBackend.GenerateMlDsa87KeyPair());
+            return;
+        }
+
+        var kp65 = CryptoBackend.GenerateMlDsa65KeyPair();
+        var sig65 = CryptoBackend.SignMlDsa65(_sampleData, kp65.PrivateKey, "key");
+        Assert.Equal(3309, sig65.Length);
+        Assert.True(CryptoBackend.VerifyMlDsa65(_sampleData, sig65, kp65.PublicKey));
+        var tampered65 = (byte[])sig65.Clone();
+        tampered65[^1] ^= 0xFF;
+        Assert.False(CryptoBackend.VerifyMlDsa65(_sampleData, tampered65, kp65.PublicKey));
+        Assert.False(CryptoBackend.VerifyMlDsa87(_sampleData, sig65, kp65.PublicKey));
+        Assert.Throws<ArgumentException>(() =>
+            CryptoBackend.SignMlDsa65(_sampleData, [.. kp65.PrivateKey, 0x00], "key"));
+        Assert.False(CryptoBackend.VerifyMlDsa65(_sampleData, sig65, [.. kp65.PublicKey, 0x00]));
+
+        var kp87 = CryptoBackend.GenerateMlDsa87KeyPair();
+        var sig87 = CryptoBackend.SignMlDsa87(_sampleData, kp87.PrivateKey, "key");
+        Assert.Equal(4627, sig87.Length);
+        Assert.True(CryptoBackend.VerifyMlDsa87(_sampleData, sig87, kp87.PublicKey));
+        var tampered87 = (byte[])sig87.Clone();
+        tampered87[^1] ^= 0xFF;
+        Assert.False(CryptoBackend.VerifyMlDsa87(_sampleData, tampered87, kp87.PublicKey));
+        Assert.False(CryptoBackend.VerifyMlDsa65(_sampleData, sig87, kp87.PublicKey));
+        Assert.Throws<ArgumentException>(() =>
+            CryptoBackend.SignMlDsa87(_sampleData, [.. kp87.PrivateKey, 0x00], "key"));
+        Assert.False(CryptoBackend.VerifyMlDsa87(_sampleData, sig87, [.. kp87.PublicKey, 0x00]));
+
+        // Full SD-JWT issue + verify round-trip for MLDSA65 and MLDSA87.
+        var issuer = TestHelpers.CreateIssuer();
+        var verifier = TestHelpers.CreateVerifier();
+        var claims = new Dictionary<string, object> { ["sub"] = "pqc-user", ["email"] = "pqc@example.test" };
+
+        var sdJwt65 = issuer.CreateSdJwt(claims, ["email"], kp65.PrivateKey, Primitives.HashAlgorithm.Sha256, SignatureAlgorithm.MLDSA65);
+        var result65 = verifier.VerifyPresentation(sdJwt65.ToCombinedFormat(), kp65.PublicKey);
+        Assert.True(result65.IsValid);
+        Assert.Equal("pqc@example.test", result65.DisclosedClaims["email"].GetString());
+
+        var sdJwt87 = issuer.CreateSdJwt(claims, ["email"], kp87.PrivateKey, Primitives.HashAlgorithm.Sha256, SignatureAlgorithm.MLDSA87);
+        var result87 = verifier.VerifyPresentation(sdJwt87.ToCombinedFormat(), kp87.PublicKey);
+        Assert.True(result87.IsValid);
+        Assert.Equal("pqc@example.test", result87.DisclosedClaims["email"].GetString());
+    }
+#endif
 
     private static byte[] BuildEd25519Pkcs8(byte[] seed)
     {

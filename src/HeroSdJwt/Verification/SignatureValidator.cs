@@ -293,7 +293,11 @@ public class SignatureValidator : ISignatureValidator
         if (!IsSupportedAlgorithm(algorithm))
         {
             throw new AlgorithmNotSupportedException(
+#if NET10_0_OR_GREATER
+                $"Algorithm '{algorithm}' is not supported. Supported algorithms: HS256, HS384, HS512, RS256, PS256, ES256, ES384, ES512, EdDSA, MLDSA65, MLDSA87");
+#else
                 $"Algorithm '{algorithm}' is not supported. Supported algorithms: HS256, HS384, HS512, RS256, PS256, ES256, ES384, ES512, EdDSA");
+#endif
         }
 
         return algorithm;
@@ -329,6 +333,10 @@ public class SignatureValidator : ISignatureValidator
         "HS512" or "ES256" or "EdDSA" => 64,
         "ES384" => 96,
         "ES512" => 132,
+#if NET10_0_OR_GREATER
+        "MLDSA65" => 3309,
+        "MLDSA87" => 4627,
+#endif
         _ => 0
     };
 
@@ -348,6 +356,10 @@ public class SignatureValidator : ISignatureValidator
             "ES384" => true,
             "ES512" => true,
             "EdDSA" => true,
+#if NET10_0_OR_GREATER
+            "MLDSA65" => true,
+            "MLDSA87" => true,
+#endif
             _ => false
         };
     }

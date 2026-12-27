@@ -2,6 +2,17 @@
   "version": 2,
   "dependencies": {
     ".NETStandard,Version=v2.0": {
+      "HeroCrypt": {
+        "type": "Direct",
+        "requested": "[1.2.0, )",
+        "resolved": "1.2.0",
+        "contentHash": "iu5ZIWOrYBu7jzyvlXu9rISaOAx7XqbAFzbA4Z22b4I9NS8p2Ff5avRQ8jwqSk9P+1APElFhvIRMnHQnaowaOQ==",
+        "dependencies": {
+          "Microsoft.Bcl.AsyncInterfaces": "10.0.16",
+          "System.Formats.Asn1": "10.0.16",
+          "System.Memory": "4.6.3"
+        }
+      },
       "Microsoft.Bcl.Memory": {
         "type": "Direct",
         "requested": "[10.0.16, )",
@@ -122,6 +133,15 @@
       }
     },
     ".NETStandard,Version=v2.1": {
+      "HeroCrypt": {
+        "type": "Direct",
+        "requested": "[1.2.0, )",
+        "resolved": "1.2.0",
+        "contentHash": "iu5ZIWOrYBu7jzyvlXu9rISaOAx7XqbAFzbA4Z22b4I9NS8p2Ff5avRQ8jwqSk9P+1APElFhvIRMnHQnaowaOQ==",
+        "dependencies": {
+          "System.Formats.Asn1": "10.0.16"
+        }
+      },
       "Microsoft.Bcl.Memory": {
         "type": "Direct",
         "requested": "[10.0.16, )",
@@ -183,6 +203,12 @@
       }
     },
     "net10.0": {
+      "HeroCrypt": {
+        "type": "Direct",
+        "requested": "[1.2.0, )",
+        "resolved": "1.2.0",
+        "contentHash": "iu5ZIWOrYBu7jzyvlXu9rISaOAx7XqbAFzbA4Z22b4I9NS8p2Ff5avRQ8jwqSk9P+1APElFhvIRMnHQnaowaOQ=="
+      },
       "Microsoft.NET.ILLink.Tasks": {
         "type": "Direct",
         "requested": "[10.0.15, )",
@@ -191,6 +217,12 @@
       }
     },
     "net11.0": {
+      "HeroCrypt": {
+        "type": "Direct",
+        "requested": "[1.2.0, )",
+        "resolved": "1.2.0",
+        "contentHash": "iu5ZIWOrYBu7jzyvlXu9rISaOAx7XqbAFzbA4Z22b4I9NS8p2Ff5avRQ8jwqSk9P+1APElFhvIRMnHQnaowaOQ=="
+      },
       "Microsoft.NET.ILLink.Tasks": {
         "type": "Direct",
         "requested": "[11.0.0, )",
@@ -199,6 +231,12 @@
       }
     },
     "net8.0": {
+      "HeroCrypt": {
+        "type": "Direct",
+        "requested": "[1.2.0, )",
+        "resolved": "1.2.0",
+        "contentHash": "iu5ZIWOrYBu7jzyvlXu9rISaOAx7XqbAFzbA4Z22b4I9NS8p2Ff5avRQ8jwqSk9P+1APElFhvIRMnHQnaowaOQ=="
+      },
       "Microsoft.Bcl.Memory": {
         "type": "Direct",
         "requested": "[10.0.13, )",
@@ -213,6 +251,12 @@
       }
     },
     "net9.0": {
+      "HeroCrypt": {
+        "type": "Direct",
+        "requested": "[1.2.0, )",
+        "resolved": "1.2.0",
+        "contentHash": "iu5ZIWOrYBu7jzyvlXu9rISaOAx7XqbAFzbA4Z22b4I9NS8p2Ff5avRQ8jwqSk9P+1APElFhvIRMnHQnaowaOQ=="
+      },
       "Microsoft.NET.ILLink.Tasks": {
         "type": "Direct",
         "requested": "[9.0.23, )",

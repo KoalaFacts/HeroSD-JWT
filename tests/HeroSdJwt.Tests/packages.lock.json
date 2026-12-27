@@ -183,13 +183,22 @@
         }
       },
       "HeroSD-JWT": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "HeroCrypt": "[1.2.0, )"
+        }
       },
       "HeroSD-JWT.AspNetCore": {
         "type": "Project",
         "dependencies": {
           "HeroSD-JWT": "[1.0.0, )"
         }
+      },
+      "HeroCrypt": {
+        "type": "CentralTransitive",
+        "requested": "[1.2.0, )",
+        "resolved": "1.2.0",
+        "contentHash": "iu5ZIWOrYBu7jzyvlXu9rISaOAx7XqbAFzbA4Z22b4I9NS8p2Ff5avRQ8jwqSk9P+1APElFhvIRMnHQnaowaOQ=="
       }
     },
     "net11.0": {
@@ -332,13 +341,22 @@
         }
       },
       "HeroSD-JWT": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "HeroCrypt": "[1.2.0, )"
+        }
       },
       "HeroSD-JWT.AspNetCore": {
         "type": "Project",
         "dependencies": {
           "HeroSD-JWT": "[1.0.0, )"
         }
+      },
+      "HeroCrypt": {
+        "type": "CentralTransitive",
+        "requested": "[1.2.0, )",
+        "resolved": "1.2.0",
+        "contentHash": "iu5ZIWOrYBu7jzyvlXu9rISaOAx7XqbAFzbA4Z22b4I9NS8p2Ff5avRQ8jwqSk9P+1APElFhvIRMnHQnaowaOQ=="
       }
     },
     "net8.0": {
@@ -531,6 +549,7 @@
       "HeroSD-JWT": {
         "type": "Project",
         "dependencies": {
+          "HeroCrypt": "[1.2.0, )",
           "Microsoft.Bcl.Memory": "[10.0.13, )"
         }
       },
@@ -539,6 +558,12 @@
         "dependencies": {
           "HeroSD-JWT": "[1.0.0, )"
         }
+      },
+      "HeroCrypt": {
+        "type": "CentralTransitive",
+        "requested": "[1.2.0, )",
+        "resolved": "1.2.0",
+        "contentHash": "iu5ZIWOrYBu7jzyvlXu9rISaOAx7XqbAFzbA4Z22b4I9NS8p2Ff5avRQ8jwqSk9P+1APElFhvIRMnHQnaowaOQ=="
       },
       "Microsoft.Bcl.Memory": {
         "type": "CentralTransitive",
@@ -729,13 +754,22 @@
         }
       },
       "HeroSD-JWT": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "HeroCrypt": "[1.2.0, )"
+        }
       },
       "HeroSD-JWT.AspNetCore": {
         "type": "Project",
         "dependencies": {
           "HeroSD-JWT": "[1.0.0, )"
         }
+      },
+      "HeroCrypt": {
+        "type": "CentralTransitive",
+        "requested": "[1.2.0, )",
+        "resolved": "1.2.0",
+        "contentHash": "iu5ZIWOrYBu7jzyvlXu9rISaOAx7XqbAFzbA4Z22b4I9NS8p2Ff5avRQ8jwqSk9P+1APElFhvIRMnHQnaowaOQ=="
       }
     }
   }

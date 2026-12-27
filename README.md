@@ -492,7 +492,7 @@ This library implements security best practices:
 - **Constant-time comparison**: Uses `CryptographicOperations.FixedTimeEquals` for digest validation to prevent timing attacks
 - **Algorithm confusion prevention**: Rejects "none" algorithm (both lowercase and uppercase)
 - **Cryptographically secure salts**: Uses `RandomNumberGenerator` for 128-bit salts
-- **Dependency transparency**: .NET 8 uses `Microsoft.Bcl.Memory`; Ed25519 includes vendored source. Review package and source provenance as part of security maintenance.
+- **Dependency transparency**: Core cryptography is provided by the `HeroCrypt` NuGet package (Apache-2.0); .NET 8 additionally uses `Microsoft.Bcl.Memory`, and `.NET Standard 2.0/2.1` add official Microsoft BCL polyfills. Review package provenance as part of security maintenance.
 - **Strict validation**: Treats warnings as errors, validates all inputs
 
 ### Supported Algorithms
@@ -503,6 +503,7 @@ This library implements security best practices:
   - **RS256 / PS256** (RSA-SHA256 / RSA-PSS-SHA256) - Asymmetric signing with RSA (minimum 2048 bits)
   - **ES256 / ES384 / ES512** (ECDSA P-256/P-384/P-521) - Asymmetric signing with ECDSA (IEEE P1363 raw `R||S`)
   - **EdDSA** (Ed25519) - Asymmetric signing with Ed25519
+  - **MLDSA65 / MLDSA87** (NIST FIPS 204 ML-DSA) - Post-quantum asymmetric signing on `.NET 10+` when supported by the OS
 
 ### Security Policy
 
@@ -514,14 +515,13 @@ For vulnerability reporting and security best practices, see:
 
 - **Package consumers**: `HeroSD-JWT` targets `netstandard2.0`, `netstandard2.1`, `net8.0`, `net9.0`, `net10.0`, and `net11.0` (.NET 8 and 9 left Microsoft support on 2026-11-10; their targets are kept). `HeroSD-JWT.AspNetCore` targets `net8.0`, `net9.0`, `net10.0`, and `net11.0`.
 - **Building this repository**: install exactly **.NET SDK 11.0.100** (the .NET 11 GA SDK) as pinned by [global.json](global.json), with SDK roll-forward disabled. Install the .NET 8, 9 and 10 runtimes (and ASP.NET Core runtimes) to run tests for all four target frameworks.
-- **Core package dependencies**: `net9.0`/`net10.0`/`net11.0` have zero third-party dependencies (BCL only). `net8.0` references `Microsoft.Bcl.Memory` for `Base64Url` APIs. `netstandard2.0`/`netstandard2.1` reference official Microsoft BCL polyfills (`Microsoft.Bcl.Memory`, `Microsoft.Bcl.TimeProvider`, `System.Formats.Asn1`, and `System.Text.Json`).
-- **Vendored cryptography**: Ed25519 includes source ported from Chaos.NaCl; see [third-party notices](src/HeroSdJwt/Internal/Ed25519/THIRD-PARTY-NOTICES.txt).
+- **Core package dependencies**: `net9.0`/`net10.0`/`net11.0` depend only on `HeroCrypt` (Apache-2.0). `net8.0` adds `Microsoft.Bcl.Memory` for `Base64Url` APIs. `netstandard2.0`/`netstandard2.1` add official Microsoft BCL polyfills (`Microsoft.Bcl.Memory`, `Microsoft.Bcl.TimeProvider`, `System.Formats.Asn1`, and `System.Text.Json`).
 
 ## Native AOT and Trimming Compatibility
 
 Native AOT compatibility depends on the **exact library version, target platform and claim shapes used**. Issuance, nested-claim processing, array-element disclosure, presentation, and verification use explicit `Utf8JsonWriter` serialization for built-in claim shapes (`string`, primitives, `decimal`, `Guid`, `DateTime`, `DateTimeOffset`, `Uri`, `JsonElement`, `JsonNode`, dictionaries, and enumerables). The only remaining `IL2026`/`IL3050` fallback is the `default:` branch in `JwtSigner.WriteValue` for arbitrary caller-supplied POCOs/anonymous objects.
 
-- HMAC, RSA and ECDSA use .NET cryptographic APIs; Ed25519 uses vendored source.
+- Cryptographic primitives (HMAC, RSA, ECDSA, Ed25519, and ML-DSA on `.NET 10+`) delegate to `HeroCrypt`.
 - Basic values and pre-parsed JSON can reduce dependence on reflection at the **caller** boundary. Custom object serialization may require source-generated `JsonSerializerContext` and careful preservation of types.
 - Test the actual package version, issuing and verifying your application's real claim shapes in a separately published Native AOT consumer. Check trim/AOT warnings instead of relying on a blanket compatibility claim.
 

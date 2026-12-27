@@ -1,4 +1,4 @@
-using HeroSdJwt.Internal.Ed25519;
+using HeroSdJwt.Cryptography;
 
 namespace HeroSdJwt.Tests.Unit.Cryptography;
 
@@ -30,16 +30,13 @@ public class Ed25519Rfc8032Tests
             "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155" +
             "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b");
 
-        // Test key generation
-        var (publicKey, expandedPrivateKey) = Ed25519.KeyPairFromSeed(seed);
-        Assert.Equal(expectedPublicKey, publicKey);
-
-        // Test signing
-        var signature = Ed25519.Sign(message, expandedPrivateKey);
+        // Test signing with both 64-byte expanded key and 32-byte seed
+        var signature = CryptoBackend.SignEd25519(message, [.. seed, .. expectedPublicKey], "key");
         Assert.Equal(expectedSignature, signature);
+        Assert.Equal(expectedSignature, CryptoBackend.SignEd25519(message, seed, "key"));
 
         // Test verification
-        var isValid = Ed25519.Verify(signature, message, publicKey);
+        var isValid = CryptoBackend.VerifyEd25519(message, signature, expectedPublicKey);
         Assert.True(isValid, "RFC 8032 Test Vector 1: Signature should verify");
     }
 
@@ -64,13 +61,11 @@ public class Ed25519Rfc8032Tests
             "085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00");
 
         // Test
-        var (publicKey, expandedPrivateKey) = Ed25519.KeyPairFromSeed(seed);
-        Assert.Equal(expectedPublicKey, publicKey);
-
-        var signature = Ed25519.Sign(message, expandedPrivateKey);
+        var signature = CryptoBackend.SignEd25519(message, [.. seed, .. expectedPublicKey], "key");
         Assert.Equal(expectedSignature, signature);
+        Assert.Equal(expectedSignature, CryptoBackend.SignEd25519(message, seed, "key"));
 
-        var isValid = Ed25519.Verify(signature, message, publicKey);
+        var isValid = CryptoBackend.VerifyEd25519(message, signature, expectedPublicKey);
         Assert.True(isValid, "RFC 8032 Test Vector 2: Signature should verify");
     }
 
@@ -95,13 +90,11 @@ public class Ed25519Rfc8032Tests
             "18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a");
 
         // Test
-        var (publicKey, expandedPrivateKey) = Ed25519.KeyPairFromSeed(seed);
-        Assert.Equal(expectedPublicKey, publicKey);
-
-        var signature = Ed25519.Sign(message, expandedPrivateKey);
+        var signature = CryptoBackend.SignEd25519(message, [.. seed, .. expectedPublicKey], "key");
         Assert.Equal(expectedSignature, signature);
+        Assert.Equal(expectedSignature, CryptoBackend.SignEd25519(message, seed, "key"));
 
-        var isValid = Ed25519.Verify(signature, message, publicKey);
+        var isValid = CryptoBackend.VerifyEd25519(message, signature, expectedPublicKey);
         Assert.True(isValid, "RFC 8032 Test Vector 3: Signature should verify");
     }
 
@@ -148,13 +141,11 @@ public class Ed25519Rfc8032Tests
             "9ee46f9632ee39e57586785a9cd287c4d28f212be2a2c5c82ae2db43d900dc0f");
 
         // Test
-        var (publicKey, expandedPrivateKey) = Ed25519.KeyPairFromSeed(seed);
-        Assert.Equal(expectedPublicKey, publicKey);
-
-        var signature = Ed25519.Sign(message, expandedPrivateKey);
+        var signature = CryptoBackend.SignEd25519(message, [.. seed, .. expectedPublicKey], "key");
         Assert.Equal(expectedSignature, signature);
+        Assert.Equal(expectedSignature, CryptoBackend.SignEd25519(message, seed, "key"));
 
-        var isValid = Ed25519.Verify(signature, message, publicKey);
+        var isValid = CryptoBackend.VerifyEd25519(message, signature, expectedPublicKey);
         Assert.True(isValid, "RFC 8032 Long Message: Signature should verify");
     }
 
@@ -167,13 +158,13 @@ public class Ed25519Rfc8032Tests
         var seed = HexToBytes("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
         var message = HexToBytes("72");
 
-        var (publicKey, expandedPrivateKey) = Ed25519.KeyPairFromSeed(seed);
-        var signature = Ed25519.Sign(message, expandedPrivateKey);
+        var publicKey = HexToBytes("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
+        var signature = CryptoBackend.SignEd25519(message, seed, "key");
 
         // Tamper with signature
         signature[0] ^= 0x01;
 
-        var isValid = Ed25519.Verify(signature, message, publicKey);
+        var isValid = CryptoBackend.VerifyEd25519(message, signature, publicKey);
         Assert.False(isValid, "Tampered signature should fail verification");
     }
 
@@ -184,16 +175,14 @@ public class Ed25519Rfc8032Tests
     public void Ed25519_WrongPublicKey_ReturnsFalse()
     {
         var seed1 = HexToBytes("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
-        var seed2 = HexToBytes("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb");
         var message = HexToBytes("74657374"); // "test" in hex
 
-        var (_, expandedPrivateKey1) = Ed25519.KeyPairFromSeed(seed1);
-        var (publicKey2, _) = Ed25519.KeyPairFromSeed(seed2);
+        var publicKey2 = HexToBytes("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c");
 
-        var signature = Ed25519.Sign(message, expandedPrivateKey1);
+        var signature = CryptoBackend.SignEd25519(message, seed1, "key");
 
         // Try to verify with wrong public key
-        var isValid = Ed25519.Verify(signature, message, publicKey2);
+        var isValid = CryptoBackend.VerifyEd25519(message, signature, publicKey2);
         Assert.False(isValid, "Signature should fail with wrong public key");
     }
 

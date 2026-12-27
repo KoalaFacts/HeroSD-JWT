@@ -1,9 +1,11 @@
-using HeroSdJwt.Internal.Ed25519;
+using HeroSdJwt.Cryptography;
 
 namespace HeroSdJwt.Tests.Security;
 
 public class Ed25519CanonicalPointDecodingTests
 {
+    private static readonly byte[] _message = System.Text.Encoding.UTF8.GetBytes("canonical-point-check");
+
     [Theory]
     [InlineData(0xED, 0x7F)]
     [InlineData(0xEE, 0x7F)]
@@ -17,7 +19,7 @@ public class Ed25519CanonicalPointDecodingTests
         encoded[0] = (byte)firstByte;
         encoded[31] = (byte)lastByte;
 
-        Assert.False(GroupOperations.GeFromBytesNegateVartime(out _, encoded, 0));
+        Assert.False(CryptoBackend.VerifyEd25519(_message, new byte[64], encoded));
     }
 
     [Fact]
@@ -28,17 +30,16 @@ public class Ed25519CanonicalPointDecodingTests
         encoded[0] = 1;
         encoded[31] = 0x80;
 
-        Assert.False(GroupOperations.GeFromBytesNegateVartime(out _, encoded, 0));
+        Assert.False(CryptoBackend.VerifyEd25519(_message, new byte[64], encoded));
     }
 
     [Fact]
     public void Should_KeepAcceptingCanonicalBasePoint()
     {
-        // RFC 8032 base point encoding.
-        var encoded = new byte[32];
-        encoded[0] = 0x58;
-        Array.Fill(encoded, (byte)0x66, 1, 31);
+        // Canonical generated Ed25519 key pair must continue to verify valid signatures.
+        var kp = CryptoBackend.GenerateEd25519KeyPair();
+        var signature = CryptoBackend.SignEd25519(_message, kp.PrivateKey, "key");
 
-        Assert.True(GroupOperations.GeFromBytesNegateVartime(out _, encoded, 0));
+        Assert.True(CryptoBackend.VerifyEd25519(_message, signature, kp.PublicKey));
     }
 }

@@ -82,9 +82,8 @@ public class NetStandardInteropTests
             var (nsEdPriv, nsEdPub) = GenerateKeyPair(nsAsm, "GenerateEd25519KeyPair");
 
             // RFC 8410 DER PKCS#8 private key + 44-byte SPKI public key for Ed25519.
-            var edSeed = RandomNumberGenerator.GetBytes(32);
-            var edPkcs8 = BuildEd25519Pkcs8(edSeed);
-            var edSpki = BuildEd25519Spki(DeriveEd25519PublicKey(edSeed));
+            var edPkcs8 = BuildEd25519Pkcs8(nsEdPriv[..32]);
+            var edSpki = BuildEd25519Spki(nsEdPub);
 
             var cases = new (string Alg, byte[] SignKey, byte[] VerifyKey, bool Symmetric, bool KeyBinding)[]
             {
@@ -262,18 +261,26 @@ public class NetStandardInteropTests
 
     private static (Assembly Asm, AssemblyLoadContext Ctx) LoadCoreAssembly(string tfm)
     {
-        var dllPath = Path.Combine(AppContext.BaseDirectory, "ns-interop", tfm, "HeroSdJwt.dll");
+        var dir = Path.Combine(AppContext.BaseDirectory, "ns-interop", tfm);
+        var dllPath = Path.Combine(dir, "HeroSdJwt.dll");
         Assert.True(File.Exists(dllPath), $"Expected compiled assembly at '{dllPath}'.");
 
-        var ctx = new AssemblyLoadContext($"HeroSdJwt-{tfm}-{Guid.NewGuid():N}", isCollectible: true);
-        var dir = Path.GetDirectoryName(dllPath)!;
-        ctx.Resolving += (_, asmName) =>
-        {
-            var candidate = Path.Combine(dir, $"{asmName.Name}.dll");
-            return File.Exists(candidate) ? ctx.LoadFromAssemblyPath(candidate) : null;
-        };
+        var ctx = new NetStandardAssemblyLoadContext($"HeroSdJwt-{tfm}-{Guid.NewGuid():N}", dir);
+        var asm = ctx.LoadFromAssemblyPath(dllPath);
+        var heroCryptAsm = ctx.LoadFromAssemblyName(new AssemblyName("HeroCrypt"));
+        Assert.StartsWith(Path.GetFullPath(dir), Path.GetFullPath(heroCryptAsm.Location), StringComparison.OrdinalIgnoreCase);
 
-        return (ctx.LoadFromAssemblyPath(dllPath), ctx);
+        return (asm, ctx);
+    }
+
+    private sealed class NetStandardAssemblyLoadContext(string name, string baseDirectory)
+        : AssemblyLoadContext(name, isCollectible: true)
+    {
+        protected override Assembly? Load(AssemblyName assemblyName)
+        {
+            var candidate = Path.Combine(baseDirectory, $"{assemblyName.Name}.dll");
+            return File.Exists(candidate) ? LoadFromAssemblyPath(candidate) : null;
+        }
     }
 
     private static (byte[] PrivateKey, byte[] PublicKey) GenerateKeyPair(Assembly asm, string methodName, params object[] args)
@@ -452,11 +459,5 @@ public class NetStandardInteropTests
     {
         byte[] prefix = [0x30, 0x2A, 0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x70, 0x03, 0x21, 0x00];
         return [.. prefix, .. rawPublicKey];
-    }
-
-    private static byte[] DeriveEd25519PublicKey(byte[] seed)
-    {
-        var (pub, _) = Internal.Ed25519.Ed25519.KeyPairFromSeed(seed);
-        return pub;
     }
 }

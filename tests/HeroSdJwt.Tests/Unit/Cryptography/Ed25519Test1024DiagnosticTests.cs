@@ -1,4 +1,4 @@
-using HeroSdJwt.Internal.Ed25519;
+using HeroSdJwt.Cryptography;
 using System.Security.Cryptography;
 
 namespace HeroSdJwt.Tests.Unit.Cryptography;
@@ -118,8 +118,7 @@ public class Ed25519Test1024DiagnosticTests
             "380db2eaaa707b4c4185c32eddcdd306705e4dc1ffc872eeee475a64dfac86aba41c0618983f8741c5ef68d3a101e8a3b8cac60c905c15fc910840b94c00a0b");
 
         // Sign with our implementation
-        var (_, expandedPrivateKey) = Ed25519.KeyPairFromSeed(seed);
-        var signature = Ed25519.Sign(message, expandedPrivateKey);
+        var signature = CryptoBackend.SignEd25519(message, seed, "key");
 
         // PyNaCl produces this signature (NOT the RFC 8032 expected signature)
         var pyNaClSignature = HexToBytes(

@@ -517,12 +517,6 @@ namespace System.Threading
 
 namespace System.Security.Cryptography
 {
-    internal enum DSASignatureFormat
-    {
-        IeeeP1363FixedFieldConcatenation = 0,
-        Rfc3279DerSequence = 1
-    }
-
 #if NETSTANDARD2_0
     internal static class CryptographicOperations
     {

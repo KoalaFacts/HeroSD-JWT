@@ -20,12 +20,12 @@ expected_libs = {
     "lib/net11.0/HeroSdJwt.dll",
 }
 expected_deps = {
-    "net9.0": set(),
-    "net10.0": set(),
-    "net11.0": set(),
-    "net8.0": {"Microsoft.Bcl.Memory"},
-    ".NETStandard2.0": {"Microsoft.Bcl.Memory", "Microsoft.Bcl.TimeProvider", "System.Formats.Asn1", "System.Text.Json"},
-    ".NETStandard2.1": {"Microsoft.Bcl.Memory", "Microsoft.Bcl.TimeProvider", "System.Formats.Asn1", "System.Text.Json"},
+    "net9.0": {"HeroCrypt"},
+    "net10.0": {"HeroCrypt"},
+    "net11.0": {"HeroCrypt"},
+    "net8.0": {"HeroCrypt", "Microsoft.Bcl.Memory"},
+    ".NETStandard2.0": {"HeroCrypt", "Microsoft.Bcl.Memory", "Microsoft.Bcl.TimeProvider", "System.Formats.Asn1", "System.Text.Json"},
+    ".NETStandard2.1": {"HeroCrypt", "Microsoft.Bcl.Memory", "Microsoft.Bcl.TimeProvider", "System.Formats.Asn1", "System.Text.Json"},
 }
 
 with zipfile.ZipFile(pkg) as zf:

@@ -3,9 +3,8 @@ using HeroSdJwt.Cryptography;
 namespace HeroSdJwt.Tests.Unit.Cryptography;
 
 /// <summary>
-/// Tests for the guard clauses and the not-yet-implemented post-quantum paths of
-/// <see cref="KeyGenerator"/>. These cover the failure branches that the happy-path
-/// generation tests do not reach.
+/// Tests for the guard clauses and the post-quantum paths of
+/// <see cref="KeyGenerator"/> powered by HeroCrypt.
 /// </summary>
 public class KeyGeneratorPqcTests
 {
@@ -28,17 +27,49 @@ public class KeyGeneratorPqcTests
     }
 
     [Fact]
-    public void GenerateMlDsa65KeyPair_IsNotYetSupported()
+    public void GenerateMlDsa65KeyPair_GeneratesValidKeyPairOrThrowsWhenUnsupported()
     {
-        // ML-DSA (post-quantum) generation is a placeholder pending PQC API support.
-        // It must throw rather than silently return an invalid/empty key pair.
-        Assert.ThrowsAny<Exception>(() => _sut.GenerateMlDsa65KeyPair());
+#if NET10_0_OR_GREATER
+        if (!HeroCrypt.Operations.MLDsaOperations.IsSupported())
+        {
+            Assert.Throws<PlatformNotSupportedException>(() => _sut.GenerateMlDsa65KeyPair());
+            return;
+        }
+
+        var kp = _sut.GenerateMlDsa65KeyPair();
+        Assert.NotEmpty(kp.PrivateKey);
+        Assert.NotEmpty(kp.PublicKey);
+        Assert.Contains(kp.PrivateKey, b => b != 0);
+
+        byte[] data = [1, 2, 3];
+        var sig = CryptoBackend.SignMlDsa65(data, kp.PrivateKey, "key");
+        Assert.True(CryptoBackend.VerifyMlDsa65(data, sig, kp.PublicKey));
+#else
+        Assert.Throws<NotSupportedException>(() => _sut.GenerateMlDsa65KeyPair());
+#endif
     }
 
     [Fact]
-    public void GenerateMlDsa87KeyPair_IsNotYetSupported()
+    public void GenerateMlDsa87KeyPair_GeneratesValidKeyPairOrThrowsWhenUnsupported()
     {
-        Assert.ThrowsAny<Exception>(() => _sut.GenerateMlDsa87KeyPair());
+#if NET10_0_OR_GREATER
+        if (!HeroCrypt.Operations.MLDsaOperations.IsSupported())
+        {
+            Assert.Throws<PlatformNotSupportedException>(() => _sut.GenerateMlDsa87KeyPair());
+            return;
+        }
+
+        var kp = _sut.GenerateMlDsa87KeyPair();
+        Assert.NotEmpty(kp.PrivateKey);
+        Assert.NotEmpty(kp.PublicKey);
+        Assert.Contains(kp.PrivateKey, b => b != 0);
+
+        byte[] data = [1, 2, 3];
+        var sig = CryptoBackend.SignMlDsa87(data, kp.PrivateKey, "key");
+        Assert.True(CryptoBackend.VerifyMlDsa87(data, sig, kp.PublicKey));
+#else
+        Assert.Throws<NotSupportedException>(() => _sut.GenerateMlDsa87KeyPair());
+#endif
     }
 
     [Fact]

@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 HeroSD-JWT is a .NET library implementing **SD-JWT** (Selective Disclosure for JSON Web Tokens) per the IETF [RFC 9901](https://www.rfc-editor.org/rfc/rfc9901.html) spec. It lets an issuer mint credentials whose individual claims can be selectively revealed by a holder and cryptographically verified by a verifier, without disclosing the rest.
 
 Two shipped packages:
-- **`HeroSdJwt`** (`src/HeroSdJwt`) — the core library. Multi-targets `netstandard2.0;netstandard2.1;net8.0;net9.0;net10.0;net11.0` (`.NET Standard 2.0/2.1` through `.NET 8–11`). Zero third-party runtime dependencies on `net9.0–net11.0` (BCL only; `net8.0` adds `Microsoft.Bcl.Memory`, and `netstandard2.0`/`netstandard2.1` add `Microsoft.Bcl.Memory`, `Microsoft.Bcl.TimeProvider`, `System.Formats.Asn1`, and `System.Text.Json`). AOT-compatible on `net8.0–net11.0`.
+- **`HeroSdJwt`** (`src/HeroSdJwt`) — the core library. Multi-targets `netstandard2.0;netstandard2.1;net8.0;net9.0;net10.0;net11.0` (`.NET Standard 2.0/2.1` through `.NET 8–11`). Uses `HeroCrypt` (Apache-2.0) on all TFMs (`net9.0–net11.0` add no other dependencies; `net8.0` adds `Microsoft.Bcl.Memory`, and `netstandard2.0`/`netstandard2.1` add `Microsoft.Bcl.Memory`, `Microsoft.Bcl.TimeProvider`, `System.Formats.Asn1`, and `System.Text.Json`). AOT-compatible on `net8.0–net11.0`.
 - **`HeroSdJwt.AspNetCore`** (`src/HeroSdJwt.AspNetCore`) — DI registration, an authentication handler, and distributed (`IDistributedCache`-backed) replay-protection / revocation adapters. Multi-targets `net8.0;net9.0;net10.0;net11.0`.
 
 ## Build, Test, Format
@@ -40,7 +40,7 @@ dotnet run -c Release --project benchmarks/HeroSdJwt.Benchmarks -- --filter '*'
 - **`TreatWarningsAsErrors=true`** and **`EnforceCodeStyleInBuild=true`** for `src/` — analyzer warnings and `.editorconfig` style violations fail the build. (Relaxed for `*.Tests`/`*.Benchmarks` projects.)
 - **`RestoreLockedMode=true`** with `packages.lock.json` in every project. If you add/upgrade a `PackageReference`, a normal `restore` fails; regenerate locks with `dotnet restore --force-evaluate`.
 - **`Nullable`** and **`ImplicitUsings`** are enabled. Core library targets `netstandard2.0;netstandard2.1;$(SupportedTargetFrameworks)`; ASP.NET Core, tests, benchmarks, and examples target `$(SupportedTargetFrameworks)` from `Directory.Build.props`.
-- **`.NET Standard 2.0/2.1` compatibility**: `src/HeroSdJwt/Internal/NetStandard20/` holds `#if NETSTANDARD` / `#if NETSTANDARD2_0`-guarded internal polyfills and pure managed DER ASN.1 SPKI/PKCS#8 RSA & ECDSA codecs. `Constants.ReservedClaims` uses `IReadOnlyCollection<string>` on `netstandard2.0`/`netstandard2.1` vs `IReadOnlySet<string>` on `net8.0+` (recorded in `src/HeroSdJwt/CompatibilitySuppressions.xml`). Keep new core library changes compiling cleanly for `netstandard2.0`/`netstandard2.1` as well as `net8.0–net11.0`.
+- **`.NET Standard 2.0/2.1` compatibility**: `src/HeroSdJwt/Internal/NetStandard20/` holds `#if NETSTANDARD` / `#if NETSTANDARD2_0`-guarded internal polyfills and a minimal DER ASN.1 SPKI codec for `ECDsa` (`EcPublicKeyConverter`/`SdJwtVerifier`). `Constants.ReservedClaims` uses `IReadOnlyCollection<string>` on `netstandard2.0`/`netstandard2.1` vs `IReadOnlySet<string>` on `net8.0+` (recorded in `src/HeroSdJwt/CompatibilitySuppressions.xml`). Keep new core library changes compiling cleanly for `netstandard2.0`/`netstandard2.1` as well as `net8.0–net11.0`.
 
 ## Architecture
 
@@ -53,11 +53,10 @@ The code is organized by the three-party SD-JWT roles. Data flows: **Issuance �
 - **`Verification/`** — `SdJwtVerifier` is the heart. It implements **both** `ISdJwtVerifier` (sync) and `ISdJwtVerifierAsync` on one instance, and orchestrates `ISignatureValidator`, `IDigestValidator`, `IKeyBindingValidator`, `IClaimValidator`. It offers `VerifyPresentation` (throws) and `TryVerifyPresentation` (returns `VerificationResult` with `.IsValid`/`.Errors`). `SdJwtVerifierBuilder` wires it up. Key rotation is handled via a `KeyResolver` delegate (`kid` → key) with optional `fallbackKey`; `KeyIdGuard`/`KeyIdValidator` harden `kid` before resolution.
   - **`Verification/ReplayProtection/`** — `JtiValidator` + `IJtiCache` (`InMemoryJtiCache` default). Optional; disabled when not injected.
   - **`Verification/Revocation/`** — `IRevocationStore` (`InMemoryRevocationStore` default). Optional.
-- **`Cryptography/`** — `JwtSigner` (sign/verify for HS/RS/ES/EdDSA), `KeyGenerator` (`KeyGenerator.Instance`), `EcPublicKeyConverter`. ECDSA signatures use JOSE raw `R||S` form, not ASN.1 DER.
+- **`Cryptography/`** — `CryptoBackend` (delegates primitives to `HeroCrypt`), `JwtSigner` (sign/verify for HS/RS/ES/EdDSA, plus MLDSA65/MLDSA87 on `.NET 10+`), `KeyGenerator` (`KeyGenerator.Instance`), `EcPublicKeyConverter`. ECDSA signatures use JOSE raw `R||S` form, not ASN.1 DER.
 - **`KeyBinding/`** — RFC 7800 proof-of-possession (`cnf`) generation/validation with temporal checks.
 - **`Models/`** — `SdJwt`, `Disclosure`, `Digest`, `ClaimPath`, `VerificationResult` (carries disclosed claims + reconstruction helpers like `GetDisclosedObject` / `GetDisclosedArray`).
-- **`Primitives/`** — enums and constants: `SignatureAlgorithm` (HS256, RS256, ES256, EdDSA), `HashAlgorithm` (SHA-256/384/512), `VerificationKeyType`, `ErrorCode`, `KeyResolver`.
-- **`Internal/Ed25519/`** — a self-contained, constant-time Ed25519 implementation (BCL has no managed EdDSA across all TFMs). Treat as a vendored crypto primitive; don't casually refactor.
+- **`Primitives/`** — enums and constants: `SignatureAlgorithm` (HS256/384/512, RS256, PS256, ES256/384/512, EdDSA, plus MLDSA65/MLDSA87 on `.NET 10+`), `HashAlgorithm` (SHA-256/384/512), `VerificationKeyType`, `ErrorCode`, `KeyResolver`.
 
 Everything is built around **constructor-injected interfaces**. Built-in stateless cryptographic, claim, issuance and presentation components use singleton defaults. The default verifier and its async alias are scoped so customized validators, replay and revocation dependencies retain their request lifetime. Authentication derives a scheme-specific verifier through `ISdJwtVerifierFactory`; custom implementations and subclasses must preserve their behavior when applying the complete scheme policy. See `docs/users/authentication-policy.md`. When adding a component, follow the `IFoo` + `Foo` + DI-registration pattern and respect dependency lifetimes.
 
@@ -67,7 +66,7 @@ Everything is built around **constructor-injected interfaces**. Built-in statele
 
 ## Conventions
 
-- **No third-party runtime dependencies** in the core library — use only `System.Security.Cryptography`, `System.Text.Json`, `System.Buffers.Text`. Adding a package to `HeroSdJwt` is a deliberate architectural decision.
+- **Minimal runtime dependencies** in the core library — use `HeroCrypt` for cryptographic primitives plus `System.Security.Cryptography`, `System.Text.Json`, `System.Buffers.Text`. Adding another package to `HeroSdJwt` is a deliberate architectural decision.
 - **AOT/trim-safe**: internal JSON uses `Utf8JsonWriter` and direct dictionary parsing, not reflection-based serialize/deserialize. All built-in issuance, array-element, and nested-claim paths avoid `JsonSerializer.SerializeToElement`; the sole remaining `IL2026`/`IL3050` suppression is the `default:` fallback in `JwtSigner.WriteValue` for arbitrary caller-supplied POCOs. Keep new code in this style.
 - **Security-critical comparisons** use `CryptographicOperations.FixedTimeEquals`; salts/keys use `RandomNumberGenerator`. The `"none"` algorithm is rejected (upper and lower case). Verification defaults `ExpectedKeyType = Asymmetric` to prevent alg/key confusion.
 - **Public APIs require XML doc comments** (`GenerateDocumentationFile=true`); missing docs are build errors in `src/`.

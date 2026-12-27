@@ -134,8 +134,8 @@ public class JwtSigner : IJwtSigner
             SignatureAlgorithm.ES384 => CryptoBackend.SignEcdsa(signingInputBytes, signingKey, HashAlgorithmName.SHA384, CryptoBackend.P384_OID, "ES384", "P-384 (secp384r1)", nameof(signingKey)),
             SignatureAlgorithm.ES512 => CryptoBackend.SignEcdsa(signingInputBytes, signingKey, HashAlgorithmName.SHA512, CryptoBackend.P521_OID, "ES512", "P-521 (secp521r1)", nameof(signingKey)),
 #if NET10_0_OR_GREATER
-            SignatureAlgorithm.MLDSA65 => CryptoBackend.SignMlDsa65(signingInputBytes, signingKey),
-            SignatureAlgorithm.MLDSA87 => CryptoBackend.SignMlDsa87(signingInputBytes, signingKey),
+            SignatureAlgorithm.MLDSA65 => CryptoBackend.SignMlDsa65(signingInputBytes, signingKey, nameof(signingKey)),
+            SignatureAlgorithm.MLDSA87 => CryptoBackend.SignMlDsa87(signingInputBytes, signingKey, nameof(signingKey)),
 #endif
             _ => throw new ArgumentException($"Algorithm {algorithm} not implemented", nameof(algorithm))
         };
