@@ -4,6 +4,7 @@ using HeroSdJwt.Models;
 using HeroSdJwt.Verification;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using System.Buffers;
 using System.Diagnostics.Tracing;
 using System.Reflection;
 using System.Security.Claims;
@@ -93,13 +94,34 @@ public sealed class AuthenticationPayloadDocumentLifetimeTests
     {
         private readonly int _threadId = Environment.CurrentManagedThreadId;
 
+        public CurrentThreadPoolEvents()
+        {
+            // Ensure ArrayPoolEventSource is created and subscribed on this thread
+            // before measuring to eliminate parallel EventListener startup races.
+            var warmup = ArrayPool<byte>.Shared.Rent(16);
+            ArrayPool<byte>.Shared.Return(warmup);
+
+            foreach (var source in EventSource.GetSources())
+            {
+                if (IsHostArrayPoolEventSource(source))
+                {
+                    EnableEvents(source, EventLevel.Verbose);
+                }
+            }
+
+            var probe = ArrayPool<byte>.Shared.Rent(16);
+            ArrayPool<byte>.Shared.Return(probe);
+            Rented = 0;
+            Returned = 0;
+        }
+
         public int Rented { get; private set; }
 
         public int Returned { get; private set; }
 
         protected override void OnEventSourceCreated(EventSource eventSource)
         {
-            if (eventSource.Name == "System.Buffers.ArrayPoolEventSource")
+            if (IsHostArrayPoolEventSource(eventSource))
             {
                 EnableEvents(eventSource, EventLevel.Verbose);
             }
@@ -121,6 +143,10 @@ public sealed class AuthenticationPayloadDocumentLifetimeTests
                 Returned++;
             }
         }
+
+        private static bool IsHostArrayPoolEventSource(EventSource eventSource) =>
+            eventSource.Name == "System.Buffers.ArrayPoolEventSource" &&
+            eventSource.GetType().Assembly == typeof(ArrayPool<byte>).Assembly;
     }
 
     private sealed class StaticOptionsMonitor : IOptionsMonitor<SdJwtAuthenticationOptions>

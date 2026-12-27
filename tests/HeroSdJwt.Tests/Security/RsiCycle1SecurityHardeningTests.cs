@@ -16,6 +16,11 @@ public class RsiCycle1SecurityHardeningTests
 {
     private static readonly byte[] _hmacKey = [.. Enumerable.Range(1, 32).Select(i => (byte)i)];
 
+    // Pre-encoded explicit-parameter P-256 SPKI DER fixture for cross-platform testing
+    // (macOS Apple Crypto does not support ExportExplicitParameters).
+    private static readonly byte[] _explicitParameterP256Spki = Convert.FromBase64String(
+        "MIIBMzCB7AYHKoZIzj0CATCB4AIBATAsBgcqhkjOPQEBAiEA/////wAAAAEAAAAAAAAAAAAAAAD///////////////8wRAQg/////wAAAAEAAAAAAAAAAAAAAAD///////////////wEIFrGNdiqOpPns+u9VXaYhrxlHQawzFOw9jvOPD4n0mBLBEEEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li/hp/m47n60p8D54WK84zV2sxXs7LtkBoN79R9QIhAP////8AAAAA//////////+85vqtpxeehPO5ysL8YyVRAgEBA0IABKTTCtChP2x9u8WbesZLTmwLYxwzSWNCsE5ZDJKS7rTksWTYENON55sXNind58PyI+8zpQhjz2JXBBsr5SB7f8c=");
+
     private enum ControlKey
     {
         _sd
@@ -62,12 +67,21 @@ public class RsiCycle1SecurityHardeningTests
     [Fact]
     public void Should_ReturnFalseAndNotThrowNullReference_When_CheckingExplicitParameter256BitEcKey()
     {
-        using var namedP256 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var explicitParams = namedP256.ExportExplicitParameters(true);
-        using var explicitKey = ECDsa.Create(explicitParams);
-        var explicitSpki = explicitKey.ExportSubjectPublicKeyInfo();
+        byte[] explicitSpki;
+        if (!OperatingSystem.IsMacOS())
+        {
+            using var namedP256 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var explicitParams = namedP256.ExportExplicitParameters(true);
+            using var explicitKey = ECDsa.Create(explicitParams);
+            explicitSpki = explicitKey.ExportSubjectPublicKeyInfo();
 
-        Assert.False(EcCurveGuard.IsP256(explicitKey));
+            Assert.False(EcCurveGuard.IsP256(explicitKey));
+        }
+        else
+        {
+            // Apple Crypto rejects ExportExplicitParameters; verify product guards with the DER fixture.
+            explicitSpki = _explicitParameterP256Spki;
+        }
 
         var converter = new EcPublicKeyConverter();
         _ = Assert.Throws<ArgumentException>(() => converter.ToJwk(explicitSpki));

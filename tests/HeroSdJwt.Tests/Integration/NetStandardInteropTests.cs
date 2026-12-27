@@ -278,8 +278,24 @@ public class NetStandardInteropTests
     {
         protected override Assembly? Load(AssemblyName assemblyName)
         {
-            var candidate = Path.Combine(baseDirectory, $"{assemblyName.Name}.dll");
-            return File.Exists(candidate) ? LoadFromAssemblyPath(candidate) : null;
+            if (assemblyName.Name is "HeroSdJwt" or "HeroCrypt")
+            {
+                var isolated = Path.Combine(baseDirectory, $"{assemblyName.Name}.dll");
+                return File.Exists(isolated) ? LoadFromAssemblyPath(isolated) : null;
+            }
+
+            // Let the host runtime provide in-box BCL assemblies (matching real .NET 8+
+            // NuGet consumption and preventing a netstandard2.0 System.Buffers.dll copy
+            // from registering a duplicate ArrayPoolEventSource with the same GUID).
+            try
+            {
+                return Default.LoadFromAssemblyName(assemblyName);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or FileLoadException)
+            {
+                var candidate = Path.Combine(baseDirectory, $"{assemblyName.Name}.dll");
+                return File.Exists(candidate) ? LoadFromAssemblyPath(candidate) : null;
+            }
         }
     }
 
