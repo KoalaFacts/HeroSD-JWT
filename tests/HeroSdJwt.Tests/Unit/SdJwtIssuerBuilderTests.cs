@@ -1,7 +1,9 @@
 using HeroSdJwt.Cryptography;
 using HeroSdJwt.Encoding;
 using HeroSdJwt.Issuance;
+using HeroSdJwt.Primitives;
 using HeroSdJwt.Verification;
+using System.Security.Cryptography;
 using System.Text.Json;
 using HashAlgorithm = HeroSdJwt.Primitives.HashAlgorithm;
 
@@ -393,5 +395,86 @@ public class SdJwtIssuerBuilderTests
         // Assert
         Assert.NotNull(sdJwt);
         // JWT should use RS256 algorithm
+    }
+
+    [Fact]
+    public void SignWithNewFluentHelpers_RoundTripAndIsolateCallerKeys()
+    {
+        var verifier = new SignatureValidator();
+
+        // HS384
+        var hs384Key = _keyGenerator.GenerateHmacKey(384);
+        var hs384Copy = (byte[])hs384Key.Clone();
+        var hs384Builder = SdJwtIssuerBuilder.Create().WithClaim("sub", "u").SignWithHmacSha384(hs384Key);
+        Array.Clear(hs384Key);
+        Assert.True(verifier.VerifyJwtSignature(hs384Builder.Build().Jwt, hs384Copy));
+
+        // HS512
+        var hs512Key = _keyGenerator.GenerateHmacKey(512);
+        var hs512Copy = (byte[])hs512Key.Clone();
+        var hs512Builder = SdJwtIssuerBuilder.Create().WithClaim("sub", "u").SignWithHmacSha512(hs512Key);
+        Array.Clear(hs512Key);
+        Assert.True(verifier.VerifyJwtSignature(hs512Builder.Build().Jwt, hs512Copy));
+
+        // PS256
+        var (rsaPriv, rsaPub) = _keyGenerator.GenerateRsaKeyPair(2048);
+        var psBuilder = SdJwtIssuerBuilder.Create().WithClaim("sub", "u").SignWithRsaPss(rsaPriv);
+        Array.Clear(rsaPriv);
+        Assert.True(verifier.VerifyJwtSignature(psBuilder.Build().Jwt, rsaPub));
+
+        // ES384
+        using var p384 = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+        var p384Priv = p384.ExportPkcs8PrivateKey();
+        var p384Pub = p384.ExportSubjectPublicKeyInfo();
+        var es384Builder = SdJwtIssuerBuilder.Create().WithClaim("sub", "u").SignWithEcdsaP384(p384Priv);
+        Array.Clear(p384Priv);
+        Assert.True(verifier.VerifyJwtSignature(es384Builder.Build().Jwt, p384Pub));
+
+        // ES512
+        using var p521 = ECDsa.Create(ECCurve.NamedCurves.nistP521);
+        var p521Priv = p521.ExportPkcs8PrivateKey();
+        var p521Pub = p521.ExportSubjectPublicKeyInfo();
+        var es512Builder = SdJwtIssuerBuilder.Create().WithClaim("sub", "u").SignWithEcdsaP521(p521Priv);
+        Array.Clear(p521Priv);
+        Assert.True(verifier.VerifyJwtSignature(es512Builder.Build().Jwt, p521Pub));
+
+        // Generic SignWith + invalid enum guard
+        var edKp = _keyGenerator.GenerateEd25519KeyPair();
+        var edBuilder = SdJwtIssuerBuilder.Create().WithClaim("sub", "u").SignWith(edKp.PrivateKey, SignatureAlgorithm.EdDSA);
+        Array.Clear(edKp.PrivateKey);
+        Assert.True(verifier.VerifyJwtSignature(edBuilder.Build().Jwt, edKp.PublicKey));
+        Assert.Throws<ArgumentException>(() =>
+            SdJwtIssuerBuilder.Create().WithClaim("sub", "u").SignWith([1, 2, 3], (SignatureAlgorithm)999));
+    }
+
+    [Fact]
+    public void SignWithMlDsa_RoundTripsWhenSupportedOrThrowsWhenUnsupported()
+    {
+        var verifier = new SignatureValidator();
+#if NET10_0_OR_GREATER
+        if (!HeroCrypt.Operations.MLDsaOperations.IsSupported())
+        {
+            Assert.Throws<PlatformNotSupportedException>(() =>
+                SdJwtIssuerBuilder.Create().WithClaim("sub", "u").SignWithMlDsa65([1]).Build());
+            Assert.Throws<PlatformNotSupportedException>(() =>
+                SdJwtIssuerBuilder.Create().WithClaim("sub", "u").SignWithMlDsa87([1]).Build());
+            return;
+        }
+
+        var kp65 = _keyGenerator.GenerateMlDsa65KeyPair();
+        var b65 = SdJwtIssuerBuilder.Create().WithClaim("sub", "u").SignWithMlDsa65(kp65.PrivateKey);
+        Array.Clear(kp65.PrivateKey);
+        Assert.True(verifier.VerifyJwtSignature(b65.Build().Jwt, kp65.PublicKey));
+
+        var kp87 = _keyGenerator.GenerateMlDsa87KeyPair();
+        var b87 = SdJwtIssuerBuilder.Create().WithClaim("sub", "u").SignWithMlDsa87(kp87.PrivateKey);
+        Array.Clear(kp87.PrivateKey);
+        Assert.True(verifier.VerifyJwtSignature(b87.Build().Jwt, kp87.PublicKey));
+#else
+        Assert.Throws<NotSupportedException>(() =>
+            SdJwtIssuerBuilder.Create().WithClaim("sub", "u").SignWithMlDsa65([1]));
+        Assert.Throws<NotSupportedException>(() =>
+            SdJwtIssuerBuilder.Create().WithClaim("sub", "u").SignWithMlDsa87([1]));
+#endif
     }
 }

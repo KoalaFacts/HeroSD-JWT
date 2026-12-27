@@ -9,6 +9,8 @@ namespace HeroSdJwt.AspNetCore.Verification.ReplayProtection;
 /// </summary>
 public sealed class DistributedJtiCache : IJtiCache
 {
+    private static readonly byte[] _markerBytes = [1];
+
     private readonly IAtomicDistributedCache _cache;
     private readonly string _keyPrefix;
 
@@ -41,7 +43,7 @@ public sealed class DistributedJtiCache : IJtiCache
 
         var key = BuildKey(issuer, jti);
 
-        var added = await _cache.TryAddAsync(key, [1], ttl, cancellationToken).ConfigureAwait(false);
+        var added = await _cache.TryAddAsync(key, _markerBytes, ttl, cancellationToken).ConfigureAwait(false);
         // A backend may commit the marker and then ignore caller cancellation.
         // Never report a result from a canceled admission.
         cancellationToken.ThrowIfCancellationRequested();

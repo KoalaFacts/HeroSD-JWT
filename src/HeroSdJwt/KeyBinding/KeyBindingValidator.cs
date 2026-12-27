@@ -120,23 +120,23 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
                 return false;
             }
 
-            var headerBase64 = keyBindingJwt[..firstSeparator];
-            var payloadBase64 = keyBindingJwt[(firstSeparator + 1)..secondSeparator];
-            var signatureBase64 = keyBindingJwt[(secondSeparator + 1)..];
+            var headerSpan = keyBindingJwt.AsSpan(0, firstSeparator);
+            var payloadSpan = keyBindingJwt.AsSpan(firstSeparator + 1, secondSeparator - firstSeparator - 1);
+            var signatureSpan = keyBindingJwt.AsSpan(secondSeparator + 1);
 
             // RFC 4648 unused pad bits must be zero. Otherwise, different
             // compact KB-JWT strings can decode to the same signed header,
             // payload or ES256 signature. Match issuer JWT validation and
             // reject aliases before importing the holder key.
-            if (!SignatureValidator.HasCanonicalBase64UrlEncoding(headerBase64) ||
-                !SignatureValidator.HasCanonicalBase64UrlEncoding(payloadBase64) ||
-                !SignatureValidator.HasCanonicalBase64UrlEncoding(signatureBase64))
+            if (!SignatureValidator.HasCanonicalBase64UrlEncoding(headerSpan) ||
+                !SignatureValidator.HasCanonicalBase64UrlEncoding(payloadSpan) ||
+                !SignatureValidator.HasCanonicalBase64UrlEncoding(signatureSpan))
             {
                 return false;
             }
 
             // Decode and validate header directly from validated UTF-8 bytes
-            var headerUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(headerBase64);
+            var headerUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(headerSpan);
             using var headerDocument = JsonDocument.Parse(headerUtf8);
             var header = headerDocument.RootElement;
 
@@ -155,17 +155,18 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
             // Authenticate the holder proof before parsing claims or consulting
             // the clock. An invalid signature must not consume application
             // services or cause errors from untrusted payload data.
-            var signature = Base64UrlEncoder.DecodeBytes(signatureBase64);
-            // ES256 uses exactly 64 bytes of JOSE R||S. Reject malformed
-            // signatures before the more expensive public-key import.
-            if (signature.Length != 64)
+            // ES256 uses exactly 64 bytes of JOSE R||S. Decode into stack storage
+            // and reject malformed signatures before the more expensive key import.
+            Span<byte> signatureBuffer = stackalloc byte[64];
+            if (!Base64UrlEncoder.TryDecodeBytes(signatureSpan, signatureBuffer, out var signatureLength) ||
+                signatureLength != 64)
             {
                 return false;
             }
 
             // The compact protected header and payload are canonical
-            // base64url (ASCII), validated by DecodeString above. Signatures
-            // authenticate the exact header.payload bytes, including the dot.
+            // base64url (ASCII), validated above. Signatures authenticate
+            // the exact header.payload bytes, including the dot.
             const int StackSigningInputLimit = 1024;
             Span<byte> signingInputBytes = secondSeparator <= StackSigningInputLimit
                 ? stackalloc byte[secondSeparator]
@@ -175,14 +176,14 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
 
             if (!CryptoBackend.VerifyEcdsaP256Holder(
                 signingInputBytes[..byteCount],
-                signature,
+                signatureBuffer,
                 holderPublicKey))
             {
                 return false;
             }
 
             // Decode and validate payload directly from validated UTF-8 bytes
-            var payloadUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(payloadBase64);
+            var payloadUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(payloadSpan);
             using var payloadDocument = JsonDocument.Parse(payloadUtf8);
             var payload = payloadDocument.RootElement;
             // A signed KB-JWT may carry supplemental claims. Reject malformed

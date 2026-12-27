@@ -6,20 +6,29 @@ namespace HeroSdJwt.Verification;
 /// </summary>
 internal static class CompactJwtSplitter
 {
-    internal static string[]? Split(string jwt)
+    internal static bool TryFindSeparators(ReadOnlySpan<char> jwt, out int firstDot, out int secondDot)
     {
-        var first = jwt.IndexOf('.');
-        if (first < 0)
+        firstDot = jwt.IndexOf('.');
+        if (firstDot < 0)
         {
-            return null;
+            secondDot = -1;
+            return false;
         }
 
-        var second = jwt.IndexOf('.', first + 1);
-        if (second < 0 || jwt.IndexOf('.', second + 1) >= 0)
+        var remainder = jwt[(firstDot + 1)..];
+        var relativeSecond = remainder.IndexOf('.');
+        if (relativeSecond < 0 || remainder[(relativeSecond + 1)..].IndexOf('.') >= 0)
         {
-            return null;
+            secondDot = -1;
+            return false;
         }
 
-        return [jwt[..first], jwt[(first + 1)..second], jwt[(second + 1)..]];
+        secondDot = firstDot + 1 + relativeSecond;
+        return true;
     }
+
+    internal static string[]? Split(string jwt) =>
+        TryFindSeparators(jwt.AsSpan(), out var first, out var second)
+            ? [jwt[..first], jwt[(first + 1)..second], jwt[(second + 1)..]]
+            : null;
 }

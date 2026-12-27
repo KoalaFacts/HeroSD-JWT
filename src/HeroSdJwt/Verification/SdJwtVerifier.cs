@@ -476,9 +476,8 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            // Parse JWT header to check for kid
-            var jwtParts = CompactJwtSplitter.Split(jwt);
-            if (jwtParts is null)
+            // Parse JWT header to check for kid without allocating segment strings.
+            if (!CompactJwtSplitter.TryFindSeparators(jwt.AsSpan(), out var firstDot, out var secondDot))
             {
                 errors.Add(ErrorCode.InvalidInput);
                 errorDetails.Add("Invalid JWT format");
@@ -487,14 +486,14 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
 
             // A malformed compact payload cannot be verified by the built-in JWS
             // validator. Reject it before contacting a potentially remote key resolver.
-            if (!SignatureValidator.HasCanonicalBase64UrlEncoding(jwtParts[1]))
+            if (!SignatureValidator.HasCanonicalBase64UrlEncoding(jwt.AsSpan(firstDot + 1, secondDot - firstDot - 1)))
             {
                 errors.Add(ErrorCode.InvalidInput);
                 errorDetails.Add("JWT payload has invalid base64url encoding");
                 return new VerificationResult(errors, string.Join("; ", errorDetails));
             }
 
-            var headerUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(jwtParts[0]);
+            var headerUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(jwt.AsSpan(0, firstDot));
             using var headerDocument = JsonDocument.Parse(headerUtf8);
             var header = headerDocument.RootElement;
 
@@ -572,9 +571,9 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 // Avoid external key resolution for a signature that cannot
                 // authenticate a JWT under the built-in validator.
                 if (_signatureValidator.GetType() == typeof(SignatureValidator) &&
-                    SignatureValidator.HasImpossibleEncodedSignatureLength(algorithm, jwtParts[2].Length))
+                    SignatureValidator.HasImpossibleEncodedSignatureLength(algorithm, jwt.Length - secondDot - 1))
                 {
-                    _ = Base64UrlEncoder.DecodeBytes(jwtParts[2]);
+                    _ = Base64UrlEncoder.DecodeBytes(jwt.AsSpan(secondDot + 1));
                     errors.Add(ErrorCode.InvalidInput);
                     errorDetails.Add("JWT signature has invalid length for its algorithm");
                     return new VerificationResult(errors, string.Join("; ", errorDetails));
@@ -584,7 +583,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 // remote key lookup: padding, invalid characters and nonzero
                 // unused bits still make the compact JWS impossible to verify.
                 if (_signatureValidator.GetType() == typeof(SignatureValidator) &&
-                    !SignatureValidator.HasCanonicalBase64UrlEncoding(jwtParts[2]))
+                    !SignatureValidator.HasCanonicalBase64UrlEncoding(jwt.AsSpan(secondDot + 1)))
                 {
                     errors.Add(ErrorCode.InvalidInput);
                     errorDetails.Add("JWT signature has invalid base64url encoding");
@@ -777,9 +776,8 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 }
             }
 
-            // Parse JWT structure up front
-            var jwtParts = CompactJwtSplitter.Split(jwt);
-            if (jwtParts is null)
+            // Parse JWT structure up front without allocating segment strings.
+            if (!CompactJwtSplitter.TryFindSeparators(jwt.AsSpan(), out var firstDot, out var secondDot))
             {
                 errors.Add(ErrorCode.InvalidInput);
                 errorDetails.Add("Invalid JWT format");
@@ -789,7 +787,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             // Match resolver preflight: reject non-canonical compact payloads before
             // invoking cryptographic verification so they report InvalidInput rather
             // than being misclassified as InvalidSignature.
-            if (!SignatureValidator.HasCanonicalBase64UrlEncoding(jwtParts[1]))
+            if (!SignatureValidator.HasCanonicalBase64UrlEncoding(jwt.AsSpan(firstDot + 1, secondDot - firstDot - 1)))
             {
                 errors.Add(ErrorCode.InvalidInput);
                 errorDetails.Add("JWT payload has invalid base64url encoding");
@@ -800,7 +798,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             JsonElement header;
             try
             {
-                var headerUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(jwtParts[0]);
+                var headerUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(jwt.AsSpan(0, firstDot));
                 headerDocument = JsonDocument.Parse(headerUtf8);
                 header = headerDocument.RootElement;
             }
@@ -854,8 +852,8 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             // A missing signature for "none" must reach algorithm validation,
             // preserving AlgorithmConfusion; valid algorithms still fail closed.
             if (_signatureValidator.GetType() == typeof(SignatureValidator) &&
-                jwtParts[2].Length > 0 &&
-                !SignatureValidator.HasCanonicalBase64UrlEncoding(jwtParts[2]))
+                jwt.Length - secondDot - 1 > 0 &&
+                !SignatureValidator.HasCanonicalBase64UrlEncoding(jwt.AsSpan(secondDot + 1)))
             {
                 errors.Add(ErrorCode.InvalidInput);
                 errorDetails.Add("JWT signature has invalid base64url encoding");
@@ -919,7 +917,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             JsonElement payload;
             try
             {
-                var payloadUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(jwtParts[1]);
+                var payloadUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(jwt.AsSpan(firstDot + 1, secondDot - firstDot - 1));
                 payloadDocument = JsonDocument.Parse(payloadUtf8);
                 payload = payloadDocument.RootElement;
             }

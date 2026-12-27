@@ -335,8 +335,8 @@ public class SdJwtAuthenticationHandler : AuthenticationHandler<SdJwtAuthenticat
             throw new JsonException("Verified JWT has an invalid compact payload.");
         }
 
-        var payloadJson = Base64UrlEncoder.DecodeString(jwt[(firstDot + 1)..lastDot].ToString());
-        using var payloadDocument = JsonDocument.Parse(payloadJson);
+        var payloadUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(jwt[(firstDot + 1)..lastDot]);
+        using var payloadDocument = JsonDocument.Parse(payloadUtf8);
         var payload = payloadDocument.RootElement;
         if (payload.ValueKind != JsonValueKind.Object)
         {

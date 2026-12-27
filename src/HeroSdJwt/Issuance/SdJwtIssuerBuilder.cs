@@ -160,15 +160,125 @@ public class SdJwtIssuerBuilder
     }
 
     /// <summary>
-    /// Signs the SD-JWT with EdDSA using Ed25519. Accepts a legacy 64-byte
-    /// expanded key or RFC 8410 PKCS#8 Ed25519 PrivateKeyInfo version 0.
+    /// Signs the SD-JWT with a specified key and <see cref="SignatureAlgorithm"/>.
     /// </summary>
-    /// <param name="privateKey">Expanded Ed25519 key or RFC 8410 PKCS#8 Ed25519 key.</param>
+    /// <param name="signingKey">Signing key bytes in the format required by <paramref name="algorithm"/>.</param>
+    /// <param name="algorithm">Signature algorithm to use.</param>
+    public SdJwtIssuerBuilder SignWith(byte[] signingKey, SignatureAlgorithm algorithm)
+    {
+        ArgumentNullException.ThrowIfNull(signingKey);
+        if (!Enum.IsDefined(typeof(SignatureAlgorithm), algorithm))
+        {
+            throw new ArgumentException($"Unsupported algorithm: {algorithm}", nameof(algorithm));
+        }
+
+        _signingKey = (byte[])signingKey.Clone();
+        _signatureAlgorithm = algorithm;
+        return this;
+    }
+
+    /// <summary>
+    /// Signs the SD-JWT with HMAC-SHA384.
+    /// </summary>
+    /// <param name="key">HMAC key (minimum 384 bits / 48 bytes per RFC 7518 Section 3.2).</param>
+    public SdJwtIssuerBuilder SignWithHmacSha384(byte[] key)
+    {
+        _signingKey = (byte[])(key ?? throw new ArgumentNullException(nameof(key))).Clone();
+        _signatureAlgorithm = SignatureAlgorithm.HS384;
+        return this;
+    }
+
+    /// <summary>
+    /// Signs the SD-JWT with HMAC-SHA512.
+    /// </summary>
+    /// <param name="key">HMAC key (minimum 512 bits / 64 bytes per RFC 7518 Section 3.2).</param>
+    public SdJwtIssuerBuilder SignWithHmacSha512(byte[] key)
+    {
+        _signingKey = (byte[])(key ?? throw new ArgumentNullException(nameof(key))).Clone();
+        _signatureAlgorithm = SignatureAlgorithm.HS512;
+        return this;
+    }
+
+    /// <summary>
+    /// Signs the SD-JWT with RSASSA-PSS using SHA-256 (PS256).
+    /// Requires a private key in PKCS#8 format (minimum 2048 bits).
+    /// </summary>
+    /// <param name="privateKey">RSA private key in PKCS#8 format.</param>
+    public SdJwtIssuerBuilder SignWithRsaPss(byte[] privateKey)
+    {
+        _signingKey = (byte[])(privateKey ?? throw new ArgumentNullException(nameof(privateKey))).Clone();
+        _signatureAlgorithm = SignatureAlgorithm.PS256;
+        return this;
+    }
+
+    /// <summary>
+    /// Signs the SD-JWT with ECDSA P-384 SHA-384 (ES384).
+    /// Requires a private key in PKCS#8 format with P-384 curve.
+    /// </summary>
+    /// <param name="privateKey">ECDSA P-384 private key in PKCS#8 format.</param>
+    public SdJwtIssuerBuilder SignWithEcdsaP384(byte[] privateKey)
+    {
+        _signingKey = (byte[])(privateKey ?? throw new ArgumentNullException(nameof(privateKey))).Clone();
+        _signatureAlgorithm = SignatureAlgorithm.ES384;
+        return this;
+    }
+
+    /// <summary>
+    /// Signs the SD-JWT with ECDSA P-521 SHA-512 (ES512).
+    /// Requires a private key in PKCS#8 format with P-521 curve.
+    /// </summary>
+    /// <param name="privateKey">ECDSA P-521 private key in PKCS#8 format.</param>
+    public SdJwtIssuerBuilder SignWithEcdsaP521(byte[] privateKey)
+    {
+        _signingKey = (byte[])(privateKey ?? throw new ArgumentNullException(nameof(privateKey))).Clone();
+        _signatureAlgorithm = SignatureAlgorithm.ES512;
+        return this;
+    }
+
+    /// <summary>
+    /// Signs the SD-JWT with EdDSA using Ed25519. Accepts a 32-byte raw seed,
+    /// a legacy 64-byte expanded key, or RFC 8410 PKCS#8 Ed25519 PrivateKeyInfo version 0.
+    /// </summary>
+    /// <param name="privateKey">Ed25519 32-byte seed, 64-byte expanded key, or RFC 8410 PKCS#8 key.</param>
     public SdJwtIssuerBuilder SignWithEd25519(byte[] privateKey)
     {
         _signingKey = (byte[])(privateKey ?? throw new ArgumentNullException(nameof(privateKey))).Clone();
         _signatureAlgorithm = SignatureAlgorithm.EdDSA;
         return this;
+    }
+
+    /// <summary>
+    /// Signs the SD-JWT with ML-DSA-65 (NIST FIPS 204). Requires .NET 10 or later with OS PQC support.
+    /// </summary>
+    /// <param name="privateKey">ML-DSA-65 private key in PKCS#8 DER format.</param>
+    /// <exception cref="NotSupportedException">Thrown on target frameworks prior to .NET 10.</exception>
+    public SdJwtIssuerBuilder SignWithMlDsa65(byte[] privateKey)
+    {
+        ArgumentNullException.ThrowIfNull(privateKey);
+#if NET10_0_OR_GREATER
+        _signingKey = (byte[])privateKey.Clone();
+        _signatureAlgorithm = SignatureAlgorithm.MLDSA65;
+        return this;
+#else
+        throw new NotSupportedException("ML-DSA-65 signing requires .NET 10 or later.");
+#endif
+    }
+
+    /// <summary>
+    /// Signs the SD-JWT with ML-DSA-87 (NIST FIPS 204). Requires .NET 10 or later with OS PQC support.
+    /// </summary>
+    /// <param name="privateKey">ML-DSA-87 private key in PKCS#8 DER format.</param>
+    /// <exception cref="NotSupportedException">Thrown on target frameworks prior to .NET 10.</exception>
+    public SdJwtIssuerBuilder SignWithMlDsa87(byte[] privateKey)
+    {
+        ArgumentNullException.ThrowIfNull(privateKey);
+#if NET10_0_OR_GREATER
+        _signingKey = (byte[])privateKey.Clone();
+        _signatureAlgorithm = SignatureAlgorithm.MLDSA87;
+        return this;
+#else
+        throw new NotSupportedException("ML-DSA-87 signing requires .NET 10 or later.");
+#endif
     }
 
     /// <summary>

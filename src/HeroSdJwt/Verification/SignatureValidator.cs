@@ -36,28 +36,30 @@ public class SignatureValidator : ISignatureValidator
             throw new SdJwtException("JWT exceeds the maximum allowed size", ErrorCode.InvalidInput);
         }
 
-        // Reject malformed compact JWT shape without collecting all dot offsets.
-        var parts = CompactJwtSplitter.Split(jwt)
-            ?? throw new SdJwtException(
+        // Reject malformed compact JWT shape without allocating segment strings.
+        if (!CompactJwtSplitter.TryFindSeparators(jwt.AsSpan(), out var firstDot, out var secondDot))
+        {
+            throw new SdJwtException(
                 "Invalid JWT format: expected 3 parts separated by dots",
                 ErrorCode.InvalidInput);
+        }
+
+        var headerSpan = jwt.AsSpan(0, firstDot);
+        var payloadSpan = jwt.AsSpan(firstDot + 1, secondDot - firstDot - 1);
+        var signatureSpan = jwt.AsSpan(secondDot + 1);
 
         // A correct signature over non-canonical payload text is still not a
         // valid compact JWS. Validate the encoded segment without decoding or
         // allocating a temporary payload, including before a remote key lookup.
-        if (!HasCanonicalBase64UrlEncoding(parts[1]))
+        if (!HasCanonicalBase64UrlEncoding(payloadSpan))
         {
             throw new SdJwtException(
                 "JWT payload has invalid base64url encoding",
                 ErrorCode.InvalidInput);
         }
 
-        var headerBase64 = parts[0];
-        var payloadBase64 = parts[1];
-        var signatureBase64 = parts[2];
-
         // Decode and parse header directly from validated UTF-8 bytes
-        var headerUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(headerBase64);
+        var headerUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(headerSpan);
         using var headerDocument = ParseHeaderDocument(headerUtf8);
         var header = headerDocument.RootElement;
 
@@ -71,10 +73,48 @@ public class SignatureValidator : ISignatureValidator
         // Reject unsupported or unsafe algorithms before signature work.
         var algorithm = ValidateSupportedAlgorithm(header);
 
+        return VerifyParsedJwtSignature(jwt, secondDot, signatureSpan, algorithm, publicKey);
+    }
+
+    private static bool VerifyParsedJwtSignature(
+        string jwt,
+        int secondDot,
+        ReadOnlySpan<char> signatureSpan,
+        string algorithm,
+        byte[] publicKey)
+    {
+        // HMAC is the hot path for symmetric deployments. Decode the signature
+        // and encode the signing input directly into bounded stack storage
+        // rather than allocating byte[] buffers on every check.
+        const int StackSigningInputLimit = 1024;
+        if (secondDot <= StackSigningInputLimit &&
+            (algorithm is "HS256" or "HS384" or "HS512"))
+        {
+            Span<byte> signatureScratch = stackalloc byte[64];
+            if (!Base64UrlEncoder.TryDecodeBytes(signatureSpan, signatureScratch, out var signatureLength) ||
+                HasUnexpectedFixedSignatureLength(algorithm, signatureLength))
+            {
+                return false;
+            }
+
+            Span<byte> signingInputScratch = stackalloc byte[StackSigningInputLimit * 3];
+            var written = System.Text.Encoding.UTF8.GetBytes(
+                jwt.AsSpan(0, secondDot), signingInputScratch);
+            var input = signingInputScratch[..written];
+            var sig = signatureScratch[..signatureLength];
+
+            return algorithm switch
+            {
+                "HS256" => CryptoBackend.VerifyHmacSha256(input, sig, publicKey),
+                "HS384" => CryptoBackend.VerifyHmacSha384(input, sig, publicKey),
+                _ => CryptoBackend.VerifyHmacSha512(input, sig, publicKey)
+            };
+        }
+
         // Verify the exact compact header.payload prefix, without allocating
         // an interpolated input string for every signature check.
-        var signatureBytes = Base64UrlEncoder.DecodeBytes(signatureBase64);
-        // Reject impossible HMAC / EdDSA lengths before UTF-8 allocation.
+        var signatureBytes = Base64UrlEncoder.DecodeBytes(signatureSpan);
+        // Reject impossible HMAC / EdDSA / ML-DSA lengths before UTF-8 allocation.
         // ECDSA must first validate the supplied curve, preserving its
         // existing wrong-curve error contract.
         if (algorithm is not ("ES256" or "ES384" or "ES512") &&
@@ -83,32 +123,9 @@ public class SignatureValidator : ISignatureValidator
             return false;
         }
 
-        var signingInputLength = jwt.Length - signatureBase64.Length - 1;
-
-        // HMAC is the hot path for symmetric deployments. Encode directly
-        // into bounded stack storage rather than allocating a UTF-8 byte[].
-        // Keep UTF-8 semantics for standalone callers even if a payload
-        // contains non-ASCII characters (the claim verifier validates JSON).
-        const int StackSigningInputLimit = 1024;
-        if (signingInputLength <= StackSigningInputLimit &&
-            (algorithm is "HS256" or "HS384" or "HS512"))
-        {
-            Span<byte> signingInputScratch = stackalloc byte[StackSigningInputLimit * 3];
-            var written = System.Text.Encoding.UTF8.GetBytes(
-                jwt.AsSpan(0, signingInputLength), signingInputScratch);
-            var input = signingInputScratch[..written];
-
-            return algorithm switch
-            {
-                "HS256" => CryptoBackend.VerifyHmacSha256(input, signatureBytes, publicKey),
-                "HS384" => CryptoBackend.VerifyHmacSha384(input, signatureBytes, publicKey),
-                _ => CryptoBackend.VerifyHmacSha512(input, signatureBytes, publicKey)
-            };
-        }
-
         // Public-key algorithms still use a managed input buffer; all paths
         // avoid concatenating duplicate header and payload strings.
-        var signingInputText = jwt.AsSpan(0, signingInputLength);
+        var signingInputText = jwt.AsSpan(0, secondDot);
         var signingInputBytes = new byte[System.Text.Encoding.UTF8.GetByteCount(signingInputText)];
         _ = System.Text.Encoding.UTF8.GetBytes(signingInputText, signingInputBytes);
 
@@ -152,26 +169,30 @@ public class SignatureValidator : ISignatureValidator
             throw new SdJwtException("JWT exceeds the maximum allowed size", ErrorCode.InvalidInput);
         }
 
-        // Reject malformed compact JWT shape without collecting all dot offsets.
-        var parts = CompactJwtSplitter.Split(jwt)
-            ?? throw new SdJwtException(
+        // Reject malformed compact JWT shape without allocating segment strings.
+        if (!CompactJwtSplitter.TryFindSeparators(jwt.AsSpan(), out var firstDot, out var secondDot))
+        {
+            throw new SdJwtException(
                 "Invalid JWT format: expected 3 parts separated by dots",
                 ErrorCode.InvalidInput);
+        }
+
+        var headerSpan = jwt.AsSpan(0, firstDot);
+        var payloadSpan = jwt.AsSpan(firstDot + 1, secondDot - firstDot - 1);
+        var signatureSpan = jwt.AsSpan(secondDot + 1);
 
         // A correct signature over non-canonical payload text is still not a
         // valid compact JWS. Validate the encoded segment without decoding or
         // allocating a temporary payload, including before a remote key lookup.
-        if (!HasCanonicalBase64UrlEncoding(parts[1]))
+        if (!HasCanonicalBase64UrlEncoding(payloadSpan))
         {
             throw new SdJwtException(
                 "JWT payload has invalid base64url encoding",
                 ErrorCode.InvalidInput);
         }
 
-        var headerBase64 = parts[0];
-
         // Decode and parse header directly from validated UTF-8 bytes
-        var headerUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(headerBase64);
+        var headerUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(headerSpan);
         using var headerDocument = ParseHeaderDocument(headerUtf8);
         var header = headerDocument.RootElement;
 
@@ -206,15 +227,15 @@ public class SignatureValidator : ISignatureValidator
             // Keep malformed-kid and missing-resolver errors authoritative.
             // Only structurally valid key IDs may reach a remote resolver,
             // and impossible fixed-width signatures must never trigger it.
-            if (HasImpossibleEncodedSignatureLength(algorithm, parts[2].Length))
+            if (HasImpossibleEncodedSignatureLength(algorithm, signatureSpan.Length))
             {
-                _ = Base64UrlEncoder.DecodeBytes(parts[2]);
+                _ = Base64UrlEncoder.DecodeBytes(signatureSpan);
                 return false;
             }
 
             // Badly encoded signatures must not trigger external key-store or
             // KMS lookups just because their encoded length is plausible.
-            if (!HasCanonicalBase64UrlEncoding(parts[2]))
+            if (!HasCanonicalBase64UrlEncoding(signatureSpan))
             {
                 throw new SdJwtException(
                     "JWT signature has invalid base64url encoding",
@@ -259,8 +280,8 @@ public class SignatureValidator : ISignatureValidator
             verificationKey = fallbackKey;
         }
 
-        // Verify signature using resolved/fallback key
-        return VerifyJwtSignature(jwt, verificationKey);
+        // Verify signature directly without re-splitting or re-parsing header JSON.
+        return VerifyParsedJwtSignature(jwt, secondDot, signatureSpan, algorithm, verificationKey);
     }
 
     /// <summary>

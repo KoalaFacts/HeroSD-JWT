@@ -59,15 +59,18 @@ public class DisclosureClaimPathMapper(IDigestCalculator digestCalculator, IDisc
 
         // Avoid allocating a component per separator. Mapping also runs during
         // issuance, so it must not impose the verifier's token-size policy.
-        var jwtParts = CompactJwtSplitter.Split(sdJwt.Jwt)
-            ?? throw new ArgumentException("Invalid JWT format", nameof(sdJwt));
+        if (!CompactJwtSplitter.TryFindSeparators(sdJwt.Jwt.AsSpan(), out var firstDot, out var secondDot))
+        {
+            throw new ArgumentException("Invalid JWT format", nameof(sdJwt));
+        }
 
-        if (!SignatureValidator.HasCanonicalBase64UrlEncoding(jwtParts[1]))
+        var payloadSpan = sdJwt.Jwt.AsSpan(firstDot + 1, secondDot - firstDot - 1);
+        if (!SignatureValidator.HasCanonicalBase64UrlEncoding(payloadSpan))
         {
             throw new ArgumentException("JWT payload has invalid base64url encoding.", nameof(sdJwt));
         }
 
-        var payloadUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(jwtParts[1]);
+        var payloadUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(payloadSpan);
         using var payloadDocument = JsonDocument.Parse(payloadUtf8);
         var payload = payloadDocument.RootElement;
 

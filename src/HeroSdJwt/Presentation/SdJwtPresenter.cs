@@ -278,16 +278,20 @@ public class SdJwtPresenter(IDisclosureClaimPathMapper claimPathMapper) : ISdJwt
     // objects while checking all maps accompanying actual JSON JWT payloads.
     private static bool HasStructuredJwtPayload(string jwt)
     {
-        var segments = CompactJwtSplitter.Split(jwt);
-        if (segments is null ||
-            !SignatureValidator.HasCanonicalBase64UrlEncoding(segments[1]))
+        if (!CompactJwtSplitter.TryFindSeparators(jwt.AsSpan(), out var firstDot, out var secondDot))
+        {
+            return false;
+        }
+
+        var payloadSpan = jwt.AsSpan(firstDot + 1, secondDot - firstDot - 1);
+        if (!SignatureValidator.HasCanonicalBase64UrlEncoding(payloadSpan))
         {
             return false;
         }
 
         try
         {
-            using var payload = JsonDocument.Parse(Base64UrlEncoder.DecodeUtf8Bytes(segments[1]));
+            using var payload = JsonDocument.Parse(Base64UrlEncoder.DecodeUtf8Bytes(payloadSpan));
             return payload.RootElement.ValueKind == JsonValueKind.Object;
         }
         catch (SdJwtException)

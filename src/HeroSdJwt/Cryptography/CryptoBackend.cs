@@ -301,7 +301,7 @@ internal static class CryptoBackend
         }
     }
 
-    internal static bool VerifyEcdsaP256Holder(ReadOnlySpan<byte> data, byte[] signature, byte[] holderPublicKey)
+    internal static bool VerifyEcdsaP256Holder(ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature, byte[] holderPublicKey)
     {
         if (signature.Length != 64)
         {

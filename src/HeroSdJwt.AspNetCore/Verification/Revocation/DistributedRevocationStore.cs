@@ -9,6 +9,8 @@ namespace HeroSdJwt.AspNetCore.Verification.Revocation;
 /// </summary>
 public sealed class DistributedRevocationStore(IDistributedCache cache, string keyPrefix = "sdjwt:revocation") : IRevocationStore
 {
+    private static readonly byte[] _markerBytes = [(byte)'1'];
+
     private readonly IDistributedCache _cache = cache ?? throw new ArgumentNullException(nameof(cache));
     private readonly string _keyPrefix = string.IsNullOrWhiteSpace(keyPrefix) ? "sdjwt:revocation" : keyPrefix.Trim();
 
@@ -47,7 +49,7 @@ public sealed class DistributedRevocationStore(IDistributedCache cache, string k
 
         var key = BuildJtiKey(jti);
         await atomicCache.SetOrExtendAsync(
-            key, MarkerBytes(), retentionExpiresAt, cancellationToken).ConfigureAwait(false);
+            key, _markerBytes, retentionExpiresAt, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
     }
 
@@ -72,7 +74,7 @@ public sealed class DistributedRevocationStore(IDistributedCache cache, string k
         cancellationToken.ThrowIfCancellationRequested();
 
         var key = BuildKeyIdKey(keyId);
-        await _cache.SetAsync(key, MarkerBytes(), new DistributedCacheEntryOptions(), cancellationToken).ConfigureAwait(false);
+        await _cache.SetAsync(key, _markerBytes, new DistributedCacheEntryOptions(), cancellationToken).ConfigureAwait(false);
         // A backend can commit the revocation despite cancellation.
         cancellationToken.ThrowIfCancellationRequested();
     }
@@ -109,7 +111,7 @@ public sealed class DistributedRevocationStore(IDistributedCache cache, string k
         cancellationToken.ThrowIfCancellationRequested();
 
         var key = BuildUserIdKey(userId);
-        await _cache.SetAsync(key, MarkerBytes(), new DistributedCacheEntryOptions(), cancellationToken).ConfigureAwait(false);
+        await _cache.SetAsync(key, _markerBytes, new DistributedCacheEntryOptions(), cancellationToken).ConfigureAwait(false);
         // A backend can commit the revocation despite cancellation.
         cancellationToken.ThrowIfCancellationRequested();
     }
@@ -148,11 +150,6 @@ public sealed class DistributedRevocationStore(IDistributedCache cache, string k
 
         // Distributed caches handle expiration internally; no-op.
         return Task.CompletedTask;
-    }
-
-    private static byte[] MarkerBytes()
-    {
-        return System.Text.Encoding.UTF8.GetBytes("1");
     }
 
     private string BuildJtiKey(string jti)
