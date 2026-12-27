@@ -70,8 +70,8 @@ public class DisclosureClaimPathMapper(IDigestCalculator digestCalculator, IDisc
             throw new ArgumentException("JWT payload has invalid base64url encoding.", nameof(sdJwt));
         }
 
-        var payloadUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(payloadSpan);
-        using var payloadDocument = JsonDocument.Parse(payloadUtf8);
+        using var payloadLease = Base64UrlEncoder.DecodeUtf8Pooled(payloadSpan);
+        using var payloadDocument = JsonDocument.Parse(payloadLease.Memory);
         var payload = payloadDocument.RootElement;
 
         // The holder must not derive claim paths from ambiguous issuer JSON.
@@ -308,7 +308,7 @@ public class DisclosureClaimPathMapper(IDigestCalculator digestCalculator, IDisc
             if (item.ValueKind == JsonValueKind.Object &&
                 item.TryGetProperty("...", out var digestProp) &&
                 digestProp.ValueKind == JsonValueKind.String &&
-                item.EnumerateObject().Count() == 1)
+                HasSingleProperty(item))
             {
                 // This is an array element placeholder
                 var digest = ReadDigestString(digestProp);
@@ -371,6 +371,12 @@ public class DisclosureClaimPathMapper(IDigestCalculator digestCalculator, IDisc
             throw new MalformedDisclosureException(
                 "An SD-JWT digest value cannot appear more than once.");
         }
+    }
+
+    private static bool HasSingleProperty(JsonElement obj)
+    {
+        var enumerator = obj.EnumerateObject();
+        return enumerator.MoveNext() && !enumerator.MoveNext();
     }
 
     private static void AddUnambiguousMapping(Dictionary<string, int> mapping, string path, int disclosureIndex)

@@ -1,4 +1,5 @@
 using HeroSdJwt.Encoding;
+using HeroSdJwt.Internal;
 using HeroSdJwt.Primitives;
 using HeroSdJwt.Verification;
 using System.Buffers;
@@ -18,6 +19,20 @@ public class JwtSigner : IJwtSigner
 {
     // JsonDocument.Parse in SdJwtVerifier accepts at most 64 nested JSON levels.
     private const int MAX_VERIFIER_JSON_DEPTH = 64;
+
+    private static readonly string _hs256Header = SerializeHeaderBase64Url("HS256", keyId: null);
+    private static readonly string _hs384Header = SerializeHeaderBase64Url("HS384", keyId: null);
+    private static readonly string _hs512Header = SerializeHeaderBase64Url("HS512", keyId: null);
+    private static readonly string _rs256Header = SerializeHeaderBase64Url("RS256", keyId: null);
+    private static readonly string _ps256Header = SerializeHeaderBase64Url("PS256", keyId: null);
+    private static readonly string _es256Header = SerializeHeaderBase64Url("ES256", keyId: null);
+    private static readonly string _es384Header = SerializeHeaderBase64Url("ES384", keyId: null);
+    private static readonly string _es512Header = SerializeHeaderBase64Url("ES512", keyId: null);
+    private static readonly string _edDsaHeader = SerializeHeaderBase64Url("EdDSA", keyId: null);
+#if NET10_0_OR_GREATER
+    private static readonly string _mldsa65Header = SerializeHeaderBase64Url("MLDSA65", keyId: null);
+    private static readonly string _mldsa87Header = SerializeHeaderBase64Url("MLDSA87", keyId: null);
+#endif
 
     /// <summary>
     /// Creates a signed JWT with the specified payload and algorithm.
@@ -77,25 +92,24 @@ public class JwtSigner : IJwtSigner
                 nameof(signingKey));
         }
 
-        var header = new Dictionary<string, object>
-        {
-            { "alg", algName },
-            { "typ", "JWT" }
-        };
-
-        // Add key ID if provided (RFC 7515 Section 4.1.4)
+        // Encode header and payload using AOT-compatible serialization.
+        // Cache standard kid-less headers once; serialize kid-bearing headers
+        // directly into a pooled buffer with no intermediate Dictionary.
+        string headerBase64;
         if (keyId is not null && !string.IsNullOrWhiteSpace(keyId))
         {
             // Only emit key IDs that the verifier and revocation stores accept.
             KeyIdValidator.Validate(keyId);
-            header["kid"] = keyId;
+            headerBase64 = SerializeHeaderBase64Url(algName, keyId);
+        }
+        else
+        {
+            headerBase64 = GetCachedHeaderBase64Url(algorithm);
         }
 
-        // Encode header and payload using AOT-compatible serialization
         // Utf8JsonWriter already produces the exact UTF-8 JSON bytes. Encode
         // those bytes directly, avoiding a temporary UTF-16 JSON string and
         // a second UTF-8 byte[] for each signed header and payload.
-        var headerBase64 = SerializeDictionaryBase64Url(header);
         var payloadBase64 = SerializeDictionaryBase64Url(payload);
 
         // The standalone verifier accepts compact JWTs up to 64 KiB. Every
@@ -112,47 +126,100 @@ public class JwtSigner : IJwtSigner
         }
 
         // Both encoded segments contain only ASCII base64url characters.
-        // Write them into the signing buffer directly instead of allocating
-        // an intermediate concatenated string before encoding it to UTF-8.
-        var signingInputBytes = new byte[headerBase64.Length + 1 + payloadBase64.Length];
-        var headerBytesWritten = System.Text.Encoding.ASCII.GetBytes(
-            headerBase64.AsSpan(), signingInputBytes);
-        signingInputBytes[headerBytesWritten] = (byte)'.';
-        _ = System.Text.Encoding.ASCII.GetBytes(
-            payloadBase64.AsSpan(), signingInputBytes.AsSpan(headerBytesWritten + 1));
-
-        // Sign based on algorithm
-        byte[] signatureBytes = algorithm switch
+        // Write them into a stack or pooled signing buffer directly instead of
+        // allocating an intermediate string or byte[].
+        var signingInputLength = headerBase64.Length + 1 + payloadBase64.Length;
+        const int StackSigningInputLimit = 1024;
+        byte[]? rentedSigningInput = null;
+        try
         {
-            SignatureAlgorithm.HS256 => CryptoBackend.SignHmacSha256(signingInputBytes, signingKey),
-            SignatureAlgorithm.RS256 => CryptoBackend.SignRsa256(signingInputBytes, signingKey, RSASignaturePadding.Pkcs1, nameof(signingKey)),
-            SignatureAlgorithm.ES256 => CryptoBackend.SignEcdsa(signingInputBytes, signingKey, HashAlgorithmName.SHA256, CryptoBackend.P256_OID, "ES256", "P-256 (secp256r1)", nameof(signingKey)),
-            SignatureAlgorithm.EdDSA => CryptoBackend.SignEd25519(signingInputBytes, signingKey, nameof(signingKey)),
-            SignatureAlgorithm.HS384 => CryptoBackend.SignHmacSha384(signingInputBytes, signingKey),
-            SignatureAlgorithm.HS512 => CryptoBackend.SignHmacSha512(signingInputBytes, signingKey),
-            SignatureAlgorithm.PS256 => CryptoBackend.SignRsa256(signingInputBytes, signingKey, RSASignaturePadding.Pss, nameof(signingKey)),
-            SignatureAlgorithm.ES384 => CryptoBackend.SignEcdsa(signingInputBytes, signingKey, HashAlgorithmName.SHA384, CryptoBackend.P384_OID, "ES384", "P-384 (secp384r1)", nameof(signingKey)),
-            SignatureAlgorithm.ES512 => CryptoBackend.SignEcdsa(signingInputBytes, signingKey, HashAlgorithmName.SHA512, CryptoBackend.P521_OID, "ES512", "P-521 (secp521r1)", nameof(signingKey)),
+            Span<byte> signingInputBytes = signingInputLength <= StackSigningInputLimit
+                ? stackalloc byte[signingInputLength]
+                : (rentedSigningInput = ArrayPool<byte>.Shared.Rent(signingInputLength)).AsSpan(0, signingInputLength);
+            var headerBytesWritten = System.Text.Encoding.ASCII.GetBytes(
+                headerBase64.AsSpan(), signingInputBytes);
+            signingInputBytes[headerBytesWritten] = (byte)'.';
+            _ = System.Text.Encoding.ASCII.GetBytes(
+                payloadBase64.AsSpan(), signingInputBytes[(headerBytesWritten + 1)..]);
+
+            // Sign based on algorithm
+            byte[] signatureBytes = algorithm switch
+            {
+                SignatureAlgorithm.HS256 => CryptoBackend.SignHmacSha256(signingInputBytes, signingKey),
+                SignatureAlgorithm.RS256 => CryptoBackend.SignRsa256(signingInputBytes, signingKey, RSASignaturePadding.Pkcs1, nameof(signingKey)),
+                SignatureAlgorithm.ES256 => CryptoBackend.SignEcdsa(signingInputBytes, signingKey, HashAlgorithmName.SHA256, CryptoBackend.P256_OID, "ES256", "P-256 (secp256r1)", nameof(signingKey)),
+                SignatureAlgorithm.EdDSA => CryptoBackend.SignEd25519(signingInputBytes, signingKey, nameof(signingKey)),
+                SignatureAlgorithm.HS384 => CryptoBackend.SignHmacSha384(signingInputBytes, signingKey),
+                SignatureAlgorithm.HS512 => CryptoBackend.SignHmacSha512(signingInputBytes, signingKey),
+                SignatureAlgorithm.PS256 => CryptoBackend.SignRsa256(signingInputBytes, signingKey, RSASignaturePadding.Pss, nameof(signingKey)),
+                SignatureAlgorithm.ES384 => CryptoBackend.SignEcdsa(signingInputBytes, signingKey, HashAlgorithmName.SHA384, CryptoBackend.P384_OID, "ES384", "P-384 (secp384r1)", nameof(signingKey)),
+                SignatureAlgorithm.ES512 => CryptoBackend.SignEcdsa(signingInputBytes, signingKey, HashAlgorithmName.SHA512, CryptoBackend.P521_OID, "ES512", "P-521 (secp521r1)", nameof(signingKey)),
 #if NET10_0_OR_GREATER
-            SignatureAlgorithm.MLDSA65 => CryptoBackend.SignMlDsa65(signingInputBytes, signingKey, nameof(signingKey)),
-            SignatureAlgorithm.MLDSA87 => CryptoBackend.SignMlDsa87(signingInputBytes, signingKey, nameof(signingKey)),
+                SignatureAlgorithm.MLDSA65 => CryptoBackend.SignMlDsa65(signingInputBytes, signingKey, nameof(signingKey)),
+                SignatureAlgorithm.MLDSA87 => CryptoBackend.SignMlDsa87(signingInputBytes, signingKey, nameof(signingKey)),
 #endif
-            _ => throw new ArgumentException($"Algorithm {algorithm} not implemented", nameof(algorithm))
-        };
+                _ => throw new ArgumentException($"Algorithm {algorithm} not implemented", nameof(algorithm))
+            };
 
-        var signatureBase64 = Base64UrlEncoder.Encode(signatureBytes);
+            var signatureBase64 = Base64UrlEncoder.Encode(signatureBytes);
 
-        // RSA key sizes and algorithm-specific signature lengths vary. Apply
-        // the exact final wire limit as well, without weakening the verifier
-        // to accommodate a token which cannot be consumed.
-        if (encodedWireLengthWithoutSignature + signatureBase64.Length > Constants.MAX_JWT_SIZE_BYTES)
+            // RSA key sizes and algorithm-specific signature lengths vary. Apply
+            // the exact final wire limit as well, without weakening the verifier
+            // to accommodate a token which cannot be consumed.
+            if (encodedWireLengthWithoutSignature + signatureBase64.Length > Constants.MAX_JWT_SIZE_BYTES)
+            {
+                throw new ArgumentException(
+                    $"JWT exceeds the maximum allowed size of {Constants.MAX_JWT_SIZE_BYTES} bytes.",
+                    nameof(payload));
+            }
+
+            return $"{headerBase64}.{payloadBase64}.{signatureBase64}";
+        }
+        finally
         {
-            throw new ArgumentException(
-                $"JWT exceeds the maximum allowed size of {Constants.MAX_JWT_SIZE_BYTES} bytes.",
-                nameof(payload));
+            if (rentedSigningInput is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rentedSigningInput);
+            }
+        }
+    }
+
+    private static string GetCachedHeaderBase64Url(SignatureAlgorithm algorithm) => algorithm switch
+    {
+        SignatureAlgorithm.HS256 => _hs256Header,
+        SignatureAlgorithm.HS384 => _hs384Header,
+        SignatureAlgorithm.HS512 => _hs512Header,
+        SignatureAlgorithm.RS256 => _rs256Header,
+        SignatureAlgorithm.PS256 => _ps256Header,
+        SignatureAlgorithm.ES256 => _es256Header,
+        SignatureAlgorithm.ES384 => _es384Header,
+        SignatureAlgorithm.ES512 => _es512Header,
+        SignatureAlgorithm.EdDSA => _edDsaHeader,
+#if NET10_0_OR_GREATER
+        SignatureAlgorithm.MLDSA65 => _mldsa65Header,
+        SignatureAlgorithm.MLDSA87 => _mldsa87Header,
+#endif
+        _ => throw new ArgumentException($"Unsupported algorithm: {algorithm}", nameof(algorithm))
+    };
+
+    private static string SerializeHeaderBase64Url(string algName, string? keyId)
+    {
+        using var buffer = PooledByteBufferWriter.Rent(128);
+        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { MaxDepth = MAX_VERIFIER_JSON_DEPTH }))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("alg", algName);
+            writer.WriteString("typ", "JWT");
+            if (keyId is not null)
+            {
+                writer.WriteString("kid", keyId);
+            }
+
+            writer.WriteEndObject();
+            writer.Flush();
         }
 
-        return $"{headerBase64}.{payloadBase64}.{signatureBase64}";
+        return Base64UrlEncoder.Encode(buffer.WrittenSpan);
     }
 
     /// <summary>
@@ -161,7 +228,7 @@ public class JwtSigner : IJwtSigner
     /// </summary>
     private static string SerializeDictionaryBase64Url(Dictionary<string, object> dict)
     {
-        var buffer = new ArrayBufferWriter<byte>();
+        using var buffer = PooledByteBufferWriter.Rent(256);
         using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { MaxDepth = MAX_VERIFIER_JSON_DEPTH }))
         {
             writer.WriteStartObject();

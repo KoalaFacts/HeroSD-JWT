@@ -1,6 +1,7 @@
 using HeroSdJwt.Cryptography;
 using HeroSdJwt.Encoding;
 using HeroSdJwt.Exceptions;
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Constants = HeroSdJwt.Primitives.Constants;
@@ -58,9 +59,9 @@ public class SignatureValidator : ISignatureValidator
                 ErrorCode.InvalidInput);
         }
 
-        // Decode and parse header directly from validated UTF-8 bytes
-        var headerUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(headerSpan);
-        using var headerDocument = ParseHeaderDocument(headerUtf8);
+        // Decode and parse header directly from pooled, validated UTF-8 bytes
+        using var headerLease = Base64UrlEncoder.DecodeUtf8Pooled(headerSpan);
+        using var headerDocument = ParseHeaderDocument(headerLease.Memory);
         var header = headerDocument.RootElement;
 
         if (JoseHeaderGuard.HasInvalidOrUnsupportedParameters(header))
@@ -83,38 +84,46 @@ public class SignatureValidator : ISignatureValidator
         string algorithm,
         byte[] publicKey)
     {
-        // HMAC is the hot path for symmetric deployments. Decode the signature
-        // and encode the signing input directly into bounded stack storage
-        // rather than allocating byte[] buffers on every check.
-        const int StackSigningInputLimit = 1024;
-        if (secondDot <= StackSigningInputLimit &&
-            (algorithm is "HS256" or "HS384" or "HS512"))
+        // Decode the signature into stack storage (covering HS256/384/512,
+        // ES256/384/512, and EdDSA) or pooled storage for larger RSA/ML-DSA
+        // signatures, avoiding heap byte[] allocations on every check.
+        const int StackSignatureLimit = 132;
+        byte[]? rentedSignature = null;
+        try
         {
-            Span<byte> signatureScratch = stackalloc byte[64];
-            if (!Base64UrlEncoder.TryDecodeBytes(signatureSpan, signatureScratch, out var signatureLength) ||
-                HasUnexpectedFixedSignatureLength(algorithm, signatureLength))
+            Span<byte> signatureScratch = stackalloc byte[StackSignatureLimit];
+            if (Base64UrlEncoder.TryDecodeBytes(signatureSpan, signatureScratch, out var signatureLength))
             {
-                return false;
+                return VerifyWithDecodedSignature(jwt, secondDot, signatureScratch[..signatureLength], algorithm, publicKey);
             }
 
-            Span<byte> signingInputScratch = stackalloc byte[StackSigningInputLimit * 3];
-            var written = System.Text.Encoding.UTF8.GetBytes(
-                jwt.AsSpan(0, secondDot), signingInputScratch);
-            var input = signingInputScratch[..written];
-            var sig = signatureScratch[..signatureLength];
-
-            return algorithm switch
+            var remainder = signatureSpan.Length % 4;
+            var maxDecodedLength = (signatureSpan.Length / 4) * 3 + (remainder == 2 ? 1 : remainder == 3 ? 2 : 0);
+            rentedSignature = ArrayPool<byte>.Shared.Rent(maxDecodedLength);
+            if (!Base64UrlEncoder.TryDecodeBytes(signatureSpan, rentedSignature.AsSpan(0, maxDecodedLength), out signatureLength))
             {
-                "HS256" => CryptoBackend.VerifyHmacSha256(input, sig, publicKey),
-                "HS384" => CryptoBackend.VerifyHmacSha384(input, sig, publicKey),
-                _ => CryptoBackend.VerifyHmacSha512(input, sig, publicKey)
-            };
-        }
+                throw new SdJwtException("Invalid base64url encoding", ErrorCode.InvalidInput);
+            }
 
-        // Verify the exact compact header.payload prefix, without allocating
-        // an interpolated input string for every signature check.
-        var signatureBytes = Base64UrlEncoder.DecodeBytes(signatureSpan);
-        // Reject impossible HMAC / EdDSA / ML-DSA lengths before UTF-8 allocation.
+            return VerifyWithDecodedSignature(jwt, secondDot, rentedSignature.AsSpan(0, signatureLength), algorithm, publicKey);
+        }
+        finally
+        {
+            if (rentedSignature is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rentedSignature);
+            }
+        }
+    }
+
+    private static bool VerifyWithDecodedSignature(
+        string jwt,
+        int secondDot,
+        ReadOnlySpan<byte> signatureBytes,
+        string algorithm,
+        byte[] publicKey)
+    {
+        // Reject impossible HMAC / EdDSA / ML-DSA lengths before UTF-8 encoding.
         // ECDSA must first validate the supplied curve, preserving its
         // existing wrong-curve error contract.
         if (algorithm is not ("ES256" or "ES384" or "ES512") &&
@@ -123,13 +132,36 @@ public class SignatureValidator : ISignatureValidator
             return false;
         }
 
-        // Public-key algorithms still use a managed input buffer; all paths
-        // avoid concatenating duplicate header and payload strings.
+        // Encode the exact compact header.payload prefix into stack or pooled
+        // storage without allocating an intermediate string or byte[].
+        const int StackSigningInputLimit = 1024;
         var signingInputText = jwt.AsSpan(0, secondDot);
-        var signingInputBytes = new byte[System.Text.Encoding.UTF8.GetByteCount(signingInputText)];
-        _ = System.Text.Encoding.UTF8.GetBytes(signingInputText, signingInputBytes);
+        if (secondDot <= StackSigningInputLimit)
+        {
+            Span<byte> signingInputScratch = stackalloc byte[StackSigningInputLimit * 3];
+            var written = System.Text.Encoding.UTF8.GetBytes(signingInputText, signingInputScratch);
+            return VerifyWithSpans(signingInputScratch[..written], signatureBytes, algorithm, publicKey);
+        }
 
-        return algorithm switch
+        var byteCount = System.Text.Encoding.UTF8.GetByteCount(signingInputText);
+        var rentedSigningInput = ArrayPool<byte>.Shared.Rent(byteCount);
+        try
+        {
+            var bytesWritten = System.Text.Encoding.UTF8.GetBytes(jwt, 0, secondDot, rentedSigningInput, 0);
+            return VerifyWithSpans(rentedSigningInput.AsSpan(0, bytesWritten), signatureBytes, algorithm, publicKey);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rentedSigningInput);
+        }
+    }
+
+    private static bool VerifyWithSpans(
+        ReadOnlySpan<byte> signingInputBytes,
+        ReadOnlySpan<byte> signatureBytes,
+        string algorithm,
+        byte[] publicKey) =>
+        algorithm switch
         {
             "HS256" => CryptoBackend.VerifyHmacSha256(signingInputBytes, signatureBytes, publicKey),
             "HS384" => CryptoBackend.VerifyHmacSha384(signingInputBytes, signatureBytes, publicKey),
@@ -146,7 +178,6 @@ public class SignatureValidator : ISignatureValidator
 #endif
             _ => throw new AlgorithmNotSupportedException($"Algorithm '{algorithm}' verification not implemented")
         };
-    }
 
     /// <summary>
     /// Verifies the signature of a JWT using key resolution.
@@ -191,9 +222,9 @@ public class SignatureValidator : ISignatureValidator
                 ErrorCode.InvalidInput);
         }
 
-        // Decode and parse header directly from validated UTF-8 bytes
-        var headerUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(headerSpan);
-        using var headerDocument = ParseHeaderDocument(headerUtf8);
+        // Decode and parse header directly from pooled, validated UTF-8 bytes
+        using var headerLease = Base64UrlEncoder.DecodeUtf8Pooled(headerSpan);
+        using var headerDocument = ParseHeaderDocument(headerLease.Memory);
         var header = headerDocument.RootElement;
 
         if (JoseHeaderGuard.HasInvalidOrUnsupportedParameters(header))
@@ -297,6 +328,16 @@ public class SignatureValidator : ISignatureValidator
                 ErrorCode.InvalidInput);
         }
 
+        if (algElement.ValueKind == JsonValueKind.String)
+        {
+            // Match UTF-8 literals directly to return interned constants with zero string allocation.
+            var matched = MatchSupportedAlgorithm(algElement);
+            if (matched is not null)
+            {
+                return matched;
+            }
+        }
+
         var algorithm = algElement.GetString();
         if (algorithm is null || string.IsNullOrWhiteSpace(algorithm))
         {
@@ -322,6 +363,68 @@ public class SignatureValidator : ISignatureValidator
         }
 
         return algorithm;
+    }
+
+    private static string? MatchSupportedAlgorithm(JsonElement algElement)
+    {
+        if (algElement.ValueEquals("HS256"u8))
+        {
+            return "HS256";
+        }
+
+        if (algElement.ValueEquals("ES256"u8))
+        {
+            return "ES256";
+        }
+
+        if (algElement.ValueEquals("RS256"u8))
+        {
+            return "RS256";
+        }
+
+        if (algElement.ValueEquals("PS256"u8))
+        {
+            return "PS256";
+        }
+
+        if (algElement.ValueEquals("EdDSA"u8))
+        {
+            return "EdDSA";
+        }
+
+        if (algElement.ValueEquals("HS384"u8))
+        {
+            return "HS384";
+        }
+
+        if (algElement.ValueEquals("HS512"u8))
+        {
+            return "HS512";
+        }
+
+        if (algElement.ValueEquals("ES384"u8))
+        {
+            return "ES384";
+        }
+
+        if (algElement.ValueEquals("ES512"u8))
+        {
+            return "ES512";
+        }
+
+#if NET10_0_OR_GREATER
+        if (algElement.ValueEquals("MLDSA65"u8))
+        {
+            return "MLDSA65";
+        }
+
+        if (algElement.ValueEquals("MLDSA87"u8))
+        {
+            return "MLDSA87";
+        }
+#endif
+
+        return null;
     }
 
     // Length-only admission protects remote key resolution without allocating

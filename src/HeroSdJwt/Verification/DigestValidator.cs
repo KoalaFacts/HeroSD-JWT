@@ -1,5 +1,8 @@
+using HeroSdJwt.Encoding;
+using HeroSdJwt.Exceptions;
 using HeroSdJwt.Issuance;
 using HeroSdJwt.Models;
+using System.Security.Cryptography;
 using HashAlgorithm = HeroSdJwt.Primitives.HashAlgorithm;
 
 namespace HeroSdJwt.Verification;
@@ -14,6 +17,8 @@ namespace HeroSdJwt.Verification;
 public class DigestValidator(IDigestCalculator digestCalculator) : IDigestValidator
 {
     private readonly IDigestCalculator _digestCalculator = digestCalculator ?? throw new ArgumentNullException(nameof(digestCalculator));
+
+    private bool IsBuiltInCalculator => _digestCalculator.GetType() == typeof(DigestCalculator);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DigestValidator"/> class.
@@ -35,6 +40,13 @@ public class DigestValidator(IDigestCalculator digestCalculator) : IDigestValida
     public bool ValidateDigest(string disclosure, Digest expectedDigest, HashAlgorithm algorithm)
     {
         ArgumentNullException.ThrowIfNull(disclosure);
+
+        if (IsBuiltInCalculator)
+        {
+            Span<byte> computedHash = stackalloc byte[64];
+            var hashLength = DigestCalculator.ComputeHashBytes(disclosure, algorithm, computedHash);
+            return DigestMatchesHash(computedHash[..hashLength], expectedDigest, algorithm);
+        }
 
         // Compute the digest for the given disclosure
         var computedDigestValue = _digestCalculator.ComputeDigest(disclosure, algorithm);
@@ -67,9 +79,9 @@ public class DigestValidator(IDigestCalculator digestCalculator) : IDigestValida
         if (expectedDigests.Count >= 8)
         {
             expectedLookup = [];
-            foreach (var expectedDigest in expectedDigests)
+            for (var i = 0; i < expectedDigests.Count; i++)
             {
-                if (!expectedLookup.Add(expectedDigest))
+                if (!expectedLookup.Add(expectedDigests[i]))
                 {
                     return false;
                 }
@@ -93,19 +105,57 @@ public class DigestValidator(IDigestCalculator digestCalculator) : IDigestValida
         // RFC 9901 forbids repeating the same Disclosure. Enforce this also
         // for callers using the digest validator directly, rather than only
         // when the full presentation verifier is used.
+        var useDisclosureSet = disclosures.Count >= 8;
         HashSet<string>? seenDisclosures = null;
+        var useZeroAllocHash = IsBuiltInCalculator && expectedLookup is null;
+        Span<byte> computedHash = stackalloc byte[64];
 
         for (var i = 0; i < disclosures.Count; i++)
         {
             var disclosure = disclosures[i];
             if (i > 0)
             {
-                // Avoid a set for the common zero/single-disclosure path.
-                seenDisclosures ??= new HashSet<string>([disclosures[0]], StringComparer.Ordinal);
-                if (!seenDisclosures.Add(disclosure))
+                if (useDisclosureSet)
+                {
+                    seenDisclosures ??= new HashSet<string>([disclosures[0]], StringComparer.Ordinal);
+                    if (!seenDisclosures.Add(disclosure))
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    for (var j = 0; j < i; j++)
+                    {
+                        if (string.Equals(disclosure, disclosures[j], StringComparison.Ordinal))
+                        {
+                            return false;
+                        }
+                    }
+                }
+            }
+
+            if (useZeroAllocHash)
+            {
+                var hashLength = DigestCalculator.ComputeHashBytes(disclosure, algorithm, computedHash);
+                var hashSlice = computedHash[..hashLength];
+                var found = false;
+                // Use indexed access instead of foreach over IReadOnlyList<Digest> to avoid boxing the enumerator.
+                for (var k = 0; k < expectedDigests.Count; k++)
+                {
+                    if (DigestMatchesHash(hashSlice, expectedDigests[k], algorithm))
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+
+                if (!found)
                 {
                     return false;
                 }
+
+                continue;
             }
 
             // Validate each digest immediately. No need to retain a second
@@ -124,17 +174,17 @@ public class DigestValidator(IDigestCalculator digestCalculator) : IDigestValida
                 continue;
             }
 
-            var found = false;
-            foreach (var expectedDigest in expectedDigests)
+            var matched = false;
+            for (var k = 0; k < expectedDigests.Count; k++)
             {
-                if (computedDigest.Equals(expectedDigest))
+                if (computedDigest.Equals(expectedDigests[k]))
                 {
-                    found = true;
+                    matched = true;
                     break;
                 }
             }
 
-            if (!found)
+            if (!matched)
             {
                 return false;
             }
@@ -159,8 +209,27 @@ public class DigestValidator(IDigestCalculator digestCalculator) : IDigestValida
             lookup = [.. targetDigests];
         }
 
-        foreach (var disclosure in disclosures)
+        var useZeroAllocHash = IsBuiltInCalculator && lookup is null;
+        Span<byte> computedHash = stackalloc byte[64];
+
+        for (var i = 0; i < disclosures.Count; i++)
         {
+            var disclosure = disclosures[i];
+            if (useZeroAllocHash)
+            {
+                var hashLength = DigestCalculator.ComputeHashBytes(disclosure, algorithm, computedHash);
+                var hashSlice = computedHash[..hashLength];
+                for (var k = 0; k < targetDigests.Count; k++)
+                {
+                    if (DigestMatchesHash(hashSlice, targetDigests[k], algorithm))
+                    {
+                        return true;
+                    }
+                }
+
+                continue;
+            }
+
             var computedDigest = new Digest(
                 _digestCalculator.ComputeDigest(disclosure, algorithm),
                 algorithm);
@@ -175,9 +244,9 @@ public class DigestValidator(IDigestCalculator digestCalculator) : IDigestValida
                 continue;
             }
 
-            foreach (var targetDigest in targetDigests)
+            for (var k = 0; k < targetDigests.Count; k++)
             {
-                if (computedDigest.Equals(targetDigest))
+                if (computedDigest.Equals(targetDigests[k]))
                 {
                     return true;
                 }
@@ -185,5 +254,33 @@ public class DigestValidator(IDigestCalculator digestCalculator) : IDigestValida
         }
 
         return false;
+    }
+
+    private static bool DigestMatchesHash(
+        ReadOnlySpan<byte> computedHash,
+        Digest expectedDigest,
+        HashAlgorithm algorithm)
+    {
+        if (expectedDigest.Algorithm != algorithm || expectedDigest.Value is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            Span<byte> expectedStack = stackalloc byte[64];
+            if (Base64UrlEncoder.TryDecodeBytesForDigestComparison(
+                    expectedDigest.Value, expectedStack, out var expectedLength))
+            {
+                return expectedLength == computedHash.Length &&
+                       CryptographicOperations.FixedTimeEquals(computedHash, expectedStack[..expectedLength]);
+            }
+        }
+        catch (Exception ex) when (ex is SdJwtException or ArgumentOutOfRangeException)
+        {
+            // Fall through to legacy Digest.Equals semantics for malformed/oversized values.
+        }
+
+        return new Digest(Base64UrlEncoder.Encode(computedHash), algorithm).Equals(expectedDigest);
     }
 }

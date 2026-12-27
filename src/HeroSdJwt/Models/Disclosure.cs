@@ -1,6 +1,6 @@
 using HeroSdJwt.Encoding;
+using HeroSdJwt.Internal;
 using HeroSdJwt.Verification;
-using System.Buffers;
 using System.Text.Json;
 
 namespace HeroSdJwt.Models;
@@ -158,36 +158,39 @@ public readonly struct Disclosure : IEquatable<Disclosure>
     /// AOT-compatible: Uses Utf8JsonWriter instead of reflection-based serialization.
     /// </summary>
     /// <returns>JSON string representation.</returns>
-    public string ToJson() =>
-        System.Text.Encoding.UTF8.GetString(SerializeUtf8().WrittenSpan);
+    public string ToJson()
+    {
+        using var buffer = PooledByteBufferWriter.Rent(256);
+        WriteUtf8(buffer);
+        return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
 
     // The issuer needs the encoded disclosure, not an intermediate JSON string.
     // Encode the writer's UTF-8 bytes directly to avoid a string/byte[] round trip.
-    internal string ToBase64Url() =>
-        Base64UrlEncoder.Encode(SerializeUtf8().WrittenSpan);
-
-    private ArrayBufferWriter<byte> SerializeUtf8()
+    internal string ToBase64Url()
     {
-        var buffer = new ArrayBufferWriter<byte>();
-        using (var writer = new Utf8JsonWriter(buffer))
+        using var buffer = PooledByteBufferWriter.Rent(256);
+        WriteUtf8(buffer);
+        return Base64UrlEncoder.Encode(buffer.WrittenSpan);
+    }
+
+    private void WriteUtf8(PooledByteBufferWriter buffer)
+    {
+        using var writer = new Utf8JsonWriter(buffer);
+        writer.WriteStartArray();
+        writer.WriteStringValue(Salt);
+
+        if (!IsArrayElement)
         {
-            writer.WriteStartArray();
-            writer.WriteStringValue(Salt);
-
-            if (!IsArrayElement)
-            {
-                // Object property disclosure: [salt, claim_name, claim_value]
-                writer.WriteStringValue(ClaimName);
-            }
-
-            // Write the JsonElement value
-            ClaimValue.WriteTo(writer);
-
-            writer.WriteEndArray();
-            writer.Flush();
+            // Object property disclosure: [salt, claim_name, claim_value]
+            writer.WriteStringValue(ClaimName);
         }
 
-        return buffer;
+        // Write the JsonElement value
+        ClaimValue.WriteTo(writer);
+
+        writer.WriteEndArray();
+        writer.Flush();
     }
 
     /// <inheritdoc/>
@@ -218,7 +221,7 @@ public readonly struct Disclosure : IEquatable<Disclosure>
             return ClaimValue.ToString();
         }
 
-        var buffer = new ArrayBufferWriter<byte>();
+        using var buffer = PooledByteBufferWriter.Rent(256);
         using (var writer = new Utf8JsonWriter(buffer))
         {
             ClaimValue.WriteTo(writer);

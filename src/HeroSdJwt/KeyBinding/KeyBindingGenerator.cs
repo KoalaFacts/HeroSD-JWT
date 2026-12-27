@@ -1,5 +1,6 @@
 using HeroSdJwt.Cryptography;
 using HeroSdJwt.Encoding;
+using HeroSdJwt.Internal;
 using HeroSdJwt.Primitives;
 using System.Buffers;
 using System.Buffers.Text;
@@ -126,26 +127,37 @@ public class KeyBindingGenerator : IKeyBindingGenerator
         }
 
         // Base64url segments contain ASCII only. Encode the signed bytes
-        // directly, without allocating an intermediate JWT signing-input string
-        // or a UTF-8 byte[] for the common short holder proof.
+        // directly using stack or pooled storage without allocating a string
+        // or byte[] for the signing input.
         var signingInputLength = headerBase64.Length + 1 + payloadBase64.Length;
         const int StackSigningInputLimit = 1024;
-        Span<byte> signingInputBytes = signingInputLength <= StackSigningInputLimit
-            ? stackalloc byte[signingInputLength]
-            : new byte[signingInputLength];
-        var headerByteCount = System.Text.Encoding.ASCII.GetBytes(
-            headerBase64.AsSpan(), signingInputBytes);
-        signingInputBytes[headerByteCount] = (byte)'.';
-        var payloadByteCount = System.Text.Encoding.ASCII.GetBytes(
-            payloadBase64.AsSpan(), signingInputBytes[(headerByteCount + 1)..]);
+        byte[]? rentedSigningInput = null;
+        try
+        {
+            Span<byte> signingInputBytes = signingInputLength <= StackSigningInputLimit
+                ? stackalloc byte[signingInputLength]
+                : (rentedSigningInput = ArrayPool<byte>.Shared.Rent(signingInputLength)).AsSpan(0, signingInputLength);
+            var headerByteCount = System.Text.Encoding.ASCII.GetBytes(
+                headerBase64.AsSpan(), signingInputBytes);
+            signingInputBytes[headerByteCount] = (byte)'.';
+            var payloadByteCount = System.Text.Encoding.ASCII.GetBytes(
+                payloadBase64.AsSpan(), signingInputBytes[(headerByteCount + 1)..]);
 
-        var signature = CryptoBackend.SignEcdsaP256Holder(
-            signingInputBytes[..(headerByteCount + 1 + payloadByteCount)],
-            holderPrivateKey,
-            nameof(holderPrivateKey));
+            var signature = CryptoBackend.SignEcdsaP256Holder(
+                signingInputBytes[..(headerByteCount + 1 + payloadByteCount)],
+                holderPrivateKey,
+                nameof(holderPrivateKey));
 
-        var signatureBase64 = Base64UrlEncoder.Encode(signature);
-        return $"{headerBase64}.{payloadBase64}.{signatureBase64}";
+            var signatureBase64 = Base64UrlEncoder.Encode(signature);
+            return $"{headerBase64}.{payloadBase64}.{signatureBase64}";
+        }
+        finally
+        {
+            if (rentedSigningInput is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rentedSigningInput);
+            }
+        }
     }
 
     private static void ValidateUtf16(string value, string parameterName)
@@ -193,7 +205,7 @@ public class KeyBindingGenerator : IKeyBindingGenerator
     /// </summary>
     private static string SerializeKeyBindingPayloadBase64Url(long iat, string aud, string nonce, string sdHash)
     {
-        var buffer = new ArrayBufferWriter<byte>();
+        using var buffer = PooledByteBufferWriter.Rent(256);
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartObject();

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
@@ -24,6 +25,16 @@ public class DigestCalculator : IDigestCalculator
     /// <returns>The base64url-encoded digest.</returns>
     public string ComputeDigest(string disclosure, HashAlgorithm algorithm)
     {
+        // Hash directly into a fixed stack buffer. Every disclosure digest is
+        // computed during issuance and verification; avoid a heap byte[] per
+        // SHA-256/384/512 result without changing the encoded digest.
+        Span<byte> hashBytes = stackalloc byte[64];
+        var hashLength = ComputeHashBytes(disclosure, algorithm, hashBytes);
+        return Base64Url.EncodeToString(hashBytes[..hashLength]);
+    }
+
+    internal static int ComputeHashBytes(string disclosure, HashAlgorithm algorithm, Span<byte> hashDestination)
+    {
         ArgumentNullException.ThrowIfNull(disclosure);
 
         // Direct callers can supply far more text than a verifier accepts on
@@ -48,25 +59,34 @@ public class DigestCalculator : IDigestCalculator
         // every digest while preserving UTF-8 semantics for direct Unicode callers.
         // Up to three UTF-8 bytes per UTF-16 code unit fits this bounded buffer.
         const int StackDisclosureLimit = 256;
-        Span<byte> disclosureScratch = stackalloc byte[StackDisclosureLimit * 3];
-        ReadOnlySpan<byte> disclosureBytes = disclosure.Length <= StackDisclosureLimit
-            ? disclosureScratch[..GetStrictUtf8Bytes(disclosure.AsSpan(), disclosureScratch)]
-            : GetStrictUtf8Bytes(disclosure);
-
-        // Hash directly into a fixed stack buffer. Every disclosure digest is
-        // computed during issuance and verification; avoid a heap byte[] per
-        // SHA-256/384/512 result without changing the encoded digest.
-        Span<byte> hashBytes = stackalloc byte[64];
-        int hashLength = algorithm switch
+        if (disclosure.Length <= StackDisclosureLimit)
         {
-            HashAlgorithm.Sha256 => SHA256.HashData(disclosureBytes, hashBytes),
-            HashAlgorithm.Sha384 => SHA384.HashData(disclosureBytes, hashBytes),
-            HashAlgorithm.Sha512 => SHA512.HashData(disclosureBytes, hashBytes),
+            Span<byte> disclosureScratch = stackalloc byte[StackDisclosureLimit * 3];
+            var written = GetStrictUtf8Bytes(disclosure.AsSpan(), disclosureScratch);
+            return HashSpan(disclosureScratch[..written], algorithm, hashDestination);
+        }
+
+        var byteCount = GetStrictUtf8ByteCount(disclosure);
+        var rented = ArrayPool<byte>.Shared.Rent(byteCount);
+        try
+        {
+            var written = GetStrictUtf8Bytes(disclosure, rented);
+            return HashSpan(rented.AsSpan(0, written), algorithm, hashDestination);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
+    private static int HashSpan(ReadOnlySpan<byte> disclosureBytes, HashAlgorithm algorithm, Span<byte> hashDestination) =>
+        algorithm switch
+        {
+            HashAlgorithm.Sha256 => SHA256.HashData(disclosureBytes, hashDestination),
+            HashAlgorithm.Sha384 => SHA384.HashData(disclosureBytes, hashDestination),
+            HashAlgorithm.Sha512 => SHA512.HashData(disclosureBytes, hashDestination),
             _ => throw new ArgumentException($"Unsupported hash algorithm: {algorithm}", nameof(algorithm))
         };
-
-        return Base64Url.EncodeToString(hashBytes[..hashLength]);
-    }
 
     private static int GetStrictUtf8Bytes(ReadOnlySpan<char> disclosure, Span<byte> destination)
     {
@@ -80,11 +100,11 @@ public class DigestCalculator : IDigestCalculator
         }
     }
 
-    private static byte[] GetStrictUtf8Bytes(string disclosure)
+    private static int GetStrictUtf8Bytes(string disclosure, byte[] destination)
     {
         try
         {
-            return _strictUtf8.GetBytes(disclosure);
+            return _strictUtf8.GetBytes(disclosure, 0, disclosure.Length, destination, 0);
         }
         catch (EncoderFallbackException ex)
         {

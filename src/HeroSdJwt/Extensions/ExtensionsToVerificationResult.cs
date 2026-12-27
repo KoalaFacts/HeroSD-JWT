@@ -1,5 +1,5 @@
+using HeroSdJwt.Internal;
 using HeroSdJwt.Models;
-using System.Buffers;
 using System.Text.Json;
 
 // ReSharper disable once CheckNamespace
@@ -70,8 +70,8 @@ public static class ExtensionsToVerificationResult
             return null;
         }
 
-        // Build sparse array directly with Utf8JsonWriter (no intermediate JsonNode/string DOM).
-        var buffer = new ArrayBufferWriter<byte>();
+        // Build sparse array directly with Utf8JsonWriter over a pooled buffer (no intermediate JsonNode/string DOM).
+        using var buffer = PooledByteBufferWriter.Rent(256);
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartArray();
@@ -188,7 +188,7 @@ public static class ExtensionsToVerificationResult
             currentObject[pathComponents[^1]] = value;
         }
 
-        var buffer = new ArrayBufferWriter<byte>();
+        using var buffer = PooledByteBufferWriter.Rent(256);
         using (var writer = new Utf8JsonWriter(buffer))
         {
             WriteReconstructedObject(writer, rootObject);

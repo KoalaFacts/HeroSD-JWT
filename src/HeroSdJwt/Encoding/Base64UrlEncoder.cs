@@ -96,14 +96,19 @@ public static class Base64UrlEncoder
                 return Base64Url.EncodeToString(utf8Bytes[..bytesWritten]);
             }
 
-            if (text.Length > MAX_INPUT_LENGTH / 3)
-            {
-                var byteCount = _strictUtf8.GetByteCount(text);
-                ArgumentOutOfRangeException.ThrowIfGreaterThan(byteCount, MAX_INPUT_LENGTH, nameof(text));
-            }
+            var byteCount = _strictUtf8.GetByteCount(text);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(byteCount, MAX_INPUT_LENGTH, nameof(text));
 
-            byte[] bytes = _strictUtf8.GetBytes(text);
-            return Encode(bytes);
+            var rented = ArrayPool<byte>.Shared.Rent(byteCount);
+            try
+            {
+                var written = _strictUtf8.GetBytes(text, 0, text.Length, rented, 0);
+                return Base64Url.EncodeToString(rented.AsSpan(0, written));
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
         }
         catch (EncoderFallbackException ex)
         {
@@ -367,6 +372,90 @@ public static class Base64UrlEncoder
                 "Invalid UTF-8 text in base64url input",
                 ErrorCode.InvalidInput,
                 ex);
+        }
+    }
+
+    // Zero-allocation value-type lease over an ArrayPool<byte>.Shared buffer containing
+    // canonically decoded, strict-UTF-8-validated bytes. Callers must dispose any
+    // JsonDocument parsed over Memory before disposing this lease.
+    internal struct PooledUtf8Lease : IDisposable
+    {
+        private byte[]? _rented;
+        private readonly int _length;
+
+        internal PooledUtf8Lease(byte[] rented, int length)
+        {
+            _rented = rented;
+            _length = length;
+        }
+
+        internal readonly ReadOnlyMemory<byte> Memory =>
+            _rented is null ? ReadOnlyMemory<byte>.Empty : _rented.AsMemory(0, _length);
+
+        internal readonly ReadOnlySpan<byte> Span =>
+            _rented is null ? ReadOnlySpan<byte>.Empty : _rented.AsSpan(0, _length);
+
+        public void Dispose()
+        {
+            var rented = _rented;
+            _rented = null;
+            if (rented is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+    }
+
+    internal static PooledUtf8Lease DecodeUtf8Pooled(ReadOnlySpan<char> base64Url)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(
+            base64Url.Length, MAX_ENCODED_INPUT_LENGTH, nameof(base64Url));
+
+        if (base64Url.IndexOfAny("= \t\r\n") >= 0)
+        {
+            throw new SdJwtException("Invalid base64url encoding", ErrorCode.InvalidInput);
+        }
+
+        if (base64Url.IsEmpty)
+        {
+            return default;
+        }
+
+        var remainder = base64Url.Length % 4;
+        if (remainder == 1)
+        {
+            throw new SdJwtException("Invalid base64url encoding", ErrorCode.InvalidInput);
+        }
+
+        var decodedLength = (base64Url.Length / 4) * 3 + (remainder == 2 ? 1 : remainder == 3 ? 2 : 0);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(decodedLength, MAX_INPUT_LENGTH, nameof(base64Url));
+
+        var rented = ArrayPool<byte>.Shared.Rent(decodedLength);
+        try
+        {
+            if (!TryDecodeCharsToSpan(base64Url, rented.AsSpan(0, decodedLength), allowPadding: false, out var written))
+            {
+                throw new SdJwtException("Invalid base64url encoding", ErrorCode.InvalidInput);
+            }
+
+            try
+            {
+                _ = _strictUtf8.GetCharCount(rented, 0, written);
+            }
+            catch (DecoderFallbackException ex)
+            {
+                throw new SdJwtException(
+                    "Invalid UTF-8 text in base64url input",
+                    ErrorCode.InvalidInput,
+                    ex);
+            }
+
+            return new PooledUtf8Lease(rented, written);
+        }
+        catch
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+            throw;
         }
     }
 }

@@ -3,6 +3,7 @@ using HeroSdJwt.Encoding;
 using HeroSdJwt.Exceptions;
 using HeroSdJwt.Primitives;
 using HeroSdJwt.Verification;
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -43,15 +44,12 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
         string? expectedAudience = null,
         string? expectedNonce = null)
     {
-        var audiences = expectedAudience == null
-            ? Array.Empty<string>()
-            : [expectedAudience];
-
-        return ValidateKeyBinding(
+        return ValidateKeyBindingCore(
             keyBindingJwt,
             holderPublicKey,
             expectedSdJwtHash,
-            audiences,
+            expectedAudience,
+            expectedAudiences: null,
             expectedNonce);
     }
 
@@ -71,11 +69,28 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
         IReadOnlyCollection<string> expectedAudiences,
         string? expectedNonce = null)
     {
+        ArgumentNullException.ThrowIfNull(expectedAudiences);
+
+        return ValidateKeyBindingCore(
+            keyBindingJwt,
+            holderPublicKey,
+            expectedSdJwtHash,
+            singleExpectedAudience: null,
+            expectedAudiences,
+            expectedNonce);
+    }
+
+    private bool ValidateKeyBindingCore(
+        string keyBindingJwt,
+        byte[] holderPublicKey,
+        string expectedSdJwtHash,
+        string? singleExpectedAudience,
+        IReadOnlyCollection<string>? expectedAudiences,
+        string? expectedNonce)
+    {
         ArgumentNullException.ThrowIfNull(keyBindingJwt);
         ArgumentNullException.ThrowIfNull(holderPublicKey);
         ArgumentNullException.ThrowIfNull(expectedSdJwtHash);
-
-        ArgumentNullException.ThrowIfNull(expectedAudiences);
 
         // A caller-supplied blank expected hash provides no binding to the
         // presented SD-JWT, even if a correctly signed KB-JWT repeats it.
@@ -91,7 +106,7 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
             return false;
         }
 
-        if (expectedAudiences.Count == 0)
+        if (expectedAudiences is null ? singleExpectedAudience is null : expectedAudiences.Count == 0)
         {
             return false; // Spec requires audience binding
         }
@@ -135,9 +150,9 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
                 return false;
             }
 
-            // Decode and validate header directly from validated UTF-8 bytes
-            var headerUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(headerSpan);
-            using var headerDocument = JsonDocument.Parse(headerUtf8);
+            // Decode and validate header directly from pooled, validated UTF-8 bytes
+            using var headerLease = Base64UrlEncoder.DecodeUtf8Pooled(headerSpan);
+            using var headerDocument = JsonDocument.Parse(headerLease.Memory);
             var header = headerDocument.RootElement;
 
             // Validate protected JOSE string types and Unicode before reading
@@ -168,23 +183,34 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
             // base64url (ASCII), validated above. Signatures authenticate
             // the exact header.payload bytes, including the dot.
             const int StackSigningInputLimit = 1024;
-            Span<byte> signingInputBytes = secondSeparator <= StackSigningInputLimit
-                ? stackalloc byte[secondSeparator]
-                : new byte[secondSeparator];
-            var byteCount = System.Text.Encoding.ASCII.GetBytes(
-                keyBindingJwt.AsSpan(0, secondSeparator), signingInputBytes);
-
-            if (!CryptoBackend.VerifyEcdsaP256Holder(
-                signingInputBytes[..byteCount],
-                signatureBuffer,
-                holderPublicKey))
+            byte[]? rentedSigningInput = null;
+            try
             {
-                return false;
+                Span<byte> signingInputBytes = secondSeparator <= StackSigningInputLimit
+                    ? stackalloc byte[secondSeparator]
+                    : (rentedSigningInput = ArrayPool<byte>.Shared.Rent(secondSeparator)).AsSpan(0, secondSeparator);
+                var byteCount = System.Text.Encoding.ASCII.GetBytes(
+                    keyBindingJwt.AsSpan(0, secondSeparator), signingInputBytes);
+
+                if (!CryptoBackend.VerifyEcdsaP256Holder(
+                    signingInputBytes[..byteCount],
+                    signatureBuffer,
+                    holderPublicKey))
+                {
+                    return false;
+                }
+            }
+            finally
+            {
+                if (rentedSigningInput is not null)
+                {
+                    ArrayPool<byte>.Shared.Return(rentedSigningInput);
+                }
             }
 
-            // Decode and validate payload directly from validated UTF-8 bytes
-            var payloadUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(payloadSpan);
-            using var payloadDocument = JsonDocument.Parse(payloadUtf8);
+            // Decode and validate payload directly from pooled, validated UTF-8 bytes
+            using var payloadLease = Base64UrlEncoder.DecodeUtf8Pooled(payloadSpan);
+            using var payloadDocument = JsonDocument.Parse(payloadLease.Memory);
             var payload = payloadDocument.RootElement;
             // A signed KB-JWT may carry supplemental claims. Reject malformed
             // Unicode and duplicate member names at every depth so downstream
@@ -239,13 +265,21 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
             // contains one audience, so compare directly after signature
             // verification instead of building a temporary HashSet per call.
             var audienceMatches = false;
-            foreach (var expectedAudience in expectedAudiences)
+            if (expectedAudiences is null)
             {
-                if (!string.IsNullOrWhiteSpace(expectedAudience) &&
-                    string.Equals(audience, expectedAudience, StringComparison.Ordinal))
+                audienceMatches = !string.IsNullOrWhiteSpace(singleExpectedAudience) &&
+                    string.Equals(audience, singleExpectedAudience, StringComparison.Ordinal);
+            }
+            else
+            {
+                foreach (var expectedAudience in expectedAudiences)
                 {
-                    audienceMatches = true;
-                    break;
+                    if (!string.IsNullOrWhiteSpace(expectedAudience) &&
+                        string.Equals(audience, expectedAudience, StringComparison.Ordinal))
+                    {
+                        audienceMatches = true;
+                        break;
+                    }
                 }
             }
 

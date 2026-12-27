@@ -1,11 +1,11 @@
 using HeroSdJwt.Encoding;
+using HeroSdJwt.Internal;
 using HeroSdJwt.Models;
 using HeroSdJwt.Primitives;
 using HeroSdJwt.Verification;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using System.Buffers;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -297,14 +297,17 @@ public class SdJwtAuthenticationHandler : AuthenticationHandler<SdJwtAuthenticat
             return null;
         }
 
-        // Check for "Bearer {token}" format
-        if (!authorization.StartsWith(Options.TokenScheme + " ", StringComparison.OrdinalIgnoreCase))
+        // Check for "Bearer {token}" format without allocating a scheme+space string
+        var scheme = Options.TokenScheme;
+        if (!authorization.StartsWith(scheme, StringComparison.OrdinalIgnoreCase) ||
+            authorization.Length <= scheme.Length ||
+            authorization[scheme.Length] != ' ')
         {
             return null;
         }
 
         // Extract token after scheme
-        var token = authorization[(Options.TokenScheme.Length + 1)..].Trim();
+        var token = authorization[(scheme.Length + 1)..].Trim();
 
         return string.IsNullOrWhiteSpace(token) ? null : token;
     }
@@ -335,8 +338,8 @@ public class SdJwtAuthenticationHandler : AuthenticationHandler<SdJwtAuthenticat
             throw new JsonException("Verified JWT has an invalid compact payload.");
         }
 
-        var payloadUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(jwt[(firstDot + 1)..lastDot]);
-        using var payloadDocument = JsonDocument.Parse(payloadUtf8);
+        using var payloadLease = Base64UrlEncoder.DecodeUtf8Pooled(jwt[(firstDot + 1)..lastDot]);
+        using var payloadDocument = JsonDocument.Parse(payloadLease.Memory);
         var payload = payloadDocument.RootElement;
         if (payload.ValueKind != JsonValueKind.Object)
         {
@@ -452,7 +455,7 @@ public class SdJwtAuthenticationHandler : AuthenticationHandler<SdJwtAuthenticat
 
     private static string SerializeWithoutSdControlMembers(JsonElement element)
     {
-        var buffer = new ArrayBufferWriter<byte>();
+        using var buffer = PooledByteBufferWriter.Rent(256);
         using (var writer = new Utf8JsonWriter(buffer))
         {
             WriteWithoutSdControlMembers(writer, element);
@@ -519,7 +522,17 @@ public class SdJwtAuthenticationHandler : AuthenticationHandler<SdJwtAuthenticat
         // Request.Host can originate from an untrusted header. Encode it as a
         // quoted-string so it cannot add a second authentication parameter.
         var host = Request.Host.Value ?? string.Empty;
-        if (host.Any(char.IsControl))
+        var hasControlChar = false;
+        for (var i = 0; i < host.Length; i++)
+        {
+            if (char.IsControl(host[i]))
+            {
+                hasControlChar = true;
+                break;
+            }
+        }
+
+        if (hasControlChar)
         {
             // realm is optional; omit it rather than emit an invalid header.
             Response.Headers.WWWAuthenticate = Options.TokenScheme;

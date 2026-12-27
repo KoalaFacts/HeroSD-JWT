@@ -493,8 +493,8 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 return new VerificationResult(errors, string.Join("; ", errorDetails));
             }
 
-            var headerUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(jwt.AsSpan(0, firstDot));
-            using var headerDocument = JsonDocument.Parse(headerUtf8);
+            using var headerLease = Base64UrlEncoder.DecodeUtf8Pooled(jwt.AsSpan(0, firstDot));
+            using var headerDocument = JsonDocument.Parse(headerLease.Memory);
             var header = headerDocument.RootElement;
 
             if (JoseHeaderGuard.HasInvalidOrUnsupportedParameters(header))
@@ -694,8 +694,10 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         var errors = new List<ErrorCode>();
         var errorDetails = new List<string>();
         var expectedAudiences = _expectedAudiences;
-        // Retain documents while the verifier borrows JsonElements; release their
-        // pooled buffers on every success, rejection, cancellation, or exception.
+        // Retain documents and their pooled UTF-8 leases while the verifier borrows
+        // JsonElements; release both on every success, rejection, cancellation, or exception.
+        Base64UrlEncoder.PooledUtf8Lease headerLease = default;
+        Base64UrlEncoder.PooledUtf8Lease payloadLease = default;
         JsonDocument? headerDocument = null;
         JsonDocument? payloadDocument = null;
 
@@ -798,8 +800,8 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             JsonElement header;
             try
             {
-                var headerUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(jwt.AsSpan(0, firstDot));
-                headerDocument = JsonDocument.Parse(headerUtf8);
+                headerLease = Base64UrlEncoder.DecodeUtf8Pooled(jwt.AsSpan(0, firstDot));
+                headerDocument = JsonDocument.Parse(headerLease.Memory);
                 header = headerDocument.RootElement;
             }
             catch (Exception ex)
@@ -917,8 +919,8 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             JsonElement payload;
             try
             {
-                var payloadUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(jwt.AsSpan(firstDot + 1, secondDot - firstDot - 1));
-                payloadDocument = JsonDocument.Parse(payloadUtf8);
+                payloadLease = Base64UrlEncoder.DecodeUtf8Pooled(jwt.AsSpan(firstDot + 1, secondDot - firstDot - 1));
+                payloadDocument = JsonDocument.Parse(payloadLease.Memory);
                 payload = payloadDocument.RootElement;
             }
             catch (Exception ex)
@@ -1054,8 +1056,8 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 nonArrayDisclosures.Add(disclosure);
                 try
                 {
-                    var disclosureUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(disclosure);
-                    using var document = JsonDocument.Parse(disclosureUtf8);
+                    using var disclosureLease = Base64UrlEncoder.DecodeUtf8Pooled(disclosure.AsSpan());
+                    using var document = JsonDocument.Parse(disclosureLease.Memory);
                     var array = document.RootElement;
 
                     if (array.ValueKind == JsonValueKind.Array && array.GetArrayLength() >= 2)
@@ -1393,7 +1395,9 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         finally
         {
             payloadDocument?.Dispose();
+            payloadLease.Dispose();
             headerDocument?.Dispose();
+            headerLease.Dispose();
         }
     }
 
@@ -1487,8 +1491,8 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             foreach (var (fullPath, disclosureIndex) in claimPathToIndex)
             {
                 var disclosure = disclosures[disclosureIndex];
-                var disclosureUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(disclosure);
-                using var document = JsonDocument.Parse(disclosureUtf8);
+                using var disclosureLease = Base64UrlEncoder.DecodeUtf8Pooled(disclosure.AsSpan());
+                using var document = JsonDocument.Parse(disclosureLease.Memory);
                 var array = document.RootElement;
 
                 if (array.ValueKind != JsonValueKind.Array)

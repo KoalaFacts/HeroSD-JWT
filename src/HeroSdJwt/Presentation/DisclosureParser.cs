@@ -33,30 +33,22 @@ public class DisclosureParser : IDisclosureParser
                 $"Disclosure exceeds the maximum encoded length of {Constants.MAX_JWT_SIZE_BYTES} bytes.");
         }
 
-        // Decode from base64url directly to validated UTF-8 bytes to avoid a
-        // redundant UTF-16 JSON string allocation and re-encoding during parse.
-        byte[] jsonUtf8;
+        // Decode from base64url directly into pooled, validated UTF-8 bytes to avoid a
+        // redundant UTF-16 JSON string or byte[] allocation during parse.
+        Base64UrlEncoder.PooledUtf8Lease jsonLease;
         try
         {
-            jsonUtf8 = Base64UrlEncoder.DecodeUtf8Bytes(base64UrlDisclosure);
+            jsonLease = Base64UrlEncoder.DecodeUtf8Pooled(base64UrlDisclosure.AsSpan());
         }
         catch (SdJwtException ex)
         {
             throw new MalformedDisclosureException("Disclosure contains invalid base64url or UTF-8 encoding", ex);
         }
 
-        // Reject non-canonical base64url (e.g., nonzero unused trailing bits)
-        // after decoding so malformed alphabet/padding/empty inputs retain
-        // their existing inner-exception contracts.
-        if (base64UrlDisclosure.Length > 0 &&
-            !Verification.SignatureValidator.HasCanonicalBase64UrlEncoding(base64UrlDisclosure))
-        {
-            throw new MalformedDisclosureException(
-                "Disclosure contains non-canonical base64url encoding.");
-        }
+        using var _ = jsonLease;
 
         // Parse JSON array
-        using var document = ParseJsonDocument(jsonUtf8);
+        using var document = ParseJsonDocument(jsonLease.Memory);
         var jsonArray = document.RootElement;
 
         if (jsonArray.ValueKind != JsonValueKind.Array)

@@ -109,7 +109,7 @@ internal static class CryptoBackend
     internal static byte[] SignHmacSha512(ReadOnlySpan<byte> data, ReadOnlySpan<byte> key) =>
         CryptoSignatures.ComputeHmacSha512(key, data);
 
-    internal static byte[] SignRsa256(byte[] data, byte[] privateKeyBytes, RSASignaturePadding padding, string paramName)
+    internal static byte[] SignRsa256(ReadOnlySpan<byte> data, ReadOnlySpan<byte> privateKeyBytes, RSASignaturePadding padding, string paramName)
     {
         try
         {
@@ -129,8 +129,8 @@ internal static class CryptoBackend
     }
 
     internal static byte[] SignEcdsa(
-        byte[] data,
-        byte[] privateKeyBytes,
+        ReadOnlySpan<byte> data,
+        ReadOnlySpan<byte> privateKeyBytes,
         HashAlgorithmName hashAlgorithm,
         string expectedCurveOid,
         string algorithmName,
@@ -182,7 +182,7 @@ internal static class CryptoBackend
     /// or an RFC 8410 PKCS#8 PrivateKeyInfo (version 0) containing a 32-byte seed.
     /// HeroCrypt always derives the nonce prefix exclusively from the seed.
     /// </summary>
-    internal static byte[] SignEd25519(byte[] data, byte[] privateKeyBytes, string paramName)
+    internal static byte[] SignEd25519(ReadOnlySpan<byte> data, ReadOnlySpan<byte> privateKeyBytes, string paramName)
     {
         try
         {
@@ -195,7 +195,7 @@ internal static class CryptoBackend
     }
 
 #if NET10_0_OR_GREATER
-    internal static byte[] SignMlDsa65(byte[] data, byte[] privateKeyBytes, string paramName)
+    internal static byte[] SignMlDsa65(ReadOnlySpan<byte> data, ReadOnlySpan<byte> privateKeyBytes, string paramName)
     {
         try
         {
@@ -207,7 +207,7 @@ internal static class CryptoBackend
         }
     }
 
-    internal static byte[] SignMlDsa87(byte[] data, byte[] privateKeyBytes, string paramName)
+    internal static byte[] SignMlDsa87(ReadOnlySpan<byte> data, ReadOnlySpan<byte> privateKeyBytes, string paramName)
     {
         try
         {
@@ -256,7 +256,7 @@ internal static class CryptoBackend
         return CryptoSignatures.VerifyHmacSha512(key, data, signature);
     }
 
-    internal static bool VerifyRsa256(byte[] data, byte[] signature, byte[] publicKeyBytes, RSASignaturePadding padding)
+    internal static bool VerifyRsa256(ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature, ReadOnlySpan<byte> publicKeyBytes, RSASignaturePadding padding)
     {
         try
         {
@@ -273,9 +273,9 @@ internal static class CryptoBackend
     }
 
     internal static bool VerifyEcdsa(
-        byte[] data,
-        byte[] signature,
-        byte[] publicKeyBytes,
+        ReadOnlySpan<byte> data,
+        ReadOnlySpan<byte> signature,
+        ReadOnlySpan<byte> publicKeyBytes,
         HashAlgorithmName hashAlgorithm,
         string expectedCurveOid,
         int expectedSignatureLength,
@@ -318,7 +318,7 @@ internal static class CryptoBackend
         }
     }
 
-    internal static bool VerifyEd25519(byte[] data, byte[] signature, byte[] publicKeyBytes)
+    internal static bool VerifyEd25519(ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature, ReadOnlySpan<byte> publicKeyBytes)
     {
         try
         {
@@ -338,7 +338,7 @@ internal static class CryptoBackend
     }
 
 #if NET10_0_OR_GREATER
-    internal static bool VerifyMlDsa65(byte[] data, byte[] signature, byte[] publicKeyBytes)
+    internal static bool VerifyMlDsa65(ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature, ReadOnlySpan<byte> publicKeyBytes)
     {
         try
         {
@@ -350,7 +350,7 @@ internal static class CryptoBackend
         }
     }
 
-    internal static bool VerifyMlDsa87(byte[] data, byte[] signature, byte[] publicKeyBytes)
+    internal static bool VerifyMlDsa87(ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature, ReadOnlySpan<byte> publicKeyBytes)
     {
         try
         {

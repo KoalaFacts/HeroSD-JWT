@@ -1,10 +1,14 @@
 using HeroSdJwt.Cryptography;
 using HeroSdJwt.Encoding;
 using HeroSdJwt.Exceptions;
+using HeroSdJwt.Internal;
+using HeroSdJwt.Issuance;
 using HeroSdJwt.KeyBinding;
 using HeroSdJwt.Models;
 using HeroSdJwt.Primitives;
 using HeroSdJwt.Verification;
+using System.Buffers;
+using System.Diagnostics.Tracing;
 using System.Security.Cryptography;
 using HashAlgorithm = HeroSdJwt.Primitives.HashAlgorithm;
 
@@ -151,7 +155,204 @@ public class HotPathAllocationTests
         }
 
         var perCallBytes = (GC.GetAllocatedBytesForCurrentThread() - before) / 32;
-        Assert.True(perCallBytes < 1536, $"Expected single-pass HMAC resolver verify < 1536 B/call, got {perCallBytes} B/call.");
+        Assert.True(perCallBytes < 512, $"Expected single-pass HMAC resolver verify < 512 B/call, got {perCallBytes} B/call.");
+
+        // Direct-key HMAC verify should be even tighter with pooled header lease + interned alg matching.
+        for (var i = 0; i < 8; i++)
+        {
+            _ = validator.VerifyJwtSignature(jwt, key);
+        }
+
+        var directBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 32; i++)
+        {
+            Assert.True(validator.VerifyJwtSignature(jwt, key));
+        }
+
+        var directPerCallBytes = (GC.GetAllocatedBytesForCurrentThread() - directBefore) / 32;
+        Assert.True(directPerCallBytes < 512, $"Expected direct HMAC verify < 512 B/call, got {directPerCallBytes} B/call.");
+    }
+
+    [Theory]
+    [InlineData(HashAlgorithm.Sha256)]
+    [InlineData(HashAlgorithm.Sha384)]
+    [InlineData(HashAlgorithm.Sha512)]
+    public void Should_AllocateZeroBytes_When_ValidatingSingleAndSmallBatchDigests(HashAlgorithm algorithm)
+    {
+        var calculator = new DigestCalculator();
+        var validator = new DigestValidator(calculator);
+
+        string[] disclosures =
+        [
+            Base64UrlEncoder.Encode("""["salt-0","claim0","value0"]"""),
+            Base64UrlEncoder.Encode("""["salt-1","claim1","value1"]"""),
+            Base64UrlEncoder.Encode("""["salt-2","claim2","value2"]""")
+        ];
+        Digest[] expected =
+        [
+            new Digest(calculator.ComputeDigest(disclosures[0], algorithm), algorithm),
+            new Digest(calculator.ComputeDigest(disclosures[1], algorithm), algorithm),
+            new Digest(calculator.ComputeDigest(disclosures[2], algorithm), algorithm)
+        ];
+
+        // Warm up JIT and static initialization.
+        Assert.True(validator.ValidateDigest(disclosures[0], expected[0], algorithm));
+        Assert.True(validator.ValidateAllDigests(disclosures, expected, algorithm));
+
+        var singleAllValid = true;
+        var singleBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 32; i++)
+        {
+            singleAllValid &= validator.ValidateDigest(disclosures[0], expected[0], algorithm);
+        }
+
+        var singleAllocated = GC.GetAllocatedBytesForCurrentThread() - singleBefore;
+        Assert.True(singleAllValid);
+        Assert.Equal(0, singleAllocated);
+
+        var batchAllValid = true;
+        var batchBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 32; i++)
+        {
+            batchAllValid &= validator.ValidateAllDigests(disclosures, expected, algorithm);
+        }
+
+        var batchAllocated = GC.GetAllocatedBytesForCurrentThread() - batchBefore;
+        Assert.True(batchAllValid);
+        Assert.Equal(0, batchAllocated);
+    }
+
+    [Fact]
+    public void Should_ReturnPooledBuffer_When_DecodingUtf8PooledSucceedsOrThrows()
+    {
+        const string payload = /*lang=json,strict*/ """{"sub":"alice","msg":"こんにちは"}""";
+        var encoded = Base64UrlEncoder.Encode(payload);
+        var invalidUtf8 = Base64UrlEncoder.Encode([0xFF, 0xFE, 0xC3, 0x28]);
+
+        // Warm pool & EventSource before measuring.
+        using (var warm = Base64UrlEncoder.DecodeUtf8Pooled(encoded.AsSpan()))
+        {
+            Assert.Equal(payload, System.Text.Encoding.UTF8.GetString(warm.Span));
+        }
+
+        using var listener = new HostPoolListener();
+        using (var lease = Base64UrlEncoder.DecodeUtf8Pooled(encoded.AsSpan()))
+        {
+            Assert.Equal(payload, System.Text.Encoding.UTF8.GetString(lease.Span));
+        }
+
+        Assert.Throws<SdJwtException>(() => Base64UrlEncoder.DecodeUtf8Pooled(invalidUtf8.AsSpan()));
+        Assert.Throws<SdJwtException>(() => Base64UrlEncoder.DecodeUtf8Pooled("abc=def=".AsSpan()));
+        Assert.Throws<SdJwtException>(() => Base64UrlEncoder.DecodeUtf8Pooled("abcde".AsSpan()));
+
+        Assert.True(listener.Rented > 0, "Expected DecodeUtf8Pooled to rent from ArrayPool<byte>.Shared.");
+        Assert.Equal(listener.Rented, listener.Returned);
+    }
+
+    [Fact]
+    public void Should_ReusePooledByteBufferWriter_WithZeroSteadyStateAllocation()
+    {
+        // Exercise growth past initial capacity and nested re-entrant rent.
+        using (var outer = PooledByteBufferWriter.Rent(256))
+        {
+            var outerSpan = outer.GetSpan(512);
+            outerSpan[..512].Fill(0xAA);
+            outer.Advance(512);
+
+            using (var inner = PooledByteBufferWriter.Rent(256))
+            {
+                var innerSpan = inner.GetSpan(16);
+                innerSpan[..16].Fill(0x55);
+                inner.Advance(16);
+                Assert.Equal(16, inner.WrittenCount);
+            }
+
+            Assert.Equal(512, outer.WrittenCount);
+            Assert.Equal((byte)0xAA, outer.WrittenSpan[0]);
+            Assert.Equal((byte)0xAA, outer.WrittenSpan[511]);
+        }
+
+        // Warm steady-state path before measuring so xUnit assertion helpers
+        // or one-time pool growth do not skew the allocation check.
+        for (var i = 0; i < 4; i++)
+        {
+            using var warm = PooledByteBufferWriter.Rent(256);
+            var warmSpan = warm.GetSpan(128);
+            warmSpan[..128].Fill((byte)i);
+            warm.Advance(128);
+        }
+
+        // Steady-state repeated write must allocate 0 bytes.
+        var writtenTotal = 0;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 64; i++)
+        {
+            using var writer = PooledByteBufferWriter.Rent(256);
+            var span = writer.GetSpan(128);
+            span[..128].Fill((byte)i);
+            writer.Advance(128);
+            writtenTotal += writer.WrittenCount;
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(64 * 128, writtenTotal);
+        Assert.Equal(0, allocated);
+    }
+
+    private sealed class HostPoolListener : EventListener
+    {
+        private readonly int _threadId = Environment.CurrentManagedThreadId;
+
+        public HostPoolListener()
+        {
+            var warmup = ArrayPool<byte>.Shared.Rent(16);
+            ArrayPool<byte>.Shared.Return(warmup);
+            foreach (var source in EventSource.GetSources())
+            {
+                if (IsHostArrayPoolEventSource(source))
+                {
+                    EnableEvents(source, EventLevel.Verbose);
+                }
+            }
+
+            var probe = ArrayPool<byte>.Shared.Rent(16);
+            ArrayPool<byte>.Shared.Return(probe);
+            Rented = 0;
+            Returned = 0;
+        }
+
+        public int Rented { get; private set; }
+
+        public int Returned { get; private set; }
+
+        protected override void OnEventSourceCreated(EventSource eventSource)
+        {
+            if (IsHostArrayPoolEventSource(eventSource))
+            {
+                EnableEvents(eventSource, EventLevel.Verbose);
+            }
+        }
+
+        protected override void OnEventWritten(EventWrittenEventArgs eventData)
+        {
+            if (Environment.CurrentManagedThreadId != _threadId)
+            {
+                return;
+            }
+
+            if (eventData.EventName == "BufferRented")
+            {
+                Rented++;
+            }
+            else if (eventData.EventName == "BufferReturned")
+            {
+                Returned++;
+            }
+        }
+
+        private static bool IsHostArrayPoolEventSource(EventSource eventSource) =>
+            eventSource.Name == "System.Buffers.ArrayPoolEventSource" &&
+            eventSource.GetType().Assembly == typeof(ArrayPool<byte>).Assembly;
     }
 
     [Fact]
