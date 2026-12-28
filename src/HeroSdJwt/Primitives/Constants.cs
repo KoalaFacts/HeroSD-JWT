@@ -87,11 +87,7 @@ public static class Constants
     public static readonly IReadOnlyCollection<string> ReservedClaims =
         new ReadOnlyCollection<string>([.. _reservedClaimsSet]);
 #else
-    /// <summary>
-    /// Security-critical JWT claims that MUST NOT be selectively disclosable.
-    /// Per SD-JWT spec section 5.3, these claims are critical for evaluating authenticity and validity.
-    /// </summary>
-    public static readonly IReadOnlySet<string> ReservedClaims = new HashSet<string>
+    private static readonly FrozenSet<string> _reservedClaimsSet = new HashSet<string>
     {
         "iss",   // Issuer - identifies who created the JWT
         "aud",   // Audience - identifies intended recipients
@@ -104,14 +100,22 @@ public static class Constants
         "_sd",   // Selective Disclosure array - internal SD-JWT claim
         "_sd_alg" // Hash algorithm - internal SD-JWT claim
     }.ToFrozenSet(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Security-critical JWT claims that MUST NOT be selectively disclosable.
+    /// Per SD-JWT spec section 5.3, these claims are critical for evaluating authenticity and validity.
+    /// </summary>
+    public static readonly IReadOnlyCollection<string> ReservedClaims = _reservedClaimsSet;
 #endif
 
-    internal static bool IsReservedClaim(string claimName) =>
-#if NETSTANDARD
+    /// <summary>
+    /// Checks whether <paramref name="claimName"/> is a security-critical reserved JWT claim
+    /// using ordinal case-sensitive comparison.
+    /// </summary>
+    /// <param name="claimName">The claim name to check.</param>
+    /// <returns><see langword="true"/> if reserved; otherwise <see langword="false"/>.</returns>
+    public static bool IsReservedClaim(string claimName) =>
         _reservedClaimsSet.Contains(claimName);
-#else
-        ReservedClaims.Contains(claimName);
-#endif
 
     /// <summary>
     /// Maximum age of key binding JWT in seconds (default: 5 minutes).

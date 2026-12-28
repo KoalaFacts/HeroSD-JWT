@@ -68,13 +68,13 @@ public readonly struct Digest : IEquatable<Digest>
             Span<byte> valueStack = stackalloc byte[64];
             Span<byte> otherStack = stackalloc byte[64];
 
-            ReadOnlySpan<byte> valueBytes = Base64UrlEncoder.TryDecodeBytesForDigestComparison(Value, valueStack, out var valueLength)
+            ReadOnlySpan<byte> valueBytes = Base64UrlEncoder.TryDecodeBytes(Value, valueStack, out var valueLength)
                 ? valueStack[..valueLength]
-                : Base64UrlEncoder.DecodeBytesForDigestComparison(Value);
+                : Base64UrlEncoder.DecodeBytes(Value);
 
-            ReadOnlySpan<byte> otherBytes = Base64UrlEncoder.TryDecodeBytesForDigestComparison(other.Value, otherStack, out var otherLength)
+            ReadOnlySpan<byte> otherBytes = Base64UrlEncoder.TryDecodeBytes(other.Value, otherStack, out var otherLength)
                 ? otherStack[..otherLength]
-                : Base64UrlEncoder.DecodeBytesForDigestComparison(other.Value);
+                : Base64UrlEncoder.DecodeBytes(other.Value);
 
             // CryptographicOperations.FixedTimeEquals requires same length
             return valueBytes.Length == otherBytes.Length &&
@@ -107,12 +107,11 @@ public readonly struct Digest : IEquatable<Digest>
 
         try
         {
-            // Equals compares decoded bytes, not encoded spelling. Padded and
-            // unpadded forms must therefore have the same hash for collections.
+            // Canonical base64url is enforced; non-canonical/padded forms fall back to raw hashing.
             Span<byte> stack = stackalloc byte[64];
-            ReadOnlySpan<byte> bytes = Base64UrlEncoder.TryDecodeBytesForDigestComparison(Value, stack, out var length)
+            ReadOnlySpan<byte> bytes = Base64UrlEncoder.TryDecodeBytes(Value, stack, out var length)
                 ? stack[..length]
-                : Base64UrlEncoder.DecodeBytesForDigestComparison(Value);
+                : Base64UrlEncoder.DecodeBytes(Value);
 
             var hash = new HashCode();
             hash.Add(Algorithm);

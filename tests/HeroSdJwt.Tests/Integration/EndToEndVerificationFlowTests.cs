@@ -425,7 +425,7 @@ public class EndToEndVerificationFlowTests
         var presentationString = presenter.FormatPresentation(presentation);
 
         // Verify with EdDSA public key
-        var verifier = TestHelpers.CreateVerifier();
+        var verifier = TestHelpers.CreateVerifier(new SdJwtVerificationOptions { ExpectedKeyType = VerificationKeyType.Asymmetric });
         var result = verifier.VerifyPresentation(presentationString, publicKey);
 
         // Assert
@@ -461,7 +461,7 @@ public class EndToEndVerificationFlowTests
         var presentation = sdJwt.ToPresentation("email");
 
         // Verify
-        var verifier = TestHelpers.CreateVerifier();
+        var verifier = TestHelpers.CreateVerifier(new SdJwtVerificationOptions { ExpectedKeyType = VerificationKeyType.Asymmetric });
         var result = verifier.VerifyPresentation(presentation, publicKey);
 
         // Assert

@@ -85,7 +85,7 @@ public class LiteralUriClaimDisclosureTests
     {
         var key = KeyGenerator.Instance.GenerateHmacKey();
         var issued = SdJwtIssuerBuilder.Create()
-            .WithClaim("profile", new { email = "nested-value" })
+            .WithClaim("profile", new Dictionary<string, object> { ["email"] = "nested-value" })
             .WithClaim(uriClaimName, "opaque-value")
             .MakeSelective("profile.email", uriClaimName)
             .SignWithHmac(key)

@@ -131,21 +131,13 @@ public static class Base64UrlEncoder
     public static byte[] DecodeBytes(string base64Url)
     {
         ArgumentNullException.ThrowIfNull(base64Url);
-        return DecodeBytesCore(base64Url.AsSpan(), requireJoseCanonical: true);
+        return DecodeBytesCore(base64Url.AsSpan());
     }
 
     internal static byte[] DecodeBytes(ReadOnlySpan<char> base64Url) =>
-        DecodeBytesCore(base64Url, requireJoseCanonical: true);
+        DecodeBytesCore(base64Url);
 
-    // Digest equality intentionally compares decoded bytes, including padded
-    // aliases, while externally supplied JOSE components must be canonical.
-    internal static byte[] DecodeBytesForDigestComparison(string base64Url)
-    {
-        ArgumentNullException.ThrowIfNull(base64Url);
-        return DecodeBytesCore(base64Url.AsSpan(), requireJoseCanonical: false);
-    }
-
-    // Zero-allocation canonical JOSE decode into caller-supplied stack/pooled storage.
+    // Zero-allocation canonical Base64Url decode into caller-supplied stack/pooled storage.
     // Returns false only when decoded bytes exceed destination; throws on invalid/non-canonical input.
     internal static bool TryDecodeBytes(
         ReadOnlySpan<char> base64Url,
@@ -160,59 +152,23 @@ public static class Base64UrlEncoder
             throw new SdJwtException("Invalid base64url encoding", ErrorCode.InvalidInput);
         }
 
-        return TryDecodeCharsToSpan(base64Url, destination, allowPadding: false, out bytesWritten);
-    }
-
-    // Zero-allocation fast path for Digest.Equals / Digest.GetHashCode on
-    // SHA-256/384/512 digests (32/48/64 bytes). Returns false only when the
-    // decoded value exceeds destination; throws on invalid or oversized input.
-    // Uses a pure-span lookup decoder instead of Microsoft.Bcl.Memory's
-    // Base64Url.DecodeFromChars so net8.0 and netstandard2.x allocate 0 bytes.
-    internal static bool TryDecodeBytesForDigestComparison(
-        string base64Url,
-        Span<byte> destination,
-        out int bytesWritten)
-    {
-        ArgumentNullException.ThrowIfNull(base64Url);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(base64Url.Length, MAX_INPUT_LENGTH, nameof(base64Url));
-
-        return TryDecodeCharsToSpan(base64Url.AsSpan(), destination, allowPadding: true, out bytesWritten);
+        return TryDecodeCharsToSpan(base64Url, destination, out bytesWritten);
     }
 
     private static bool TryDecodeCharsToSpan(
         ReadOnlySpan<char> source,
         Span<byte> destination,
-        bool allowPadding,
         out int bytesWritten)
     {
-        var effectiveLength = source.Length;
-        if (allowPadding && effectiveLength > 0 && source[^1] == '=')
-        {
-            if (effectiveLength % 4 != 0)
-            {
-                throw new SdJwtException("Invalid base64url encoding", ErrorCode.InvalidInput);
-            }
-
-            effectiveLength--;
-            if (effectiveLength > 0 && source[effectiveLength - 1] == '=')
-            {
-                effectiveLength--;
-            }
-        }
-
-        var effective = source[..effectiveLength];
-        var remainder = effective.Length % 4;
+        var remainder = source.Length % 4;
         if (remainder == 1)
         {
             throw new SdJwtException("Invalid base64url encoding", ErrorCode.InvalidInput);
         }
 
-        var completeGroups = effective.Length / 4;
+        var completeGroups = source.Length / 4;
         var decodedLength = completeGroups * 3 + (remainder == 2 ? 1 : remainder == 3 ? 2 : 0);
-        if (!allowPadding)
-        {
-            ArgumentOutOfRangeException.ThrowIfGreaterThan(decodedLength, MAX_INPUT_LENGTH, nameof(source));
-        }
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(decodedLength, MAX_INPUT_LENGTH, nameof(source));
 
         if (decodedLength > destination.Length)
         {
@@ -226,10 +182,10 @@ public static class Base64UrlEncoder
 
         for (var group = 0; group < completeGroups; group++)
         {
-            var v0 = DecodeSextet(effective[srcIndex++], map);
-            var v1 = DecodeSextet(effective[srcIndex++], map);
-            var v2 = DecodeSextet(effective[srcIndex++], map);
-            var v3 = DecodeSextet(effective[srcIndex++], map);
+            var v0 = DecodeSextet(source[srcIndex++], map);
+            var v1 = DecodeSextet(source[srcIndex++], map);
+            var v2 = DecodeSextet(source[srcIndex++], map);
+            var v3 = DecodeSextet(source[srcIndex++], map);
 
             destination[dstIndex++] = (byte)((v0 << 2) | (v1 >> 4));
             destination[dstIndex++] = (byte)(((v1 & 0x0F) << 4) | (v2 >> 2));
@@ -238,9 +194,9 @@ public static class Base64UrlEncoder
 
         if (remainder == 2)
         {
-            var v0 = DecodeSextet(effective[srcIndex++], map);
-            var v1 = DecodeSextet(effective[srcIndex], map);
-            if (!allowPadding && (v1 & 0x0F) != 0)
+            var v0 = DecodeSextet(source[srcIndex++], map);
+            var v1 = DecodeSextet(source[srcIndex], map);
+            if ((v1 & 0x0F) != 0)
             {
                 throw new SdJwtException("Invalid base64url encoding", ErrorCode.InvalidInput);
             }
@@ -249,10 +205,10 @@ public static class Base64UrlEncoder
         }
         else if (remainder == 3)
         {
-            var v0 = DecodeSextet(effective[srcIndex++], map);
-            var v1 = DecodeSextet(effective[srcIndex++], map);
-            var v2 = DecodeSextet(effective[srcIndex], map);
-            if (!allowPadding && (v2 & 0x03) != 0)
+            var v0 = DecodeSextet(source[srcIndex++], map);
+            var v1 = DecodeSextet(source[srcIndex++], map);
+            var v2 = DecodeSextet(source[srcIndex], map);
+            if ((v2 & 0x03) != 0)
             {
                 throw new SdJwtException("Invalid base64url encoding", ErrorCode.InvalidInput);
             }
@@ -281,50 +237,35 @@ public static class Base64UrlEncoder
         return value;
     }
 
-    private static byte[] DecodeBytesCore(ReadOnlySpan<char> base64Url, bool requireJoseCanonical)
+    private static byte[] DecodeBytesCore(ReadOnlySpan<char> base64Url)
     {
-        if (requireJoseCanonical)
-        {
-            // Encode accepts up to 10 MiB of bytes, which may require almost
-            // 14 MiB of base64url characters. Bound the decoded size before
-            // allowing the framework decoder to allocate its output buffer.
-            ArgumentOutOfRangeException.ThrowIfGreaterThan(
-                base64Url.Length, MAX_ENCODED_INPUT_LENGTH, nameof(base64Url));
+        // Encode accepts up to 10 MiB of bytes, which may require almost
+        // 14 MiB of base64url characters. Bound the decoded size before
+        // allowing the decoder to allocate its output buffer.
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(
+            base64Url.Length, MAX_ENCODED_INPUT_LENGTH, nameof(base64Url));
 
-            var completeGroups = base64Url.Length / 4;
-            var remainder = base64Url.Length % 4;
-            var decodedLength = completeGroups * 3 + (remainder == 2 ? 1 : remainder == 3 ? 2 : 0);
-            ArgumentOutOfRangeException.ThrowIfGreaterThan(
-                decodedLength, MAX_INPUT_LENGTH, nameof(base64Url));
-        }
-        else
-        {
-            // Digest equality's permissive legacy aliases are not JOSE input.
-            // Keep its existing bounded-string behavior unchanged.
-            ArgumentOutOfRangeException.ThrowIfGreaterThan(base64Url.Length, MAX_INPUT_LENGTH, nameof(base64Url));
-        }
-
-        // RFC 7515 compact JWS components omit base64url padding and must
-        // contain no whitespace. The general-purpose BCL decoder accepts both.
-        if (requireJoseCanonical && base64Url.IndexOfAny("= \t\r\n") >= 0)
+        var remainder = base64Url.Length % 4;
+        if (remainder == 1)
         {
             throw new SdJwtException("Invalid base64url encoding", ErrorCode.InvalidInput);
         }
 
-        try
+        var completeGroups = base64Url.Length / 4;
+        var decodedLength = completeGroups * 3 + (remainder == 2 ? 1 : remainder == 3 ? 2 : 0);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(
+            decodedLength, MAX_INPUT_LENGTH, nameof(base64Url));
+
+        // RFC 7515 / RFC 4648 canonical base64url omits padding, forbids whitespace,
+        // and requires unused trailing bits to be zero.
+        if (base64Url.IndexOfAny("= \t\r\n") >= 0)
         {
-            // Decode the existing UTF-16 input directly. Encoding it into a
-            // temporary UTF-8 array and copying the output doubled allocation
-            // pressure across every JWT and Disclosure decode.
-            return Base64Url.DecodeFromChars(base64Url);
+            throw new SdJwtException("Invalid base64url encoding", ErrorCode.InvalidInput);
         }
-        catch (FormatException ex)
-        {
-            throw new SdJwtException(
-                "Invalid base64url encoding",
-                ErrorCode.InvalidInput,
-                ex);
-        }
+
+        var output = new byte[decodedLength];
+        _ = TryDecodeCharsToSpan(base64Url, output, out _);
+        return output;
     }
 
     /// <summary>
@@ -458,7 +399,7 @@ public static class Base64UrlEncoder
         var rented = ArrayPool<byte>.Shared.Rent(decodedLength);
         try
         {
-            if (!TryDecodeCharsToSpan(base64Url, rented.AsSpan(0, decodedLength), allowPadding: false, out var written))
+            if (!TryDecodeCharsToSpan(base64Url, rented.AsSpan(0, decodedLength), out var written))
             {
                 throw new SdJwtException("Invalid base64url encoding", ErrorCode.InvalidInput);
             }

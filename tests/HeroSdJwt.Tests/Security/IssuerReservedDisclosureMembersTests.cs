@@ -47,7 +47,7 @@ public class IssuerReservedDisclosureMembersTests
     {
         var claims = new Dictionary<string, object>
         {
-            ["profile"] = new { display = "Alice", _sd = new[] { CreateForgedDigest() } }
+            ["profile"] = new Dictionary<string, object> { ["display"] = "Alice", ["_sd"] = new[] { CreateForgedDigest() } }
         };
 
         AssertRejected(claims, "_sd");
@@ -150,7 +150,7 @@ public class IssuerReservedDisclosureMembersTests
     {
         var claims = new Dictionary<string, object>
         {
-            ["profile"] = new { display = "Alice", city = "Sydney" },
+            ["profile"] = new Dictionary<string, object> { ["display"] = "Alice", ["city"] = "Sydney" },
             ["roles"] = new[] { "viewer", "editor" }
         };
 

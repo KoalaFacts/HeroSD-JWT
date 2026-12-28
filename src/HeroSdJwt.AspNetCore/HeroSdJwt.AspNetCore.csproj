@@ -3,6 +3,7 @@
   <PropertyGroup>
 		<TargetFrameworks>$(SupportedTargetFrameworks)</TargetFrameworks>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
 
     <!-- Package Metadata -->
     <PackageId>HeroSD-JWT.AspNetCore</PackageId>

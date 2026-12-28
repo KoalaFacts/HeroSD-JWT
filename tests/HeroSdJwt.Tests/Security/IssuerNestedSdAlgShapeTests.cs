@@ -18,7 +18,7 @@ public class IssuerNestedSdAlgShapeTests
     {
         var claims = new Dictionary<string, object>
         {
-            ["profile"] = new { location = new { _sd_alg = "sha-512" } }
+            ["profile"] = new Dictionary<string, object> { ["location"] = new Dictionary<string, object> { ["_sd_alg"] = "sha-512" } }
         };
 
         AssertRejected(claims);
@@ -55,7 +55,7 @@ public class IssuerNestedSdAlgShapeTests
     {
         var claims = new Dictionary<string, object>
         {
-            ["permissions"] = new[] { new { _sd_alg = "sha-256" } }
+            ["permissions"] = new[] { new Dictionary<string, object> { ["_sd_alg"] = "sha-256" } }
         };
 
         AssertRejected(claims);
@@ -66,7 +66,7 @@ public class IssuerNestedSdAlgShapeTests
     {
         var claims = new Dictionary<string, object>
         {
-            ["profile"] = new { _sd_alg = "sha-512", display = "Alice" }
+            ["profile"] = new Dictionary<string, object> { ["_sd_alg"] = "sha-512", ["display"] = "Alice" }
         };
 
         var exception = Assert.Throws<ArgumentException>(() =>
@@ -118,7 +118,7 @@ public class IssuerNestedSdAlgShapeTests
     {
         var claims = new Dictionary<string, object>
         {
-            ["profile"] = new { display = "Alice", preferences = new[] { "red", "blue" } }
+            ["profile"] = new Dictionary<string, object> { ["display"] = "Alice", ["preferences"] = new[] { "red", "blue" } }
         };
 
         var result = TestHelpers.CreateIssuer().CreateSdJwt(

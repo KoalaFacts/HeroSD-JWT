@@ -1,6 +1,7 @@
 using HeroSdJwt.Cryptography;
 using HeroSdJwt.Models;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using HashAlgorithm = HeroSdJwt.Primitives.HashAlgorithm;
 using SignatureAlgorithm = HeroSdJwt.Primitives.SignatureAlgorithm;
 
@@ -107,6 +108,32 @@ public class SdJwtIssuerBuilder
     {
         _claims ??= [];
         _claims[name] = RetainClaimValue(value);
+        return this;
+    }
+
+    /// <summary>
+    /// Adds a strongly typed claim serialized via a source-generated <see cref="JsonTypeInfo{T}"/>
+    /// without reflection, preserving full Native AOT compatibility.
+    /// </summary>
+    /// <typeparam name="T">The claim value type.</typeparam>
+    /// <param name="name">Claim name.</param>
+    /// <param name="value">Claim value.</param>
+    /// <param name="jsonTypeInfo">Source-generated JSON type metadata for <typeparamref name="T"/>.</param>
+    public SdJwtIssuerBuilder WithClaim<T>(string name, T value, JsonTypeInfo<T> jsonTypeInfo)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(jsonTypeInfo);
+
+        var element = JsonSerializer.SerializeToElement(value, jsonTypeInfo);
+        if (Verification.JsonObjectMemberGuard.HasInvalidOrDuplicateNamesRecursively(element))
+        {
+            throw new ArgumentException(
+                "JWT claim value contains duplicate or invalid JSON object member names.",
+                nameof(value));
+        }
+
+        _claims ??= [];
+        _claims[name] = element.Clone();
         return this;
     }
 
@@ -236,10 +263,11 @@ public class SdJwtIssuerBuilder
     }
 
     /// <summary>
-    /// Signs the SD-JWT with EdDSA using Ed25519. Accepts a 32-byte raw seed,
-    /// a legacy 64-byte expanded key, or RFC 8410 PKCS#8 Ed25519 PrivateKeyInfo version 0.
+    /// Signs the SD-JWT with EdDSA using Ed25519. Accepts a 32-byte RFC 8032 raw seed
+    /// or RFC 8410 PKCS#8 Ed25519 PrivateKeyInfo version 0 (a 64-byte seed-prefixed key
+    /// is also accepted by the underlying cryptographic backend).
     /// </summary>
-    /// <param name="privateKey">Ed25519 32-byte seed, 64-byte expanded key, or RFC 8410 PKCS#8 key.</param>
+    /// <param name="privateKey">Ed25519 32-byte seed or RFC 8410 PKCS#8 key.</param>
     public SdJwtIssuerBuilder SignWithEd25519(byte[] privateKey)
     {
         _signingKey = (byte[])(privateKey ?? throw new ArgumentNullException(nameof(privateKey))).Clone();

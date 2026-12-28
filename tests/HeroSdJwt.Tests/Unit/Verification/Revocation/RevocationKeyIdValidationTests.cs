@@ -21,7 +21,7 @@ public class RevocationKeyIdValidationTests
 
         var trackingStore = new TrackingRevocationStore();
         var verifier = new SdJwtVerifier(
-            new SdJwtVerificationOptions { ExpectedKeyType = VerificationKeyType.Either },
+            new SdJwtVerificationOptions { ExpectedKeyType = VerificationKeyType.Symmetric },
             new EcPublicKeyConverter(),
             new SignatureValidator(),
             new DigestValidator(),
@@ -53,7 +53,7 @@ public class RevocationKeyIdValidationTests
         var verifier = new SdJwtVerifier(
             new SdJwtVerificationOptions
             {
-                ExpectedKeyType = VerificationKeyType.Either,
+                ExpectedKeyType = VerificationKeyType.Symmetric,
                 Revocation = new RevocationOptions { FailureMode = RevocationFailureMode.FailOpen }
             },
             new EcPublicKeyConverter(),

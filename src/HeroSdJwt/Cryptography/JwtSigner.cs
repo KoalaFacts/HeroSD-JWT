@@ -527,20 +527,9 @@ public class JwtSigner : IJwtSigner
                 writer.WriteEndObject();
                 break;
             default:
-                // For any other type, fall back to JsonSerializer.SerializeToElement
-                // Suppression: Fallback for edge cases at API boundary (rarely hit).
-#pragma warning disable IL2026, IL3050 // JsonSerializer.SerializeToElement fallback
-                var element = JsonSerializer.SerializeToElement(value);
-#pragma warning restore IL2026, IL3050
-                if (JsonObjectMemberGuard.HasInvalidOrDuplicateNamesRecursively(element))
-                {
-                    throw new ArgumentException(
-                        "JWT claim value contains duplicate or invalid JSON object member names.",
-                        nameof(value));
-                }
-
-                element.WriteTo(writer);
-                break;
+                throw new NotSupportedException(
+                    $"Reflection-based JSON serialization of '{value.GetType().FullName}' is not supported in AOT-safe mode. " +
+                    "Use a primitive, Dictionary<string, object>, IEnumerable, JsonElement, JsonNode, or SdJwtIssuerBuilder.WithClaim<T>(name, value, JsonTypeInfo<T>).");
         }
 
         // Each recursive WriteValue completes after writing one claim value.

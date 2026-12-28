@@ -1,6 +1,7 @@
 using HeroSdJwt.Cryptography;
 using HeroSdJwt.Exceptions;
 using HeroSdJwt.Primitives;
+using HeroSdJwt.Verification;
 using System.Formats.Asn1;
 using System.Security.Cryptography;
 
@@ -135,10 +136,10 @@ public class CryptoBackendContractTests
     {
         var kp = CryptoBackend.GenerateEd25519KeyPair();
         var pub = kp.PublicKey;
-        var expanded = kp.PrivateKey;
-        Assert.Equal(64, expanded.Length);
+        var seed = kp.PrivateKey;
+        Assert.Equal(32, seed.Length);
         Assert.Equal(32, pub.Length);
-        var seed = expanded[..32];
+        byte[] expanded = [.. seed, .. pub];
         var spki = BuildEd25519Spki(pub);
         var pkcs8 = BuildEd25519Pkcs8(seed);
 
@@ -320,7 +321,7 @@ public class CryptoBackendContractTests
 
         // Full SD-JWT issue + verify round-trip for MLDSA65 and MLDSA87.
         var issuer = TestHelpers.CreateIssuer();
-        var verifier = TestHelpers.CreateVerifier();
+        var verifier = TestHelpers.CreateVerifier(new SdJwtVerificationOptions { ExpectedKeyType = VerificationKeyType.Asymmetric });
         var claims = new Dictionary<string, object> { ["sub"] = "pqc-user", ["email"] = "pqc@example.test" };
 
         var sdJwt65 = issuer.CreateSdJwt(claims, ["email"], kp65.PrivateKey, Primitives.HashAlgorithm.Sha256, SignatureAlgorithm.MLDSA65);

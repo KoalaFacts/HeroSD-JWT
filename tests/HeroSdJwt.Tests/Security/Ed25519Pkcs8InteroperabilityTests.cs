@@ -15,8 +15,9 @@ public sealed class Ed25519Pkcs8InteroperabilityTests
     [Fact]
     public void Should_CreateIdenticalEdDsaSignature_FromRfc8410Pkcs8OrExpandedPrivateKey()
     {
-        var (expandedPrivateKey, publicKey) = KeyGenerator.Instance.GenerateEd25519KeyPair();
-        var pkcs8PrivateKey = EncodeRfc8410PrivateKey(expandedPrivateKey[..32]);
+        var (seed, publicKey) = KeyGenerator.Instance.GenerateEd25519KeyPair();
+        byte[] expandedPrivateKey = [.. seed, .. publicKey];
+        var pkcs8PrivateKey = EncodeRfc8410PrivateKey(seed);
         var claims = new Dictionary<string, object> { ["sub"] = "pkcs8-test" };
         var signer = new JwtSigner();
 
@@ -30,15 +31,15 @@ public sealed class Ed25519Pkcs8InteroperabilityTests
     [Fact]
     public void Should_AllowRfc8410Pkcs8PrivateKeyThroughFluentIssuer()
     {
-        var (expandedPrivateKey, publicKey) = KeyGenerator.Instance.GenerateEd25519KeyPair();
-        var pkcs8PrivateKey = EncodeRfc8410PrivateKey(expandedPrivateKey[..32]);
+        var (seed, publicKey) = KeyGenerator.Instance.GenerateEd25519KeyPair();
+        var pkcs8PrivateKey = EncodeRfc8410PrivateKey(seed);
 
         var sdJwt = SdJwtIssuerBuilder.Create()
             .WithClaim("sub", "pkcs8-test")
             .SignWithEd25519(pkcs8PrivateKey)
             .Build();
 
-        var result = TestHelpers.CreateVerifier().TryVerifyPresentation(
+        var result = TestHelpers.CreateVerifier(new SdJwtVerificationOptions { ExpectedKeyType = VerificationKeyType.Asymmetric }).TryVerifyPresentation(
             sdJwt.ToCombinedFormat(), publicKey);
         Assert.True(result.IsValid, result.ErrorDetails);
     }
@@ -46,8 +47,8 @@ public sealed class Ed25519Pkcs8InteroperabilityTests
     [Fact]
     public void Should_RejectOtherAlgorithmOidAndTrailingOrTruncatedPkcs8Bytes()
     {
-        var (expandedPrivateKey, _) = KeyGenerator.Instance.GenerateEd25519KeyPair();
-        var pkcs8 = EncodeRfc8410PrivateKey(expandedPrivateKey[..32]);
+        var (seed, _) = KeyGenerator.Instance.GenerateEd25519KeyPair();
+        var pkcs8 = EncodeRfc8410PrivateKey(seed);
         var wrongOid = (byte[])pkcs8.Clone();
         wrongOid[11] = 0x6e; // X25519 OID (1.3.101.110), not Ed25519 (1.3.101.112).
         var extraByte = pkcs8.Concat(new byte[] { 0 }).ToArray();

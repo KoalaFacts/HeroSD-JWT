@@ -174,7 +174,7 @@ public class SdJwtVerifierBuilder
 
     /// <summary>
     /// Sets the expected verification key type to guard against alg/key-type confusion.
-    /// Default is Asymmetric; set to Symmetric for HS* secrets or Either for mixed scenarios.
+    /// Default is Asymmetric; set to Symmetric for HS* secrets.
     /// </summary>
     public SdJwtVerifierBuilder WithExpectedKeyType(VerificationKeyType keyType)
     {

@@ -31,7 +31,7 @@ public interface IKeyGenerator
     /// <summary>
     /// Generates an Ed25519 key pair for EdDSA.
     /// </summary>
-    /// <returns>Key pair with 64-byte expanded private key and 32-byte raw public key.</returns>
+    /// <returns>Key pair with 32-byte RFC 8032 private seed and 32-byte raw public key.</returns>
     KeyPair GenerateEd25519KeyPair();
 
     /// <summary>

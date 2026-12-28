@@ -7,17 +7,15 @@ namespace HeroSdJwt.Tests.Unit.Models;
 public class DigestEqualityContractTests
 {
     [Fact]
-    public void Should_HashEquivalentDigestBytesEqually_WhenBase64UrlPaddingDiffers()
+    public void Should_NotEquateCanonicalAndPaddedDigestBytes_WhenBase64UrlPaddingDiffers()
     {
-        // Base64Url.DecodeFromChars accepts both padded and unpadded forms.
-        // Both values represent the same 32-byte SHA-256 digest.
         var unpaddedValue = Base64UrlEncoder.Encode(new byte[32]);
         var canonical = new Digest(unpaddedValue, HashAlgorithm.Sha256);
         var padded = new Digest(unpaddedValue + "=", HashAlgorithm.Sha256);
 
-        Assert.True(canonical.Equals(padded));
-        Assert.Equal(canonical.GetHashCode(), padded.GetHashCode());
-        Assert.Contains(padded, new HashSet<Digest> { canonical });
+        Assert.False(canonical.Equals(padded));
+        Assert.False(padded.Equals(canonical));
+        Assert.DoesNotContain(padded, new HashSet<Digest> { canonical });
     }
 
     [Fact]

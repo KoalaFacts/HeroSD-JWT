@@ -55,7 +55,7 @@ public class OpaqueTopLevelClaimDisclosureTests
     {
         var key = KeyGenerator.Instance.GenerateHmacKey();
         var issuer = SdJwtIssuerBuilder.Create()
-            .WithClaim("profile", new { email = "nested-secret" })
+            .WithClaim("profile", new Dictionary<string, object> { ["email"] = "nested-secret" })
             .WithClaim("roles", new[] { "viewer", "nested-secret" })
             .WithClaim(selector, "literal-secret")
             .MakeSelective(selector)

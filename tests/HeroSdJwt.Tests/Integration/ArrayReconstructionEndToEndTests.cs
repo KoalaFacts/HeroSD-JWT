@@ -60,12 +60,12 @@ public class ArrayReconstructionEndToEndTests
         var signingKey = GenerateSecureTestKey();
         var sdJwt = SdJwtIssuerBuilder.Create()
             .WithClaim("sub", "alice@example.com")
-            .WithClaim("address", new
+            .WithClaim("address", new Dictionary<string, object>
             {
-                street = "123 Main Street",
-                city = "Boston",
-                state = "MA",
-                geo = new { lat = 42.3601, lon = -71.0589 }
+                ["street"] = "123 Main Street",
+                ["city"] = "Boston",
+                ["state"] = "MA",
+                ["geo"] = new Dictionary<string, object> { ["lat"] = 42.3601, ["lon"] = -71.0589 }
             })
             .MakeSelective("address.street")
             .MakeSelective("address.city")
@@ -104,7 +104,7 @@ public class ArrayReconstructionEndToEndTests
             .WithClaim("sub", "alice@example.com")
             .WithClaim("email", "alice@example.com")
             .WithClaim("degrees", new[] { "PhD", "MBA" })
-            .WithClaim("address", new { street = "Main St", city = "Boston" })
+            .WithClaim("address", new Dictionary<string, object> { ["street"] = "Main St", ["city"] = "Boston" })
             .MakeSelective("email")
             .MakeSelective("degrees[0]")
             .MakeSelective("address.street")

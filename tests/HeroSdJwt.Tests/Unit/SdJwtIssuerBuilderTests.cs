@@ -363,7 +363,7 @@ public class SdJwtIssuerBuilderTests
             .WithClaim("sub", "user123")
             .WithClaim("email", "user@example.com")
             .WithClaim("age", 30)
-            .WithClaim("address", new { city = "NYC", zip = "10001" })
+            .WithClaim("address", new Dictionary<string, object> { ["city"] = "NYC", ["zip"] = "10001" })
             .MakeSelective("email", "age", "address.city")
             .WithHashAlgorithm(HashAlgorithm.Sha256)
             .SignWithHmac(key)

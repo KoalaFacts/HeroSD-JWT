@@ -274,7 +274,7 @@ public class KeyBindingConfirmationShapeTests
     }
 
     [Fact]
-    public void Should_AcceptCanonicalLegacyConfirmationKeyWithInjectedHolderValidator()
+    public void Should_RejectLegacyBase64StringConfirmationKey_BeforeCallingHolderValidator()
     {
         using var holder = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var confirmationJson = JsonSerializer.Serialize(new
@@ -286,14 +286,16 @@ public class KeyBindingConfirmationShapeTests
 
         var result = CreateVerifier(holderValidator).TryVerifyPresentation(presentation, _issuerKey);
 
-        Assert.True(result.IsValid, result.ErrorDetails);
-        Assert.Equal(1, holderValidator.CallCount);
+        Assert.False(result.IsValid);
+        Assert.Contains(ErrorCode.InvalidInput, result.Errors);
+        Assert.Equal(0, holderValidator.CallCount);
     }
 
     private static SdJwtVerifier CreateVerifier(IKeyBindingValidator validator) =>
         SdJwtVerifierBuilder.Create()
             .WithExpectedKeyType(VerificationKeyType.Symmetric)
             .WithExpectedAudience(AUDIENCE)
+            .WithExpectedKeyBindingAudience(AUDIENCE)
             .WithExpectedNonce(NONCE)
             .RequireKeyBinding()
             .WithKeyBindingValidator(validator)
@@ -320,6 +322,7 @@ public class KeyBindingConfirmationShapeTests
         {
             ExpectedKeyType = VerificationKeyType.Symmetric,
             ExpectedAudience = AUDIENCE,
+            ExpectedKeyBindingAudience = AUDIENCE,
             ExpectedNonce = NONCE,
             RequireKeyBinding = true
         });

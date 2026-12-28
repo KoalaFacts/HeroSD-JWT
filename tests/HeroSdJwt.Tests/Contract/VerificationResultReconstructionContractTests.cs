@@ -171,7 +171,7 @@ public class VerificationResultReconstructionContractTests
         var signingKey = GenerateSecureTestKey();
         var builder = SdJwtIssuerBuilder.Create()
             .WithClaim("sub", "test")
-            .WithClaim("mixed", new object[] { "string", 42, new { name = "object" } })
+            .WithClaim("mixed", new object[] { "string", 42, new Dictionary<string, object> { ["name"] = "object" } })
             .MakeSelective("mixed[0]")
             .MakeSelective("mixed[1]")
             .MakeSelective("mixed[2]")
@@ -269,7 +269,7 @@ public class VerificationResultReconstructionContractTests
         var signingKey = GenerateSecureTestKey();
         var builder = SdJwtIssuerBuilder.Create()
             .WithClaim("sub", "test")
-            .WithClaim("address", new { })
+            .WithClaim("address", new Dictionary<string, object>())
             .SignWithHmac(signingKey)
             .WithHashAlgorithm(HashAlgorithm.Sha256)
             .Build();
@@ -357,7 +357,7 @@ public class VerificationResultReconstructionContractTests
         var signingKey = GenerateSecureTestKey();
         var builder = SdJwtIssuerBuilder.Create()
             .WithClaim("sub", "test")
-            .WithClaim("data", new { str = "text", num = 42, flag = true })
+            .WithClaim("data", new Dictionary<string, object> { ["str"] = "text", ["num"] = 42, ["flag"] = true })
             .MakeSelective("data.str")
             .MakeSelective("data.num")
             .MakeSelective("data.flag")
@@ -504,7 +504,7 @@ public class VerificationResultReconstructionContractTests
             .WithClaim("sub", "test")
             .WithClaim("email", "alice@example.com")
             .WithClaim("degrees", new[] { "PhD", "MBA" })
-            .WithClaim("address", new { street = "Main St", city = "Boston" })
+            .WithClaim("address", new Dictionary<string, object> { ["street"] = "Main St", ["city"] = "Boston" })
             .MakeSelective("email")
             .MakeSelective("degrees[0]")
             .MakeSelective("address.street")

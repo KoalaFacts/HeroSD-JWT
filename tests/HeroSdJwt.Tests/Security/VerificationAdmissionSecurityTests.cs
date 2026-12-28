@@ -88,6 +88,7 @@ public class VerificationAdmissionSecurityTests
         var verifier = SdJwtVerifierBuilder.Create()
             .WithExpectedIssuer(ISSUER)
             .WithExpectedAudience(AUDIENCE)
+            .WithExpectedKeyBindingAudience(AUDIENCE)
             .WithExpectedNonce(NONCE)
             .WithExpectedKeyType(VerificationKeyType.Symmetric)
             .WithExpectedHashAlgorithm(HashAlgorithm.Sha384)
@@ -113,6 +114,7 @@ public class VerificationAdmissionSecurityTests
         using var fixture = new SignedFixture();
         var verifier = SdJwtVerifierBuilder.Create()
             .WithExpectedAudience(AUDIENCE)
+            .WithExpectedKeyBindingAudience(AUDIENCE)
             .WithExpectedNonce(NONCE)
             .WithExpectedKeyType(VerificationKeyType.Symmetric)
             .WithExpectedHashAlgorithm(HashAlgorithm.Sha384)
@@ -214,6 +216,7 @@ public class VerificationAdmissionSecurityTests
         SdJwtVerifierBuilder.Create()
             .WithExpectedIssuer(expectedIssuer)
             .WithExpectedAudience(AUDIENCE)
+            .WithExpectedKeyBindingAudience(AUDIENCE)
             .WithExpectedNonce(NONCE)
             .WithKeyBindingValidator(keyBindingValidator ?? new KeyBindingValidator())
             .WithExpectedKeyType(VerificationKeyType.Symmetric)

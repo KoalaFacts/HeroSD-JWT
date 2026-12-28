@@ -16,7 +16,8 @@ public class Ed25519NonceDerivationTests
         // The second half is then public information and must never determine
         // the signing nonce; the signing result must depend only on the seed.
         var keyPair = KeyGenerator.Instance.GenerateEd25519KeyPair();
-        var suppliedKey = (byte[])keyPair.PrivateKey.Clone();
+        var suppliedKey = new byte[64];
+        keyPair.PrivateKey.CopyTo(suppliedKey, 0);
 
         try
         {

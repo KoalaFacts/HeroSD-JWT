@@ -21,10 +21,10 @@ public class OverlappingSelectivePathPrivacyTests
         var claims = new Dictionary<string, object>
         {
             ["sub"] = "holder-1",
-            ["profile"] = new
+            ["profile"] = new Dictionary<string, object>
             {
-                display = "Alice",
-                contact = new { email = "secret@example.com", phone = "555-0100" }
+                ["display"] = "Alice",
+                ["contact"] = new Dictionary<string, object> { ["email"] = "secret@example.com", ["phone"] = "555-0100" }
             }
         };
         string[] selectedPaths = parentFirst

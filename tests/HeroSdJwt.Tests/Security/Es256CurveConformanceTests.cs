@@ -79,6 +79,7 @@ public sealed class Es256CurveConformanceTests
             {
                 ExpectedIssuer = ISSUER,
                 ExpectedAudience = AUDIENCE,
+                ExpectedKeyBindingAudience = AUDIENCE,
                 ExpectedNonce = NONCE,
                 ExpectedKeyType = VerificationKeyType.Symmetric,
                 RequireKeyBinding = true

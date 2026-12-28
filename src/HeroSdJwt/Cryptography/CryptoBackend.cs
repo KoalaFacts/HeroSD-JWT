@@ -20,10 +20,6 @@ internal static class CryptoBackend
     internal const string ED25519_OID = "1.3.101.112";
     internal const int MINIMUM_RSA_KEY_SIZE_BITS = 2048;
 
-    private const int ED25519_SEED_SIZE_IN_BYTES = 32;
-    private const int ED25519_PUBLIC_KEY_SIZE_IN_BYTES = 32;
-    private const int ED25519_EXPANDED_PRIVATE_KEY_SIZE_IN_BYTES = 64;
-
     #region Key Generation
 
     internal static byte[] GenerateHmacKey(int bits)
@@ -56,19 +52,7 @@ internal static class CryptoBackend
     internal static KeyPair GenerateEd25519KeyPair()
     {
         var (seed, publicKey) = CryptoKeyGenerator.GenerateEd25519KeyPair();
-        byte[] expandedPrivateKey = new byte[ED25519_EXPANDED_PRIVATE_KEY_SIZE_IN_BYTES];
-
-        try
-        {
-            // Preserve HeroSD-JWT's backwards-compatible 64-byte expanded key layout (seed || publicKey).
-            Buffer.BlockCopy(seed, 0, expandedPrivateKey, 0, ED25519_SEED_SIZE_IN_BYTES);
-            Buffer.BlockCopy(publicKey, 0, expandedPrivateKey, ED25519_SEED_SIZE_IN_BYTES, ED25519_PUBLIC_KEY_SIZE_IN_BYTES);
-            return new KeyPair(expandedPrivateKey, publicKey);
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(seed);
-        }
+        return new KeyPair(seed, publicKey);
     }
 
     internal static KeyPair GenerateMlDsa65KeyPair()

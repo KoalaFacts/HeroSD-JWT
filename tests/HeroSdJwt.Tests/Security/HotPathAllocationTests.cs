@@ -43,11 +43,16 @@ public class HotPathAllocationTests
         var padded = ToPaddedBase64Url(raw);
 
         var digestA = new Digest(unpadded, algorithm);
-        var digestB = new Digest(padded, algorithm);
+        var digestB = new Digest(unpadded, algorithm);
+        var digestPadded = new Digest(padded, algorithm);
 
         // Warm up JIT and static initialization.
         Assert.True(digestA.Equals(digestB));
         Assert.Equal(digestA.GetHashCode(), digestB.GetHashCode());
+        if (padded != unpadded)
+        {
+            Assert.False(digestA.Equals(digestPadded));
+        }
 
         var eqBefore = GC.GetAllocatedBytesForCurrentThread();
         var equal = false;

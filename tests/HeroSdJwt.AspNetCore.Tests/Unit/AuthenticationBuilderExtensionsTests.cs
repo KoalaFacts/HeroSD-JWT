@@ -118,6 +118,7 @@ public class AuthenticationBuilderExtensionsTests
                 ClockSkew = TimeSpan.FromMinutes(3), // Within valid range (< 5 minutes)
                 RequireKeyBinding = true,
                 ExpectedAudience = "https://api.example.com",
+                ExpectedKeyBindingAudience = "https://api.example.com",
                 ExpectedNonce = "test-nonce",
                 ExpectedKeyType = VerificationKeyType.Symmetric
             };

@@ -194,7 +194,7 @@ public class RsiCycle2ReliabilityAndCryptoTests
         var sdJwt = SdJwtIssuerBuilder.Create()
             .WithClaim("sub", "user-1")
             .WithClaim("degrees", new[] { "BS", "MS", "PhD" })
-            .WithClaim("address", new { street = "1 Main", geo = new { lat = 1.5, lon = 2.5 } })
+            .WithClaim("address", new Dictionary<string, object> { ["street"] = "1 Main", ["geo"] = new Dictionary<string, object> { ["lat"] = 1.5, ["lon"] = 2.5 } })
             .MakeSelective("degrees[0]", "degrees[2]", "address.street", "address.geo.lat")
             .SignWithHmac(_hmacKey)
             .Build();

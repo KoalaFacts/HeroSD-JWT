@@ -55,8 +55,8 @@ public class SdJwtVerificationOptions
 
     /// <summary>
     /// Gets the expected verifier audience for the holder-signed Key Binding JWT.
-    /// When set, this audience is checked independently of the issuer JWT's aud claim.
-    /// When omitted, key binding retains the previous audience matching policy.
+    /// Required whenever key binding is enabled or a KB-JWT is validated; never
+    /// falls back to <see cref="ExpectedAudience"/> or <see cref="ExpectedAudiences"/>.
     /// </summary>
     public string? ExpectedKeyBindingAudience { get; init; }
 
@@ -76,7 +76,7 @@ public class SdJwtVerificationOptions
 
     /// <summary>
     /// Gets the expected type of verification key. Defaults to Asymmetric to prevent HS*/SPKI confusion.
-    /// Set to Symmetric when verifying HMAC-based tokens, or Either only when both are truly expected.
+    /// Set to Symmetric when verifying HMAC-based tokens.
     /// </summary>
     public VerificationKeyType ExpectedKeyType { get; init; } = VerificationKeyType.Asymmetric;
 
@@ -104,14 +104,14 @@ public class SdJwtVerificationOptions
                 nameof(ClockSkew));
         }
 
-        // An undefined numeric enum value must not silently behave like Either.
+        // An undefined numeric enum value (including default(0)) must fail closed.
         // This setting is a security boundary between HS* and asymmetric keys.
-        if (ExpectedKeyType is not (VerificationKeyType.Either or VerificationKeyType.Symmetric or VerificationKeyType.Asymmetric))
+        if (ExpectedKeyType is not (VerificationKeyType.Symmetric or VerificationKeyType.Asymmetric))
         {
             throw new ArgumentOutOfRangeException(
                 nameof(ExpectedKeyType),
                 ExpectedKeyType,
-                "Expected key type must be Either, Symmetric, or Asymmetric.");
+                "Expected key type must be Symmetric or Asymmetric.");
         }
 
         // Unknown numeric values must not silently select an outage policy.
@@ -124,15 +124,13 @@ public class SdJwtVerificationOptions
                 "Revocation failure mode must be FailClosed or FailOpen.");
         }
 
-        var audiences = GetExpectedAudiences();
-
         if (RequireKeyBinding)
         {
-            if (audiences.Count == 0 && string.IsNullOrWhiteSpace(ExpectedKeyBindingAudience))
+            if (string.IsNullOrWhiteSpace(ExpectedKeyBindingAudience))
             {
                 throw new ArgumentException(
-                    "Key binding requires an expected audience value.",
-                    nameof(ExpectedAudiences));
+                    "Key binding requires ExpectedKeyBindingAudience to identify the verifier.",
+                    nameof(ExpectedKeyBindingAudience));
             }
 
             if (string.IsNullOrWhiteSpace(ExpectedNonce))

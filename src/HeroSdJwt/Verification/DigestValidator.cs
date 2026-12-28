@@ -269,18 +269,13 @@ public class DigestValidator(IDigestCalculator digestCalculator) : IDigestValida
         try
         {
             Span<byte> expectedStack = stackalloc byte[64];
-            if (Base64UrlEncoder.TryDecodeBytesForDigestComparison(
-                    expectedDigest.Value, expectedStack, out var expectedLength))
-            {
-                return expectedLength == computedHash.Length &&
-                       CryptographicOperations.FixedTimeEquals(computedHash, expectedStack[..expectedLength]);
-            }
+            return Base64UrlEncoder.TryDecodeBytes(expectedDigest.Value, expectedStack, out var expectedLength) &&
+                   expectedLength == computedHash.Length &&
+                   CryptographicOperations.FixedTimeEquals(computedHash, expectedStack[..expectedLength]);
         }
         catch (Exception ex) when (ex is SdJwtException or ArgumentOutOfRangeException)
         {
-            // Fall through to legacy Digest.Equals semantics for malformed/oversized values.
+            return false;
         }
-
-        return new Digest(Base64UrlEncoder.Encode(computedHash), algorithm).Equals(expectedDigest);
     }
 }

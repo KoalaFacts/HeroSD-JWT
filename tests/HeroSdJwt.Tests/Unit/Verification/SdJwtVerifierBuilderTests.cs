@@ -84,6 +84,7 @@ public class SdJwtVerifierBuilderTests
         var verifier = SdJwtVerifierBuilder.Create()
             .RequireKeyBinding()
             .WithExpectedAudience("https://verifier.example.com")
+            .WithExpectedKeyBindingAudience("https://verifier.example.com")
             .WithExpectedNonce("nonce-123")
             .Build();
 
@@ -312,6 +313,7 @@ public class SdJwtVerifierBuilderTests
             .WithClockSkew(TimeSpan.FromMinutes(2))
             .WithExpectedIssuer("https://issuer.example.com")
             .WithExpectedAudience("https://api.example.com")
+            .WithExpectedKeyBindingAudience("https://api.example.com")
             .WithExpectedHashAlgorithm(HashAlgorithm.Sha256)
             .WithExpectedNonce("nonce-123")
             .WithRevocation(store, RevocationFailureMode.FailClosed)

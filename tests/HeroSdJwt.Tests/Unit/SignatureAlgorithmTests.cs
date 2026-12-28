@@ -1,5 +1,6 @@
 using HeroSdJwt.Cryptography;
 using HeroSdJwt.Primitives;
+using HeroSdJwt.Verification;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Base64UrlEncoder = HeroSdJwt.Encoding.Base64UrlEncoder;
@@ -166,7 +167,7 @@ public class SignatureAlgorithmTests
     {
         // Arrange
         var issuer = TestHelpers.CreateIssuer();
-        var verifier = TestHelpers.CreateVerifier();
+        var verifier = TestHelpers.CreateVerifier(new SdJwtVerificationOptions { ExpectedKeyType = VerificationKeyType.Asymmetric });
 
         using var rsa = RSA.Create(2048);
         var privateKey = rsa.ExportPkcs8PrivateKey();
@@ -207,7 +208,7 @@ public class SignatureAlgorithmTests
     {
         // Arrange
         var issuer = TestHelpers.CreateIssuer();
-        var verifier = TestHelpers.CreateVerifier();
+        var verifier = TestHelpers.CreateVerifier(new SdJwtVerificationOptions { ExpectedKeyType = VerificationKeyType.Asymmetric });
 
         using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var privateKey = ecdsa.ExportPkcs8PrivateKey();
@@ -302,7 +303,7 @@ public class SignatureAlgorithmTests
     {
         // Arrange
         var issuer = TestHelpers.CreateIssuer();
-        var verifier = TestHelpers.CreateVerifier();
+        var verifier = TestHelpers.CreateVerifier(new SdJwtVerificationOptions { ExpectedKeyType = VerificationKeyType.Asymmetric });
 
         // Issuer's key pair
         using var issuerRsa = RSA.Create(2048);
@@ -344,7 +345,7 @@ public class SignatureAlgorithmTests
     {
         // Arrange
         var issuer = TestHelpers.CreateIssuer();
-        var verifier = TestHelpers.CreateVerifier();
+        var verifier = TestHelpers.CreateVerifier(new SdJwtVerificationOptions { ExpectedKeyType = VerificationKeyType.Asymmetric });
 
         // Issuer's key pair
         using var issuerEcdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -452,7 +453,7 @@ public class SignatureAlgorithmTests
     {
         // Arrange
         var issuer = TestHelpers.CreateIssuer();
-        var verifier = TestHelpers.CreateVerifier();
+        var verifier = TestHelpers.CreateVerifier(new SdJwtVerificationOptions { ExpectedKeyType = VerificationKeyType.Asymmetric });
 
         var keyGenerator = new KeyGenerator();
         var (privateKey, publicKey) = keyGenerator.GenerateEd25519KeyPair();
@@ -492,7 +493,7 @@ public class SignatureAlgorithmTests
     {
         // Arrange
         var issuer = TestHelpers.CreateIssuer();
-        var verifier = TestHelpers.CreateVerifier();
+        var verifier = TestHelpers.CreateVerifier(new SdJwtVerificationOptions { ExpectedKeyType = VerificationKeyType.Asymmetric });
 
         // Issuer's key pair
         var keyGenerator = new KeyGenerator();

@@ -2,8 +2,13 @@ using HeroSdJwt.Encoding;
 using HeroSdJwt.Issuance;
 using HeroSdJwt.Presentation;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace HeroSdJwt.Tests.Security;
+
+[JsonSerializable(typeof(IssuerBuilderNestedClaimOwnershipTests.MutableProfile))]
+[JsonSerializable(typeof(System.Collections.Immutable.ImmutableArray<IssuerBuilderNestedClaimOwnershipTests.MutableContact>))]
+internal sealed partial class TestClaimOwnershipJsonContext : JsonSerializerContext;
 
 public class IssuerBuilderNestedClaimOwnershipTests
 {
@@ -90,11 +95,9 @@ public class IssuerBuilderNestedClaimOwnershipTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public void Should_SnapshotMutablePocoClaims_When_Configured(bool useWithClaims, bool selectNestedEmail)
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Should_SnapshotMutablePocoClaims_When_ConfiguredViaJsonTypeInfo(bool selectNestedEmail)
     {
         var profile = new MutableProfile
         {
@@ -102,20 +105,9 @@ public class IssuerBuilderNestedClaimOwnershipTests
             Contact = new MutableContact { Email = "original@example.test" }
         };
 
-        var builder = SdJwtIssuerBuilder.Create();
-        if (useWithClaims)
-        {
-            builder.WithClaims(new Dictionary<string, object>
-            {
-                ["sub"] = "holder-1",
-                ["profile"] = profile
-            });
-        }
-        else
-        {
-            builder.WithClaim("sub", "holder-1")
-                .WithClaim("profile", profile);
-        }
+        var builder = SdJwtIssuerBuilder.Create()
+            .WithClaim("sub", "holder-1")
+            .WithClaim("profile", profile, TestClaimOwnershipJsonContext.Default.MutableProfile);
 
         if (selectNestedEmail)
         {
@@ -147,16 +139,26 @@ public class IssuerBuilderNestedClaimOwnershipTests
     }
 
     [Fact]
+    public void Should_RejectUnannotatedPoco_When_PassedWithoutJsonTypeInfo()
+    {
+        var profile = new MutableProfile { Name = "Alice" };
+
+        Assert.Throws<NotSupportedException>(() =>
+            SdJwtIssuerBuilder.Create()
+                .WithClaim("sub", "holder-1")
+                .WithClaim("profile", profile));
+    }
+
+    [Fact]
     public void Should_PreserveEnumerableValueTypeSnapshot_When_NestedValueMutates()
     {
         // ImmutableArray is a value-type IEnumerable, but its elements can be
-        // mutable objects. It was snapshotted before the POCO fix and must
-        // continue to be snapshotted at configuration time.
+        // mutable objects. Pass source-generated metadata for AOT-safe snapshotting.
         var contact = new MutableContact { Email = "original@example.test" };
         var contacts = System.Collections.Immutable.ImmutableArray.Create(contact);
         var builder = SdJwtIssuerBuilder.Create()
             .WithClaim("sub", "holder-1")
-            .WithClaim("contacts", contacts)
+            .WithClaim("contacts", contacts, TestClaimOwnershipJsonContext.Default.ImmutableArrayMutableContact)
             .SignWithHmac(_issuerKey);
 
         contact.Email = "modified@example.test";
@@ -168,14 +170,14 @@ public class IssuerBuilderNestedClaimOwnershipTests
             payload.RootElement.GetProperty("contacts")[0].GetProperty("Email").GetString());
     }
 
-    private sealed class MutableProfile
+    internal sealed class MutableProfile
     {
         public string Name { get; set; } = string.Empty;
 
         public MutableContact Contact { get; set; } = new();
     }
 
-    private sealed class MutableContact
+    internal sealed class MutableContact
     {
         public string Email { get; set; } = string.Empty;
     }

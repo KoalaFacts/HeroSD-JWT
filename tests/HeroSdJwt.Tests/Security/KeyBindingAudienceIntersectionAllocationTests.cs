@@ -48,6 +48,7 @@ public sealed class KeyBindingAudienceIntersectionAllocationTests
         var verifier = TestHelpers.CreateVerifier(new SdJwtVerificationOptions
         {
             ExpectedAudiences = audiences,
+            ExpectedKeyBindingAudience = expectedAudience,
             RequireKeyBinding = true,
             ExpectedNonce = expectedNonce,
             ExpectedKeyType = VerificationKeyType.Symmetric

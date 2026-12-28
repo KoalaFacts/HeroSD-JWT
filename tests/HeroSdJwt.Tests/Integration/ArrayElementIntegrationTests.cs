@@ -129,9 +129,9 @@ public class ArrayElementIntegrationTests
             ["sub"] = "user789",
             ["education"] = new[]
             {
-                new { institution = "MIT", year = 2010, degree = "BS" },
-                new { institution = "Stanford", year = 2012, degree = "MS" },
-                new { institution = "Berkeley", year = 2016, degree = "PhD" }
+                new Dictionary<string, object> { ["institution"] = "MIT", ["year"] = 2010, ["degree"] = "BS" },
+                new Dictionary<string, object> { ["institution"] = "Stanford", ["year"] = 2012, ["degree"] = "MS" },
+                new Dictionary<string, object> { ["institution"] = "Berkeley", ["year"] = 2016, ["degree"] = "PhD" }
             }
         };
 

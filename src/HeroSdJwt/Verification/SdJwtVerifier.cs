@@ -1204,30 +1204,15 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 byte[] holderPublicKey;
                 try
                 {
-                    // Parse JWK per RFC 7800 - support both legacy base64 format and proper JWK
-                    if (jwkElement.ValueKind == JsonValueKind.String)
-                    {
-                        // Legacy format: base64-encoded raw key (for backward compatibility)
-                        var jwkBase64 = jwkElement.GetString();
-                        if (string.IsNullOrWhiteSpace(jwkBase64))
-                        {
-                            errors.Add(ErrorCode.InvalidInput);
-                            errorDetails.Add("Invalid cnf claim: jwk is empty");
-                            return new VerificationResult(errors, string.Join("; ", errorDetails));
-                        }
-                        holderPublicKey = Convert.FromBase64String(jwkBase64);
-                    }
-                    else if (jwkElement.ValueKind == JsonValueKind.Object)
-                    {
-                        // RFC 7800 format: proper JWK with kty, crv, x, y
-                        holderPublicKey = _ecPublicKeyConverter.FromJwk(jwkElement);
-                    }
-                    else
+                    // RFC 7800: cnf.jwk must be a JSON object (no legacy Base64 string format).
+                    if (jwkElement.ValueKind != JsonValueKind.Object)
                     {
                         errors.Add(ErrorCode.InvalidInput);
-                        errorDetails.Add("Invalid cnf claim: jwk must be a string or object");
+                        errorDetails.Add("Invalid cnf claim: jwk must be a JSON object per RFC 7800");
                         return new VerificationResult(errors, string.Join("; ", errorDetails));
                     }
+
+                    holderPublicKey = _ecPublicKeyConverter.FromJwk(jwkElement);
 
                     // Validate the public key format and curve
 #if NETSTANDARD
@@ -1328,33 +1313,34 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                     return new VerificationResult(errors, string.Join("; ", errorDetails));
                 }
 
-                // Only derive issuer/verifier audience intersections when
-                // a holder-signed proof actually exists. Ordinary presentations
-                // must not rebuild expected-audience sets for unused KB policy.
-                IReadOnlyList<string> keyBindingAudiences = _options.ExpectedKeyBindingAudience is null || string.IsNullOrWhiteSpace(_options.ExpectedKeyBindingAudience)
-                    ? GetMatchingAudiences(expectedAudiences, ExtractAudiences(payload))
-                    : [_options.ExpectedKeyBindingAudience];
-
                 // Application-provided holder-proof validators may consult KMS
                 // or policy services. Fail closed without exposing diagnostics.
                 bool keyBindingValid;
-                try
-                {
-                    keyBindingValid = _keyBindingValidator.ValidateKeyBinding(
-                        keyBindingJwt,
-                        holderPublicKey,
-                        sdJwtHash,
-                        keyBindingAudiences,
-                        _options.ExpectedNonce);
-                }
-                catch (OperationCanceledException)
-                {
-                    // Preserve caller and provider cancellation in throwing APIs.
-                    throw;
-                }
-                catch (Exception)
+                if (_options.ExpectedKeyBindingAudience is not { } kbAudience ||
+                    string.IsNullOrWhiteSpace(kbAudience))
                 {
                     keyBindingValid = false;
+                }
+                else
+                {
+                    try
+                    {
+                        keyBindingValid = _keyBindingValidator.ValidateKeyBinding(
+                            keyBindingJwt,
+                            holderPublicKey,
+                            sdJwtHash,
+                            [kbAudience],
+                            _options.ExpectedNonce);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Preserve caller and provider cancellation in throwing APIs.
+                        throw;
+                    }
+                    catch (Exception)
+                    {
+                        keyBindingValid = false;
+                    }
                 }
 
                 if (!keyBindingValid)
@@ -1934,49 +1920,6 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         return [];
     }
 
-    private static IReadOnlyList<string> GetMatchingAudiences(
-        IReadOnlyCollection<string> expectedAudiences,
-        IReadOnlyList<string> actualAudiences)
-    {
-        if (expectedAudiences.Count == 0 || actualAudiences.Count == 0)
-        {
-            return [];
-        }
-
-        // Most issuer JWTs contain one audience. Match it directly instead of
-        // rebuilding a potentially large expected-audience HashSet for each
-        // valid key-bound presentation. Keep ordinal matching on both paths.
-        if (actualAudiences.Count == 1)
-        {
-            var audience = actualAudiences[0];
-            foreach (var expected in expectedAudiences)
-            {
-                if (string.Equals(audience, expected, StringComparison.Ordinal))
-                {
-                    return [audience];
-                }
-            }
-
-            return [];
-        }
-
-        // For larger signed audience arrays, a lookup set avoids repeatedly
-        // scanning the application's expected-audience list. Preserve order
-        // and repeated matches from the signed JWT.
-        var expectedSet = new HashSet<string>(expectedAudiences, StringComparer.Ordinal);
-        var matches = new List<string>();
-
-        foreach (var audience in actualAudiences)
-        {
-            if (expectedSet.Contains(audience))
-            {
-                matches.Add(audience);
-            }
-        }
-
-        return matches;
-    }
-
     /// <summary>
     /// Scan at most the permitted number of presentation separators before
     /// allocating any component strings. Count-limited string.Split still
@@ -2035,7 +1978,6 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             alg.Equals("EdDSA", StringComparison.OrdinalIgnoreCase) ||
             alg.StartsWith("MLDSA", StringComparison.OrdinalIgnoreCase);
 
-        // If expected is Either, do nothing and let signature validator enforce alg support.
         if (expectedKeyType == VerificationKeyType.Asymmetric && isHmac)
         {
             throw new SdJwtException(

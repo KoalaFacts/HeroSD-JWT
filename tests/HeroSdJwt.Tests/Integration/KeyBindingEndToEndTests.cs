@@ -118,6 +118,7 @@ public class KeyBindingEndToEndTests
         {
             RequireKeyBinding = true,
             ExpectedAudience = audience,
+            ExpectedKeyBindingAudience = audience,
             ExpectedNonce = nonce,
             ExpectedKeyType = VerificationKeyType.Symmetric
         };
@@ -179,7 +180,8 @@ public class KeyBindingEndToEndTests
         var verificationOptions = new SdJwtVerificationOptions
         {
             RequireKeyBinding = true,
-            ExpectedAudience = "https://verifier.example.com",  // Expected audience
+            ExpectedAudience = "https://verifier.example.com",
+            ExpectedKeyBindingAudience = "https://verifier.example.com",  // Expected audience
             ExpectedNonce = "nonce123",
             ExpectedKeyType = VerificationKeyType.Symmetric
         };
@@ -239,6 +241,7 @@ public class KeyBindingEndToEndTests
         {
             RequireKeyBinding = true,
             ExpectedAudience = audience,
+            ExpectedKeyBindingAudience = audience,
             ExpectedNonce = "expected_nonce",  // Expected nonce
             ExpectedKeyType = VerificationKeyType.Symmetric
         };
@@ -304,6 +307,7 @@ public class KeyBindingEndToEndTests
         {
             RequireKeyBinding = true,
             ExpectedAudience = audience,
+            ExpectedKeyBindingAudience = audience,
             ExpectedNonce = nonce,
             ExpectedKeyType = VerificationKeyType.Symmetric
         };
@@ -347,6 +351,7 @@ public class KeyBindingEndToEndTests
         {
             RequireKeyBinding = true,  // Key binding required but not provided
             ExpectedAudience = "https://verifier.example.com",
+            ExpectedKeyBindingAudience = "https://verifier.example.com",
             ExpectedNonce = "nonce123",
             ExpectedKeyType = VerificationKeyType.Symmetric
         };
@@ -403,6 +408,7 @@ public class KeyBindingEndToEndTests
         {
             RequireKeyBinding = true,
             ExpectedAudience = "https://verifier.example.com",
+            ExpectedKeyBindingAudience = "https://verifier.example.com",
             ExpectedNonce = "nonce123",
             ExpectedKeyType = VerificationKeyType.Symmetric
         };

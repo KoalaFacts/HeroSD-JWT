@@ -64,7 +64,7 @@ public class AlgorithmSecurityTests
     public void VerifyPresentation_WithUnsupportedAlgorithm_ThrowsAlgorithmNotSupportedException()
     {
         // Arrange
-        var verifier = TestHelpers.CreateVerifier();
+        var verifier = TestHelpers.CreateVerifier(new SdJwtVerificationOptions { ExpectedKeyType = VerificationKeyType.Asymmetric });
 
         // Create a JWT with an unsupported algorithm (e.g., "RS384")
         // Header: {"alg":"RS384","typ":"JWT"}
@@ -108,7 +108,7 @@ public class AlgorithmSecurityTests
     public void VerifyPresentation_RejectsAlgorithmSwitching()
     {
         // Arrange
-        var verifier = TestHelpers.CreateVerifier();
+        var verifier = TestHelpers.CreateVerifier(new SdJwtVerificationOptions { ExpectedKeyType = VerificationKeyType.Asymmetric });
 
         // This test validates that the verifier doesn't accept a JWT
         // signed with one algorithm but claiming another in the header

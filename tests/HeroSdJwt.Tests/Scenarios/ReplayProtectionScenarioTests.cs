@@ -521,7 +521,7 @@ public class ReplayProtectionScenarioTests : IDisposable
         JtiValidator? jtiValidator,
         SdJwtVerificationOptions? options = null)
     {
-        options ??= new SdJwtVerificationOptions { ExpectedKeyType = VerificationKeyType.Either };
+        options ??= new SdJwtVerificationOptions { ExpectedKeyType = VerificationKeyType.Symmetric };
         return new SdJwtVerifier(
             options,
             new EcPublicKeyConverter(),

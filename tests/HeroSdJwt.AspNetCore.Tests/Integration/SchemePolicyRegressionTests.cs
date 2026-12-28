@@ -29,6 +29,7 @@ public class SchemePolicyRegressionTests
             {
                 ExpectedIssuer = policy == "issuer" ? "other-issuer" : "issuer",
                 ExpectedAudience = policy == "audience" ? "other-api" : "api",
+                ExpectedKeyBindingAudience = policy == "binding" ? "api" : null,
                 ExpectedNonce = "nonce",
                 RequireKeyBinding = policy == "binding"
             };
@@ -80,6 +81,7 @@ public class SchemePolicyRegressionTests
             {
                 ExpectedIssuer = "custom-issuer",
                 ExpectedAudience = "api",
+                ExpectedKeyBindingAudience = requireKeyBinding ? "api" : null,
                 ExpectedNonce = "nonce",
                 RequireKeyBinding = requireKeyBinding
             };

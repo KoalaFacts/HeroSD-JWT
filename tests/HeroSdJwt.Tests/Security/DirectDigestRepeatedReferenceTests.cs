@@ -12,22 +12,17 @@ namespace HeroSdJwt.Tests.Security;
 /// </summary>
 public sealed class DirectDigestRepeatedReferenceTests
 {
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Should_RejectRepeatedExpectedDigest_WhenValidDisclosureIsPresent(bool paddedAlias)
+    [Fact]
+    public void Should_RejectRepeatedExpectedDigest_WhenValidDisclosureIsPresent()
     {
         var disclosure = Base64UrlEncoder.Encode("""["salt","email","alice@example.test"]""");
         var digest = new Digest(
             new DigestCalculator().ComputeDigest(disclosure, HashAlgorithm.Sha256),
             HashAlgorithm.Sha256);
-        var repeated = paddedAlias
-            ? new Digest(digest.Value + "=", HashAlgorithm.Sha256)
-            : digest;
 
         Assert.False(new DigestValidator().ValidateAllDigests(
             [disclosure],
-            [digest, repeated],
+            [digest, digest],
             HashAlgorithm.Sha256));
     }
 
@@ -49,11 +44,21 @@ public sealed class DirectDigestRepeatedReferenceTests
             calculator.ComputeDigest($"other-decoy-{i}", HashAlgorithm.Sha256),
             HashAlgorithm.Sha256)));
         expected.Add(decoy);
-        expected.Add(new Digest(decoy.Value + "=", HashAlgorithm.Sha256));
+        expected.Add(decoy);
 
         Assert.False(new DigestValidator(calculator).ValidateAllDigests(
             disclosures,
             expected,
             HashAlgorithm.Sha256));
+    }
+
+    [Fact]
+    public void Should_RejectPaddedDigestAlias_AsNonCanonical()
+    {
+        var disclosure = Base64UrlEncoder.Encode("""["salt","email","alice@example.test"]""");
+        var canonical = new DigestCalculator().ComputeDigest(disclosure, HashAlgorithm.Sha256);
+        var padded = new Digest(canonical + "=", HashAlgorithm.Sha256);
+
+        Assert.False(new DigestValidator().ValidateDigest(disclosure, padded, HashAlgorithm.Sha256));
     }
 }

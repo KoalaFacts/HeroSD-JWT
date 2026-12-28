@@ -30,7 +30,7 @@ public sealed class Ed25519SpkiInteroperabilityTests
             .SignWithEd25519(privateKey)
             .Build();
 
-        var result = TestHelpers.CreateVerifier().TryVerifyPresentation(
+        var result = TestHelpers.CreateVerifier(new SdJwtVerificationOptions { ExpectedKeyType = VerificationKeyType.Asymmetric }).TryVerifyPresentation(
             sdJwt.ToCombinedFormat(), spki);
         Assert.True(result.IsValid, result.ErrorDetails);
     }

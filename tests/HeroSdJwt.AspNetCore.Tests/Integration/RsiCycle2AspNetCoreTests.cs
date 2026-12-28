@@ -26,7 +26,7 @@ public class RsiCycle2AspNetCoreTests
             .WithClaim("sub", "user-42")
             .WithClaim("roles", new[] { "viewer", "admin", "auditor" })
             .WithClaim("flags", new[] { true, false })
-            .WithClaim("profile", new { name = "Alice", secret = "hidden" })
+            .WithClaim("profile", new Dictionary<string, object> { ["name"] = "Alice", ["secret"] = "hidden" })
             .MakeSelective("roles[1]", "roles[2]", "profile.secret")
             .SignWithHmac(_hmacKey)
             .Build();

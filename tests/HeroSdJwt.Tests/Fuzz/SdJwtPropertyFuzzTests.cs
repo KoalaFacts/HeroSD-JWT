@@ -26,7 +26,7 @@ public class SdJwtPropertyFuzzTests
     private static readonly KeyPair _holderKeyPair = KeyGenerator.Instance.GenerateEcdsaKeyPair();
 
     [Fact]
-    public void Digest_PaddedUnpaddedEquivalence_AndSingleBitAvalanche()
+    public void Digest_RejectsPaddedAliases_AndPreservesSingleBitAvalanche()
     {
         var gen = Gen.Byte.Array[1, 128].SelectMany(
             bytes => Gen.Int[0, (bytes.Length * 8) - 1].Select(bit => (bytes, bit)));
@@ -38,11 +38,16 @@ public class SdJwtPropertyFuzzTests
             var padded = Convert.ToBase64String(bytes).Replace('+', '-').Replace('/', '_');
 
             var d1 = new Digest(unpadded, HashAlgorithm.Sha256);
-            var d2 = new Digest(padded, HashAlgorithm.Sha256);
+            var dCopy = new Digest(unpadded, HashAlgorithm.Sha256);
+            Assert.True(d1.Equals(dCopy));
+            Assert.Equal(d1.GetHashCode(), dCopy.GetHashCode());
 
-            Assert.True(d1.Equals(d2));
-            Assert.True(d2.Equals(d1));
-            Assert.Equal(d1.GetHashCode(), d2.GetHashCode());
+            if (padded != unpadded)
+            {
+                var dPadded = new Digest(padded, HashAlgorithm.Sha256);
+                Assert.False(d1.Equals(dPadded));
+                Assert.False(dPadded.Equals(d1));
+            }
 
             var flipped = (byte[])bytes.Clone();
             flipped[bitIndex / 8] ^= (byte)(1 << (bitIndex % 8));

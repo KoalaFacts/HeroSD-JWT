@@ -28,7 +28,7 @@ public class ObjectReconstructionContractTests
         var signingKey = GenerateSecureTestKey();
         var sdJwt = SdJwtIssuerBuilder.Create()
             .WithClaim("sub", "test-user")
-            .WithClaim("address", new { street = "123 Main St", city = "Boston", state = "MA" })
+            .WithClaim("address", new Dictionary<string, object> { ["street"] = "123 Main St", ["city"] = "Boston", ["state"] = "MA" })
             .MakeSelective("address.street", "address.city")
             .SignWithHmac(signingKey)
             .WithHashAlgorithm(HashAlgorithm.Sha256)
@@ -59,10 +59,10 @@ public class ObjectReconstructionContractTests
         var signingKey = GenerateSecureTestKey();
         var sdJwt = SdJwtIssuerBuilder.Create()
             .WithClaim("sub", "test-user")
-            .WithClaim("address", new
+            .WithClaim("address", new Dictionary<string, object>
             {
-                street = "123 Main St",
-                geo = new { lat = 42.3601, lon = -71.0589 }
+                ["street"] = "123 Main St",
+                ["geo"] = new Dictionary<string, object> { ["lat"] = 42.3601, ["lon"] = -71.0589 }
             })
             .MakeSelective("address.street", "address.geo.lat", "address.geo.lon")
             .SignWithHmac(signingKey)
@@ -98,12 +98,12 @@ public class ObjectReconstructionContractTests
         var signingKey = GenerateSecureTestKey();
         var sdJwt = SdJwtIssuerBuilder.Create()
             .WithClaim("sub", "test-user")
-            .WithClaim("profile", new
+            .WithClaim("profile", new Dictionary<string, object>
             {
-                name = "Alice",
-                age = 30,
-                verified = true,
-                score = 95.5
+                ["name"] = "Alice",
+                ["age"] = 30,
+                ["verified"] = true,
+                ["score"] = 95.5
             })
             .MakeSelective("profile.name", "profile.age", "profile.verified", "profile.score")
             .SignWithHmac(signingKey)
@@ -143,7 +143,7 @@ public class ObjectReconstructionContractTests
         var signingKey = GenerateSecureTestKey();
         var sdJwt = SdJwtIssuerBuilder.Create()
             .WithClaim("sub", "test-user")
-            .WithClaim("address", new { street = "Main St" })
+            .WithClaim("address", new Dictionary<string, object> { ["street"] = "Main St" })
             .MakeSelective("address.street")
             .SignWithHmac(signingKey)
             .WithHashAlgorithm(HashAlgorithm.Sha256)
@@ -198,8 +198,8 @@ public class ObjectReconstructionContractTests
         var signingKey = GenerateSecureTestKey();
         var sdJwt = SdJwtIssuerBuilder.Create()
             .WithClaim("sub", "test-user")
-            .WithClaim("address", new { street = "Main St", city = "Boston" })
-            .WithClaim("contact", new { email = "test@example.com", phone = "555-0100" })
+            .WithClaim("address", new Dictionary<string, object> { ["street"] = "Main St", ["city"] = "Boston" })
+            .WithClaim("contact", new Dictionary<string, object> { ["email"] = "test@example.com", ["phone"] = "555-0100" })
             .MakeSelective("address.street", "address.city", "contact.email")
             .SignWithHmac(signingKey)
             .WithHashAlgorithm(HashAlgorithm.Sha256)
@@ -232,7 +232,7 @@ public class ObjectReconstructionContractTests
             .WithClaim("sub", "test-user")
             .WithClaim("email", "alice@example.com")
             .WithClaim("name", "Alice")
-            .WithClaim("address", new { street = "Main St" })
+            .WithClaim("address", new Dictionary<string, object> { ["street"] = "Main St" })
             .MakeSelective("email", "name", "address.street")
             .SignWithHmac(signingKey)
             .WithHashAlgorithm(HashAlgorithm.Sha256)
@@ -286,13 +286,13 @@ public class ObjectReconstructionContractTests
         var signingKey = GenerateSecureTestKey();
         var sdJwt = SdJwtIssuerBuilder.Create()
             .WithClaim("sub", "alice@example.com")
-            .WithClaim("address", new
+            .WithClaim("address", new Dictionary<string, object>
             {
-                street = "123 Main Street",
-                city = "Boston",
-                state = "MA",
-                zip = "02101",
-                geo = new { lat = 42.3601, lon = -71.0589 }
+                ["street"] = "123 Main Street",
+                ["city"] = "Boston",
+                ["state"] = "MA",
+                ["zip"] = "02101",
+                ["geo"] = new Dictionary<string, object> { ["lat"] = 42.3601, ["lon"] = -71.0589 }
             })
             .MakeSelective("address.street", "address.city", "address.geo.lat", "address.geo.lon")
             .SignWithHmac(signingKey)

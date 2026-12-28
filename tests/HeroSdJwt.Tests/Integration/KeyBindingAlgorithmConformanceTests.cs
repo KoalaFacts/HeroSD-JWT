@@ -57,6 +57,7 @@ public class KeyBindingAlgorithmConformanceTests
         {
             RequireKeyBinding = true,
             ExpectedAudience = AUDIENCE,
+            ExpectedKeyBindingAudience = AUDIENCE,
             ExpectedNonce = NONCE,
             ExpectedKeyType = VerificationKeyType.Symmetric
         });

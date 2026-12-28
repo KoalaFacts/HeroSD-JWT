@@ -31,7 +31,7 @@ public class NestedSelectivePathAdmissionTests
     {
         var claims = new Dictionary<string, object>
         {
-            ["profile"] = new { email = "alice@example.com" }
+            ["profile"] = new Dictionary<string, object> { ["email"] = "alice@example.com" }
         };
 
         var exception = Assert.Throws<ArgumentException>(() =>
@@ -45,7 +45,7 @@ public class NestedSelectivePathAdmissionTests
     {
         var claims = new Dictionary<string, object>
         {
-            ["profile"] = new { contact = "private contact string" }
+            ["profile"] = new Dictionary<string, object> { ["contact"] = "private contact string" }
         };
 
         var exception = Assert.Throws<ArgumentException>(() =>
@@ -59,7 +59,7 @@ public class NestedSelectivePathAdmissionTests
     {
         var claims = new Dictionary<string, object>
         {
-            ["profile"] = new { contact = (object?)null }
+            ["profile"] = new Dictionary<string, object?> { ["contact"] = null }
         };
 
         var exception = Assert.Throws<ArgumentException>(() =>
@@ -73,7 +73,7 @@ public class NestedSelectivePathAdmissionTests
     {
         var claims = new Dictionary<string, object>
         {
-            ["profile"] = new { contact = new[] { "alice@example.com" } }
+            ["profile"] = new Dictionary<string, object> { ["contact"] = new[] { "alice@example.com" } }
         };
 
         var exception = Assert.Throws<ArgumentException>(() =>
@@ -87,7 +87,7 @@ public class NestedSelectivePathAdmissionTests
     {
         var claims = new Dictionary<string, object>
         {
-            ["profile"] = new { contact = new { phone = "secret" } }
+            ["profile"] = new Dictionary<string, object> { ["contact"] = new Dictionary<string, object> { ["phone"] = "secret" } }
         };
 
         var exception = Assert.Throws<ArgumentException>(() =>
@@ -101,7 +101,7 @@ public class NestedSelectivePathAdmissionTests
     {
         var claims = new Dictionary<string, object>
         {
-            ["profile"] = new { email = "alice@example.com" }
+            ["profile"] = new Dictionary<string, object> { ["email"] = "alice@example.com" }
         };
 
         var exception = Assert.Throws<ArgumentException>(() =>
@@ -119,7 +119,7 @@ public class NestedSelectivePathAdmissionTests
     {
         var claims = new Dictionary<string, object>
         {
-            ["profile"] = new { contact = new { email = "alice@example.com", phone = "secret" } }
+            ["profile"] = new Dictionary<string, object> { ["contact"] = new Dictionary<string, object> { ["email"] = "alice@example.com", ["phone"] = "secret" } }
         };
 
         var sdJwt = _issuer.CreateSdJwt(

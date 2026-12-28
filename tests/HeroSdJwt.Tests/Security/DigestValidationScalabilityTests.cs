@@ -45,7 +45,7 @@ public class DigestValidationScalabilityTests
     }
 
     [Fact]
-    public void Should_PreservePaddedDigestAliases_WhenUsingLargeExpectedSet()
+    public void Should_RejectPaddedDigestAliases_WhenUsingLargeExpectedSet()
     {
         const int disclosureCount = 8;
         var calculator = new DigestCalculator();
@@ -62,7 +62,7 @@ public class DigestValidationScalabilityTests
                 HashAlgorithm.Sha256)))
             .ToArray();
 
-        Assert.True(new DigestValidator(calculator).ValidateAllDigests(
+        Assert.False(new DigestValidator(calculator).ValidateAllDigests(
             disclosures, expected, HashAlgorithm.Sha256));
     }
 }

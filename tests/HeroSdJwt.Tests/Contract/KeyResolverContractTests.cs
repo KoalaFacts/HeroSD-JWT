@@ -347,7 +347,12 @@ public class KeyResolverContractTests
         }
 
         // Act
-        var verifier = TestHelpers.CreateVerifier();
+        var verifier = TestHelpers.CreateVerifier(new HeroSdJwt.Verification.SdJwtVerificationOptions
+        {
+            ExpectedKeyType = algorithmName == "HS256"
+                ? VerificationKeyType.Symmetric
+                : VerificationKeyType.Asymmetric
+        });
         var result = verifier.VerifyPresentation(sdJwt.ToPresentation(), resolver);
 
         // Assert

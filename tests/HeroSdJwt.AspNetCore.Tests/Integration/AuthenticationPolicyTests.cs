@@ -34,6 +34,7 @@ public sealed class AuthenticationPolicyTests : IDisposable
         {
             ExpectedIssuer = ISSUER,
             ExpectedAudiences = [AUDIENCE, "https://second-api.example"],
+            ExpectedKeyBindingAudience = requireKeyBinding ? AUDIENCE : null,
             RequireKeyBinding = requireKeyBinding,
             ExpectedNonce = requireKeyBinding ? NONCE : null
         });
@@ -112,6 +113,7 @@ public sealed class AuthenticationPolicyTests : IDisposable
         using var provider = BuildProvider(new SdJwtVerificationOptions
         {
             ExpectedAudience = AUDIENCE,
+            ExpectedKeyBindingAudience = AUDIENCE,
             ExpectedNonce = NONCE,
             RequireKeyBinding = true
         });

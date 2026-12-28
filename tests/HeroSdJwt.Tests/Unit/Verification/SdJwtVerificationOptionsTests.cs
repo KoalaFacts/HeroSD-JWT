@@ -138,6 +138,7 @@ public class SdJwtVerificationOptionsTests
         {
             RequireKeyBinding = true,
             ExpectedAudience = "https://verifier.example.com",
+            ExpectedKeyBindingAudience = "https://verifier.example.com",
             ExpectedNonce = "nonce-required"
         };
 
@@ -386,6 +387,7 @@ public class SdJwtVerificationOptionsTests
             RequireKeyBinding = true,
             ExpectedIssuer = "https://issuer.example.com",
             ExpectedAudience = "https://verifier.example.com",
+            ExpectedKeyBindingAudience = "https://verifier.example.com",
             ExpectedHashAlgorithm = HashAlgorithm.Sha256,
             ExpectedNonce = "test-nonce"
         };
@@ -408,6 +410,7 @@ public class SdJwtVerificationOptionsTests
         {
             RequireKeyBinding = true,
             ExpectedAudience = "https://verifier.example.com",
+            ExpectedKeyBindingAudience = "https://verifier.example.com",
             ExpectedNonce = "required-nonce"
         };
 
@@ -429,6 +432,7 @@ public class SdJwtVerificationOptionsTests
                 "https://verifier.example.com",
                 "https://backup-verifier.example.com"
             ],
+            ExpectedKeyBindingAudience = "https://verifier.example.com",
             ExpectedNonce = "required-nonce"
         };
 
@@ -476,6 +480,7 @@ public class SdJwtVerificationOptionsTests
             ClockSkew = TimeSpan.FromMinutes(3),
             RequireKeyBinding = true,
             ExpectedAudience = "https://verifier.example.com",
+            ExpectedKeyBindingAudience = "https://verifier.example.com",
             ExpectedNonce = "nonce-123"
         };
 

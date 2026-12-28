@@ -94,7 +94,7 @@ public class ObjectReconstructionTests
         var signingKey = GenerateSecureTestKey();
         var builder = SdJwtIssuerBuilder.Create()
             .WithClaim("sub", "test")
-            .WithClaim("address", new { street = "Main St", city = "Boston" })
+            .WithClaim("address", new Dictionary<string, object> { ["street"] = "Main St", ["city"] = "Boston" })
             .MakeSelective("address.street")
             .MakeSelective("address.city")
             .SignWithHmac(signingKey)
@@ -126,12 +126,12 @@ public class ObjectReconstructionTests
         var signingKey = GenerateSecureTestKey();
         var builder = SdJwtIssuerBuilder.Create()
             .WithClaim("sub", "test")
-            .WithClaim("person", new
+            .WithClaim("person", new Dictionary<string, object>
             {
-                name = "Alice",
-                age = 30,
-                email = "alice@example.com",
-                city = "Boston"
+                ["name"] = "Alice",
+                ["age"] = 30,
+                ["email"] = "alice@example.com",
+                ["city"] = "Boston"
             })
             .MakeSelective("person.city")
             .MakeSelective("person.name")

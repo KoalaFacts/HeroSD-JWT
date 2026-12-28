@@ -1,5 +1,6 @@
 using HeroSdJwt.Cryptography;
 using HeroSdJwt.Primitives;
+using HeroSdJwt.Verification;
 using System.Security.Cryptography;
 
 namespace HeroSdJwt.Tests.Unit;
@@ -188,10 +189,9 @@ public class KeyGeneratorTests
         Assert.NotEmpty(privateKey);
         Assert.NotEmpty(publicKey);
 
-        // Verify key sizes are correct for Ed25519
-        // Private key is expanded (64 bytes), public key is raw (32 bytes)
-        Assert.Equal(64, privateKey.Length);  // Expanded private key
-        Assert.Equal(32, publicKey.Length);   // Raw public key
+        // Verify key sizes are correct for Ed25519 (RFC 8032 32-byte seed, 32-byte raw public key)
+        Assert.Equal(32, privateKey.Length);
+        Assert.Equal(32, publicKey.Length);
     }
 
     [Fact]
@@ -213,7 +213,7 @@ public class KeyGeneratorTests
             SignatureAlgorithm.EdDSA);
 
         // Verify the signature
-        var verifier = TestHelpers.CreateVerifier();
+        var verifier = TestHelpers.CreateVerifier(new SdJwtVerificationOptions { ExpectedKeyType = VerificationKeyType.Asymmetric });
         var result = verifier.VerifyPresentation(sdJwt.ToCombinedFormat(), publicKey);
 
         // Assert

@@ -19,16 +19,30 @@ public class SdJwtVerificationOptionsKeyBindingTests
         };
 
         var ex = Assert.Throws<ArgumentException>(options.Validate);
-        Assert.Equal("ExpectedAudiences", ex.ParamName);
+        Assert.Equal("ExpectedKeyBindingAudience", ex.ParamName);
     }
 
     [Fact]
-    public void Validate_RequireKeyBinding_WithAudienceButNoNonce_Throws()
+    public void Validate_RequireKeyBinding_WithOnlyIssuerAudience_Throws()
     {
         var options = new SdJwtVerificationOptions
         {
             RequireKeyBinding = true,
-            ExpectedAudience = "https://verifier.example.com"
+            ExpectedAudience = "https://issuer-aud.example.com",
+            ExpectedNonce = "nonce-123"
+        };
+
+        var ex = Assert.Throws<ArgumentException>(options.Validate);
+        Assert.Equal("ExpectedKeyBindingAudience", ex.ParamName);
+    }
+
+    [Fact]
+    public void Validate_RequireKeyBinding_WithKeyBindingAudienceButNoNonce_Throws()
+    {
+        var options = new SdJwtVerificationOptions
+        {
+            RequireKeyBinding = true,
+            ExpectedKeyBindingAudience = "https://verifier.example.com"
         };
 
         var ex = Assert.Throws<ArgumentException>(options.Validate);
@@ -36,25 +50,12 @@ public class SdJwtVerificationOptionsKeyBindingTests
     }
 
     [Fact]
-    public void Validate_RequireKeyBinding_WithAudienceAndNonce_DoesNotThrow()
+    public void Validate_RequireKeyBinding_WithKeyBindingAudienceAndNonce_DoesNotThrow()
     {
         var options = new SdJwtVerificationOptions
         {
             RequireKeyBinding = true,
-            ExpectedAudience = "https://verifier.example.com",
-            ExpectedNonce = "nonce-123"
-        };
-
-        Assert.Null(Record.Exception(options.Validate));
-    }
-
-    [Fact]
-    public void Validate_RequireKeyBinding_WithExpectedAudiencesList_DoesNotThrow()
-    {
-        var options = new SdJwtVerificationOptions
-        {
-            RequireKeyBinding = true,
-            ExpectedAudiences = ["https://verifier.example.com"],
+            ExpectedKeyBindingAudience = "https://verifier.example.com",
             ExpectedNonce = "nonce-123"
         };
 

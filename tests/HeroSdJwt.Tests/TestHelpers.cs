@@ -19,7 +19,7 @@ internal static class TestHelpers
     public static SdJwtVerifier CreateVerifier(SdJwtVerificationOptions? options = null)
     {
         return new SdJwtVerifier(
-            options ?? new SdJwtVerificationOptions { ExpectedKeyType = VerificationKeyType.Either },
+            options ?? new SdJwtVerificationOptions { ExpectedKeyType = VerificationKeyType.Symmetric },
             new EcPublicKeyConverter(),
             new SignatureValidator(),
             new DigestValidator(),
@@ -35,7 +35,7 @@ internal static class TestHelpers
         IRevocationStore? revocationStore = null)
     {
         return new SdJwtVerifier(
-            options ?? new SdJwtVerificationOptions { ExpectedKeyType = VerificationKeyType.Either },
+            options ?? new SdJwtVerificationOptions { ExpectedKeyType = VerificationKeyType.Symmetric },
             new EcPublicKeyConverter(),
             new SignatureValidator(),
             new DigestValidator(),
