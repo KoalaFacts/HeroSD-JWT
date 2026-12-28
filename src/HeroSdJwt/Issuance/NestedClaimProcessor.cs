@@ -39,10 +39,19 @@ internal class NestedClaimProcessor(IDisclosureGenerator disclosureGenerator, ID
 
         var modifiedClaims = new Dictionary<string, object>(claims);
 
-        // Group nested paths by base name
-        var groupedByBase = nestedClaimPaths
-            .GroupBy(p => p.BaseName)
-            .ToDictionary(g => g.Key, g => g.ToList());
+        // Group nested paths by base name without LINQ allocations.
+        var groupedByBase = new Dictionary<string, List<ClaimPath>>(StringComparer.Ordinal);
+        for (var i = 0; i < nestedClaimPaths.Count; i++)
+        {
+            var path = nestedClaimPaths[i];
+            if (!groupedByBase.TryGetValue(path.BaseName, out var list))
+            {
+                list = [];
+                groupedByBase[path.BaseName] = list;
+            }
+
+            list.Add(path);
+        }
 
         foreach (var (baseName, paths) in groupedByBase)
         {
@@ -159,26 +168,28 @@ internal class NestedClaimProcessor(IDisclosureGenerator disclosureGenerator, ID
         {
             if (pathsByProperty.TryGetValue(propertyName, out var pathsForThisProperty))
             {
-                // This property has selective disclosure requirements
+                // This property has selective disclosure requirements.
                 // Check if there are deeper nested paths (e.g., "address.geo.lat" has depth > 2)
-                var deeperPaths = pathsForThisProperty
-                    .Where(p => p.PathComponents.Length > 2)
-                    .ToList();
+                // without LINQ Where/Select/Skip/ToArray allocations.
+                List<ClaimPath>? shiftedPaths = null;
+                if (propertyValue.ValueKind == JsonValueKind.Object)
+                {
+                    for (var i = 0; i < pathsForThisProperty.Count; i++)
+                    {
+                        var path = pathsForThisProperty[i];
+                        if (path.PathComponents.Length > 2 && path.NestedPath is not null)
+                        {
+                            shiftedPaths ??= [];
+                            shiftedPaths.Add(ClaimPath.Parse(path.NestedPath));
+                        }
+                    }
+                }
 
                 JsonDocument? ownedDisclosureDoc = null;
                 JsonElement valueToDisclose;
 
-                if (deeperPaths.Any() && propertyValue.ValueKind == JsonValueKind.Object)
+                if (shiftedPaths is not null)
                 {
-                    // Need to recursively process this object for deeper nesting
-                    // Create new paths with first component removed (e.g., "address.geo.lat" -> "geo.lat")
-                    var shiftedPaths = deeperPaths.Select(p =>
-                    {
-                        var newComponents = p.PathComponents.Skip(1).ToArray();
-                        var newOriginalSpec = string.Join(".", newComponents);
-                        return ClaimPath.Parse(newOriginalSpec);
-                    }).ToList();
-
                     // Recursively build the nested object (increment depth)
                     var nestedObject = BuildObjectWithSelectiveDisclosure(
                         propertyValue,

@@ -150,19 +150,27 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
                 return false;
             }
 
-            // Decode and validate header directly from pooled, validated UTF-8 bytes
-            using var headerLease = Base64UrlEncoder.DecodeUtf8Pooled(headerSpan);
-            using var headerDocument = JsonDocument.Parse(headerLease.Memory);
-            var header = headerDocument.RootElement;
+            // Decode and validate header directly via zero-allocation Utf8JsonReader.
+            const int StackHeaderLimit = 512;
+            Span<byte> headerScratch = stackalloc byte[StackHeaderLimit];
+            JoseHeaderReader.ParsedJoseHeader header;
+            bool headerParsed;
+            if (Base64UrlEncoder.TryDecodeUtf8Bytes(headerSpan, headerScratch, out var headerLen))
+            {
+                headerParsed = JoseHeaderReader.TryParse(headerScratch[..headerLen], extractKeyId: false, out header);
+            }
+            else
+            {
+                using var headerLease = Base64UrlEncoder.DecodeUtf8Pooled(headerSpan);
+                headerParsed = JoseHeaderReader.TryParse(headerLease.Span, extractKeyId: false, out header);
+            }
 
             // Validate protected JOSE string types and Unicode before reading
-            // alg/typ. GetString throws for a signed lone surrogate.
-            // Only ES256 key-binding JWTs with typ=kb+jwt are supported.
-            if (JoseHeaderGuard.HasInvalidOrUnsupportedParameters(header) ||
-                !header.TryGetProperty("alg", out var algElement) ||
-                algElement.GetString() != "ES256" ||
-                !header.TryGetProperty("typ", out var typElement) ||
-                typElement.GetString() != "kb+jwt")
+            // alg/typ. Only ES256 key-binding JWTs with typ=kb+jwt are supported.
+            if (!headerParsed ||
+                header.HasInvalidOrUnsupportedParameters ||
+                header.Algorithm != "ES256" ||
+                !header.IsExactKeyBindingJwtType)
             {
                 return false;
             }

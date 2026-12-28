@@ -15,10 +15,19 @@ using HashAlgorithm = HeroSdJwt.Primitives.HashAlgorithm;
 namespace HeroSdJwt.Tests.Security;
 
 /// <summary>
+/// Serializes allocation-sensitive tests away from <see cref="EventListener"/>
+/// subscribers of <c>System.Buffers.ArrayPoolEventSource</c>, because enabling that EventSource
+/// allocates event payload objects on every <c>ArrayPool.Rent/Return</c> across the process.
+/// </summary>
+[CollectionDefinition("AllocationAndPoolEvents", DisableParallelization = true)]
+public sealed class AllocationAndPoolEventsCollection;
+
+/// <summary>
 /// Regression tests verifying zero heap allocations on standard digest
 /// equality/hashing hot paths, canonical span decoding in
 /// <see cref="Base64UrlEncoder"/>, and single-pass JWT verification paths.
 /// </summary>
+[Collection("AllocationAndPoolEvents")]
 public class HotPathAllocationTests
 {
     [Theory]
@@ -142,35 +151,173 @@ public class HotPathAllocationTests
         var missingEx = Assert.Throws<SdJwtException>(() => validator.VerifyJwtSignature(jwt, _ => null));
         Assert.Equal(ErrorCode.KeyIdNotFound, missingEx.ErrorCode);
 
-        // Single-pass resolver path must stay tightly bounded (no JWT Split array or duplicate header parse).
+        // Single-pass resolver path must stay tightly bounded (only the resolved kid string).
+        KeyResolver resolverDelegate = Resolver;
         for (var i = 0; i < 8; i++)
         {
-            _ = validator.VerifyJwtSignature(jwt, Resolver);
+            _ = validator.VerifyJwtSignature(jwt, resolverDelegate);
         }
 
         var before = GC.GetAllocatedBytesForCurrentThread();
+        var resolverAllValid = true;
         for (var i = 0; i < 32; i++)
         {
-            Assert.True(validator.VerifyJwtSignature(jwt, Resolver));
+            resolverAllValid &= validator.VerifyJwtSignature(jwt, resolverDelegate);
         }
 
         var perCallBytes = (GC.GetAllocatedBytesForCurrentThread() - before) / 32;
-        Assert.True(perCallBytes < 512, $"Expected single-pass HMAC resolver verify < 512 B/call, got {perCallBytes} B/call.");
+        Assert.True(resolverAllValid);
+        Assert.True(perCallBytes <= 64, $"Expected single-pass HMAC resolver verify <= 64 B/call, got {perCallBytes} B/call.");
 
-        // Direct-key HMAC verify should be even tighter with pooled header lease + interned alg matching.
+        // Direct-key HMAC verify should allocate 0 bytes with stack header + Utf8JsonReader.
         for (var i = 0; i < 8; i++)
         {
             _ = validator.VerifyJwtSignature(jwt, key);
         }
 
+        var directAllValid = true;
         var directBefore = GC.GetAllocatedBytesForCurrentThread();
         for (var i = 0; i < 32; i++)
+        {
+            directAllValid &= validator.VerifyJwtSignature(jwt, key);
+        }
+
+        var directAllocated = GC.GetAllocatedBytesForCurrentThread() - directBefore;
+        Assert.True(directAllValid);
+        Assert.Equal(0, directAllocated);
+    }
+
+    [Theory]
+    [InlineData(SignatureAlgorithm.HS256, 32)]
+    [InlineData(SignatureAlgorithm.HS384, 48)]
+    [InlineData(SignatureAlgorithm.HS512, 64)]
+    public void Should_AllocateZeroBytes_When_VerifyingDirectHmacJwt(SignatureAlgorithm algorithm, int keySizeBytes)
+    {
+        var key = RandomNumberGenerator.GetBytes(keySizeBytes);
+        var jwt = new JwtSigner().CreateJwt(
+            new Dictionary<string, object> { ["sub"] = "user-123" },
+            key,
+            algorithm);
+        var validator = new SignatureValidator();
+
+        for (var i = 0; i < 8; i++)
         {
             Assert.True(validator.VerifyJwtSignature(jwt, key));
         }
 
-        var directPerCallBytes = (GC.GetAllocatedBytesForCurrentThread() - directBefore) / 32;
-        Assert.True(directPerCallBytes < 512, $"Expected direct HMAC verify < 512 B/call, got {directPerCallBytes} B/call.");
+        var allValid = true;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 32; i++)
+        {
+            allValid &= validator.VerifyJwtSignature(jwt, key);
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.True(allValid);
+        Assert.Equal(0, allocated);
+    }
+
+    [Theory]
+    [InlineData(SignatureAlgorithm.HS256, 32, 32)]
+    [InlineData(SignatureAlgorithm.HS384, 48, 48)]
+    [InlineData(SignatureAlgorithm.HS512, 64, 64)]
+    public void Should_AllocateZeroBytes_When_SigningHmacViaTrySign(
+        SignatureAlgorithm algorithm,
+        int keySizeBytes,
+        int expectedSigBytes)
+    {
+        var key = RandomNumberGenerator.GetBytes(keySizeBytes);
+        ReadOnlySpan<byte> data = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjMifQ"u8;
+        Span<byte> sig = stackalloc byte[64];
+
+        for (var i = 0; i < 8; i++)
+        {
+            var ok = algorithm switch
+            {
+                SignatureAlgorithm.HS256 => CryptoBackend.TrySignHmacSha256(data, key, sig, out _),
+                SignatureAlgorithm.HS384 => CryptoBackend.TrySignHmacSha384(data, key, sig, out _),
+                _ => CryptoBackend.TrySignHmacSha512(data, key, sig, out _)
+            };
+            Assert.True(ok);
+        }
+
+        var allOk = true;
+        var writtenTotal = 0;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 32; i++)
+        {
+            int written;
+            allOk &= algorithm switch
+            {
+                SignatureAlgorithm.HS256 => CryptoBackend.TrySignHmacSha256(data, key, sig, out written),
+                SignatureAlgorithm.HS384 => CryptoBackend.TrySignHmacSha384(data, key, sig, out written),
+                _ => CryptoBackend.TrySignHmacSha512(data, key, sig, out written)
+            };
+            writtenTotal += written;
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.True(allOk);
+        Assert.Equal(32 * expectedSigBytes, writtenTotal);
+        Assert.Equal(0, allocated);
+    }
+
+    [Fact]
+    public void Should_RejectMalformedAndDuplicateEscapedJoseHeaders_InJoseHeaderReader()
+    {
+        // Valid header with interned algorithm and extracted kid.
+        Assert.True(JoseHeaderReader.TryParse(/*lang=json,strict*/ """{"alg":"ES256","typ":"kb+jwt","kid":"k1"}"""u8, extractKeyId: true, out var valid));
+        Assert.False(valid.HasInvalidOrUnsupportedParameters);
+        Assert.Equal("ES256", valid.Algorithm);
+        Assert.True(valid.IsKeyBindingJwtType);
+        Assert.Equal("k1", valid.KeyId);
+
+        // Duplicate plain keys, duplicate escaped alias, crit, escaped crit, b64,
+        // non-string registered parameters, and unpaired escaped surrogates.
+        string[] invalidHeaders =
+        [
+            /*lang=json,strict*/
+                                 """{"alg":"HS256","alg":"HS256"}""",
+            /*lang=json,strict*/
+            """{"alg":"HS256","\u0061lg":"HS256"}""",
+            /*lang=json,strict*/
+            """{"alg":"HS256","crit":["exp"]}""",
+            /*lang=json,strict*/
+            """{"alg":"HS256","\u0063rit":["exp"]}""",
+            /*lang=json,strict*/
+            """{"alg":"HS256","b64":false}""",
+            /*lang=json,strict*/
+            """{"alg":123}""",
+            /*lang=json,strict*/
+            """{"alg":"HS256","kid":42}""",
+            /*lang=json,strict*/
+            """{"alg":"HS256","typ":true}""",
+            /*lang=json,strict*/
+            """{"alg":"HS256","cty":[]}""",
+            /*lang=json,strict*/
+            """{"alg":"HS256","kid":"\uD800"}""",
+            /*lang=json,strict*/
+            """{"alg":"HS256","\uD800":"x"}""",
+            /*lang=json,strict*/
+            """{"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8,"i":9,"a":10}"""
+        ];
+
+        foreach (var json in invalidHeaders)
+        {
+            var bytes = System.Text.Encoding.UTF8.GetBytes(json);
+            Assert.True(JoseHeaderReader.TryParse(bytes, extractKeyId: true, out var parsed), $"Expected parseable JSON with invalid flag: {json}");
+            Assert.True(parsed.HasInvalidOrUnsupportedParameters, $"Expected rejection for: {json}");
+        }
+
+        // Trailing JSON tokens must fail TryParse.
+        Assert.False(JoseHeaderReader.TryParse("""{"alg":"HS256"} {}"""u8, extractKeyId: false, out _));
+        Assert.False(JoseHeaderReader.TryParse("""{"alg":"HS256"""u8, extractKeyId: false, out _));
+
+        // More than 8 distinct valid members must pass.
+        var nineValid = /*lang=json,strict*/ """{"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8,"alg":"HS256"}"""u8;
+        Assert.True(JoseHeaderReader.TryParse(nineValid, extractKeyId: false, out var nine));
+        Assert.False(nine.HasInvalidOrUnsupportedParameters);
+        Assert.Equal("HS256", nine.Algorithm);
     }
 
     [Theory]

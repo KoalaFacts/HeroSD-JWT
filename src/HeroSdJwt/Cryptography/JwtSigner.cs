@@ -142,26 +142,8 @@ public class JwtSigner : IJwtSigner
             _ = System.Text.Encoding.ASCII.GetBytes(
                 payloadBase64.AsSpan(), signingInputBytes[(headerBytesWritten + 1)..]);
 
-            // Sign based on algorithm
-            byte[] signatureBytes = algorithm switch
-            {
-                SignatureAlgorithm.HS256 => CryptoBackend.SignHmacSha256(signingInputBytes, signingKey),
-                SignatureAlgorithm.RS256 => CryptoBackend.SignRsa256(signingInputBytes, signingKey, RSASignaturePadding.Pkcs1, nameof(signingKey)),
-                SignatureAlgorithm.ES256 => CryptoBackend.SignEcdsa(signingInputBytes, signingKey, HashAlgorithmName.SHA256, CryptoBackend.P256_OID, "ES256", "P-256 (secp256r1)", nameof(signingKey)),
-                SignatureAlgorithm.EdDSA => CryptoBackend.SignEd25519(signingInputBytes, signingKey, nameof(signingKey)),
-                SignatureAlgorithm.HS384 => CryptoBackend.SignHmacSha384(signingInputBytes, signingKey),
-                SignatureAlgorithm.HS512 => CryptoBackend.SignHmacSha512(signingInputBytes, signingKey),
-                SignatureAlgorithm.PS256 => CryptoBackend.SignRsa256(signingInputBytes, signingKey, RSASignaturePadding.Pss, nameof(signingKey)),
-                SignatureAlgorithm.ES384 => CryptoBackend.SignEcdsa(signingInputBytes, signingKey, HashAlgorithmName.SHA384, CryptoBackend.P384_OID, "ES384", "P-384 (secp384r1)", nameof(signingKey)),
-                SignatureAlgorithm.ES512 => CryptoBackend.SignEcdsa(signingInputBytes, signingKey, HashAlgorithmName.SHA512, CryptoBackend.P521_OID, "ES512", "P-521 (secp521r1)", nameof(signingKey)),
-#if NET10_0_OR_GREATER
-                SignatureAlgorithm.MLDSA65 => CryptoBackend.SignMlDsa65(signingInputBytes, signingKey, nameof(signingKey)),
-                SignatureAlgorithm.MLDSA87 => CryptoBackend.SignMlDsa87(signingInputBytes, signingKey, nameof(signingKey)),
-#endif
-                _ => throw new ArgumentException($"Algorithm {algorithm} not implemented", nameof(algorithm))
-            };
-
-            var signatureBase64 = Base64UrlEncoder.Encode(signatureBytes);
+            // Sign into stack or pooled storage using HeroCrypt 1.3.0 zero-allocation TrySign* APIs.
+            var signatureBase64 = SignAndEncodeBase64Url(algorithm, signingInputBytes, signingKey);
 
             // RSA key sizes and algorithm-specific signature lengths vary. Apply
             // the exact final wire limit as well, without weakening the verifier
@@ -182,6 +164,72 @@ public class JwtSigner : IJwtSigner
                 ArrayPool<byte>.Shared.Return(rentedSigningInput);
             }
         }
+    }
+
+    private static string SignAndEncodeBase64Url(
+        SignatureAlgorithm algorithm,
+        ReadOnlySpan<byte> signingInputBytes,
+        ReadOnlySpan<byte> signingKey)
+    {
+        if (algorithm is SignatureAlgorithm.RS256 or SignatureAlgorithm.PS256)
+        {
+            var padding = algorithm == SignatureAlgorithm.RS256
+                ? RSASignaturePadding.Pkcs1
+                : RSASignaturePadding.Pss;
+            Span<byte> rsaScratch = stackalloc byte[512]; // Covers 2048–4096-bit RSA keys.
+            if (CryptoBackend.TrySignRsa256(signingInputBytes, signingKey, padding, nameof(signingKey), rsaScratch, out var rsaLen))
+            {
+                return Base64UrlEncoder.Encode(rsaScratch[..rsaLen]);
+            }
+
+            var rsaFallback = CryptoBackend.SignRsa256(signingInputBytes, signingKey, padding, nameof(signingKey));
+            return Base64UrlEncoder.Encode(rsaFallback);
+        }
+
+#if NET10_0_OR_GREATER
+        if (algorithm is SignatureAlgorithm.MLDSA65 or SignatureAlgorithm.MLDSA87)
+        {
+            const int MaxMlDsaSignatureBytes = 4627;
+            var rentedSig = ArrayPool<byte>.Shared.Rent(MaxMlDsaSignatureBytes);
+            try
+            {
+                var ok = algorithm == SignatureAlgorithm.MLDSA65
+                    ? CryptoBackend.TrySignMlDsa65(signingInputBytes, signingKey, nameof(signingKey), rentedSig, out var sigLen)
+                    : CryptoBackend.TrySignMlDsa87(signingInputBytes, signingKey, nameof(signingKey), rentedSig, out sigLen);
+                if (!ok)
+                {
+                    throw new InvalidOperationException($"Buffer too small for {algorithm} signature.");
+                }
+
+                return Base64UrlEncoder.Encode(rentedSig.AsSpan(0, sigLen));
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(rentedSig);
+            }
+        }
+#endif
+
+        Span<byte> sigScratch = stackalloc byte[132];
+        int bytesWritten;
+        var success = algorithm switch
+        {
+            SignatureAlgorithm.HS256 => CryptoBackend.TrySignHmacSha256(signingInputBytes, signingKey, sigScratch, out bytesWritten),
+            SignatureAlgorithm.HS384 => CryptoBackend.TrySignHmacSha384(signingInputBytes, signingKey, sigScratch, out bytesWritten),
+            SignatureAlgorithm.HS512 => CryptoBackend.TrySignHmacSha512(signingInputBytes, signingKey, sigScratch, out bytesWritten),
+            SignatureAlgorithm.ES256 => CryptoBackend.TrySignEcdsa(signingInputBytes, signingKey, HashAlgorithmName.SHA256, CryptoBackend.P256_OID, "ES256", "P-256 (secp256r1)", nameof(signingKey), sigScratch, out bytesWritten),
+            SignatureAlgorithm.ES384 => CryptoBackend.TrySignEcdsa(signingInputBytes, signingKey, HashAlgorithmName.SHA384, CryptoBackend.P384_OID, "ES384", "P-384 (secp384r1)", nameof(signingKey), sigScratch, out bytesWritten),
+            SignatureAlgorithm.ES512 => CryptoBackend.TrySignEcdsa(signingInputBytes, signingKey, HashAlgorithmName.SHA512, CryptoBackend.P521_OID, "ES512", "P-521 (secp521r1)", nameof(signingKey), sigScratch, out bytesWritten),
+            SignatureAlgorithm.EdDSA => CryptoBackend.TrySignEd25519(signingInputBytes, signingKey, nameof(signingKey), sigScratch, out bytesWritten),
+            _ => throw new ArgumentException($"Algorithm {algorithm} not implemented", nameof(algorithm))
+        };
+
+        if (!success)
+        {
+            throw new InvalidOperationException($"Buffer too small for {algorithm} signature.");
+        }
+
+        return Base64UrlEncoder.Encode(sigScratch[..bytesWritten]);
     }
 
     private static string GetCachedHeaderBase64Url(SignatureAlgorithm algorithm) => algorithm switch

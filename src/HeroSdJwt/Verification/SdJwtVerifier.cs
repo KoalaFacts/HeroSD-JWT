@@ -493,11 +493,28 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 return new VerificationResult(errors, string.Join("; ", errorDetails));
             }
 
-            using var headerLease = Base64UrlEncoder.DecodeUtf8Pooled(jwt.AsSpan(0, firstDot));
-            using var headerDocument = JsonDocument.Parse(headerLease.Memory);
-            var header = headerDocument.RootElement;
+            const int StackHeaderLimit = 512;
+            Span<byte> resolverHeaderScratch = stackalloc byte[StackHeaderLimit];
+            JoseHeaderReader.ParsedJoseHeader header;
+            bool resolverHeaderParsed;
+            if (Base64UrlEncoder.TryDecodeUtf8Bytes(jwt.AsSpan(0, firstDot), resolverHeaderScratch, out var resolverHeaderLen))
+            {
+                resolverHeaderParsed = JoseHeaderReader.TryParse(resolverHeaderScratch[..resolverHeaderLen], extractKeyId: true, out header);
+            }
+            else
+            {
+                using var headerLease = Base64UrlEncoder.DecodeUtf8Pooled(jwt.AsSpan(0, firstDot));
+                resolverHeaderParsed = JoseHeaderReader.TryParse(headerLease.Span, extractKeyId: true, out header);
+            }
 
-            if (JoseHeaderGuard.HasInvalidOrUnsupportedParameters(header))
+            if (!resolverHeaderParsed)
+            {
+                errors.Add(ErrorCode.InvalidInput);
+                errorDetails.Add("Invalid JWT header JSON");
+                return new VerificationResult(errors, string.Join("; ", errorDetails));
+            }
+
+            if (header.HasInvalidOrUnsupportedParameters)
             {
                 errors.Add(ErrorCode.InvalidInput);
                 errorDetails.Add("JWT protected header has invalid or unsupported parameters");
@@ -506,7 +523,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
 
             // RFC 9901 §4.3 / §9.10: prevent cross-JWT substitution of a holder
             // KB-JWT into the issuer-signed SD-JWT verification path.
-            if (IsKeyBindingJwtType(header))
+            if (header.IsKeyBindingJwtType)
             {
                 errors.Add(ErrorCode.InvalidInput);
                 errorDetails.Add("Key binding JWT cannot be verified as an issuer-signed SD-JWT");
@@ -515,15 +532,14 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
 
             // Refuse JOSE algorithm confusion before invoking an application
             // resolver: a bad algorithm must not trigger remote key lookups.
-            if (!header.TryGetProperty("alg", out var algElement) ||
-                algElement.ValueKind != JsonValueKind.String)
+            if (!header.HasAlgorithm || header.Algorithm is null)
             {
                 errors.Add(ErrorCode.InvalidInput);
                 errorDetails.Add("JWT header missing required 'alg' claim");
                 return new VerificationResult(errors, string.Join("; ", errorDetails));
             }
 
-            var algorithm = algElement.GetString() ?? string.Empty;
+            var algorithm = header.Algorithm;
             if (algorithm.Equals("none", StringComparison.OrdinalIgnoreCase))
             {
                 throw new AlgorithmConfusionException(
@@ -535,8 +551,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             // algorithm. Custom validators may support additional algorithms.
             if (_signatureValidator.GetType() == typeof(SignatureValidator))
             {
-                _ = SignatureValidator.ValidateSupportedAlgorithm(header);
-
+                _ = SignatureValidator.ValidateSupportedAlgorithm(header.HasAlgorithm, algorithm);
             }
 
             try
@@ -551,12 +566,12 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             }
 
             // Check if kid is present
-            if (header.TryGetProperty("kid", out var kidElement) && kidElement.ValueKind == JsonValueKind.String)
+            if (header.HasKeyId && header.KeyId is not null)
             {
-                var keyId = kidElement.GetString();
+                var keyId = header.KeyId;
 
                 KeyIdGuard.EnsureValid(keyId);
-                var resolvedKeyId = keyId!;
+                var resolvedKeyId = keyId;
 
                 // Use resolver
                 if (keyResolver == null)
@@ -694,11 +709,9 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         var errors = new List<ErrorCode>();
         var errorDetails = new List<string>();
         var expectedAudiences = _expectedAudiences;
-        // Retain documents and their pooled UTF-8 leases while the verifier borrows
+        // Retain payload document and its pooled UTF-8 lease while the verifier borrows
         // JsonElements; release both on every success, rejection, cancellation, or exception.
-        Base64UrlEncoder.PooledUtf8Lease headerLease = default;
         Base64UrlEncoder.PooledUtf8Lease payloadLease = default;
-        JsonDocument? headerDocument = null;
         JsonDocument? payloadDocument = null;
 
         try
@@ -796,13 +809,29 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 return new VerificationResult(errors, string.Join("; ", errorDetails));
             }
 
-            // Parse JWT header for algorithm and kid extraction
-            JsonElement header;
+            // Parse JWT header once via zero-allocation Utf8JsonReader.
+            JoseHeaderReader.ParsedJoseHeader header;
             try
             {
-                headerLease = Base64UrlEncoder.DecodeUtf8Pooled(jwt.AsSpan(0, firstDot));
-                headerDocument = JsonDocument.Parse(headerLease.Memory);
-                header = headerDocument.RootElement;
+                const int StackHeaderLimit = 512;
+                Span<byte> coreHeaderScratch = stackalloc byte[StackHeaderLimit];
+                bool coreHeaderParsed;
+                if (Base64UrlEncoder.TryDecodeUtf8Bytes(jwt.AsSpan(0, firstDot), coreHeaderScratch, out var coreHeaderLen))
+                {
+                    coreHeaderParsed = JoseHeaderReader.TryParse(coreHeaderScratch[..coreHeaderLen], extractKeyId: _revocationStore is not null, out header);
+                }
+                else
+                {
+                    using var headerLease = Base64UrlEncoder.DecodeUtf8Pooled(jwt.AsSpan(0, firstDot));
+                    coreHeaderParsed = JoseHeaderReader.TryParse(headerLease.Span, extractKeyId: _revocationStore is not null, out header);
+                }
+
+                if (!coreHeaderParsed)
+                {
+                    errors.Add(ErrorCode.InvalidInput);
+                    errorDetails.Add("Failed to parse JWT header: Invalid JWT header JSON");
+                    return new VerificationResult(errors, string.Join("; ", errorDetails));
+                }
             }
             catch (Exception ex)
             {
@@ -811,7 +840,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 return new VerificationResult(errors, string.Join("; ", errorDetails));
             }
 
-            if (JoseHeaderGuard.HasInvalidOrUnsupportedParameters(header))
+            if (header.HasInvalidOrUnsupportedParameters)
             {
                 errors.Add(ErrorCode.InvalidInput);
                 errorDetails.Add("JWT protected header has invalid or unsupported parameters");
@@ -820,7 +849,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
 
             // RFC 9901 §4.3 / §9.10: prevent cross-JWT substitution of a holder
             // KB-JWT into the issuer-signed SD-JWT verification path.
-            if (IsKeyBindingJwtType(header))
+            if (header.IsKeyBindingJwtType)
             {
                 errors.Add(ErrorCode.InvalidInput);
                 errorDetails.Add("Key binding JWT cannot be verified as an issuer-signed SD-JWT");
@@ -828,14 +857,14 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             }
 
             // Validate algorithm vs expected key type before signature verification to prevent confusion attacks
-            if (!header.TryGetProperty("alg", out var algElement) || algElement.ValueKind != JsonValueKind.String)
+            if (!header.HasAlgorithm || header.Algorithm is null)
             {
                 errors.Add(ErrorCode.InvalidInput);
                 errorDetails.Add("JWT header missing required 'alg' claim");
                 return new VerificationResult(errors, string.Join("; ", errorDetails));
             }
 
-            var alg = algElement.GetString() ?? string.Empty;
+            var alg = header.Algorithm;
             try
             {
                 ValidateAlgorithmAgainstKeyType(alg, _options.ExpectedKeyType);
@@ -862,11 +891,13 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 return new VerificationResult(errors, string.Join("; ", errorDetails));
             }
 
-            // Step 1: Verify JWT signature
+            // Step 1: Verify JWT signature (reuse already-parsed header for built-in validator).
             bool signatureValid = false;
             try
             {
-                signatureValid = _signatureValidator.VerifyJwtSignature(jwt, publicKey);
+                signatureValid = _signatureValidator.GetType() == typeof(SignatureValidator)
+                    ? SignatureValidator.VerifyPreValidatedJwtSignature(jwt, secondDot, jwt.AsSpan(secondDot + 1), alg, publicKey)
+                    : _signatureValidator.VerifyJwtSignature(jwt, publicKey);
             }
             catch (AlgorithmConfusionException) when (_signatureValidator.GetType() != typeof(SignatureValidator))
             {
@@ -1199,6 +1230,9 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                     }
 
                     // Validate the public key format and curve
+#if NETSTANDARD
+                    _ = CryptoBackend.ExtractEcdsaP256Coordinates(holderPublicKey);
+#else
                     using var ecdsa = ECDsa.Create();
                     ecdsa.ImportSubjectPublicKeyInfo(holderPublicKey, out var bytesRead);
                     // ASN.1 SPKI import accepts a valid prefix. Do not let trailing
@@ -1217,11 +1251,18 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                         errorDetails.Add("Unsupported elliptic curve: ES256 requires the named NIST P-256 curve.");
                         return new VerificationResult(errors, string.Join("; ", errorDetails));
                     }
+#endif
                 }
                 catch (FormatException)
                 {
                     errors.Add(ErrorCode.InvalidInput);
                     errorDetails.Add("Invalid cnf claim: jwk encoding error");
+                    return new VerificationResult(errors, string.Join("; ", errorDetails));
+                }
+                catch (CryptographicException ex) when (CryptoBackend.IsEcCurveMismatch(ex))
+                {
+                    errors.Add(ErrorCode.UnsupportedAlgorithm);
+                    errorDetails.Add("Unsupported elliptic curve: ES256 requires the named NIST P-256 curve.");
                     return new VerificationResult(errors, string.Join("; ", errorDetails));
                 }
                 catch (CryptographicException)
@@ -1344,7 +1385,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             // invalid temporal/issuer/audience/digest/key-binding/reconstruction
             // results. Fully verified revoked tokens still fail before replay
             // admission and before returning disclosed claims to the caller.
-            await CheckRevocationAsync(payload, header, errors, errorDetails, cancellationToken).ConfigureAwait(false);
+            await CheckRevocationAsync(payload, header.KeyId, errors, errorDetails, cancellationToken).ConfigureAwait(false);
             if (errors.Count > 0)
             {
                 return new VerificationResult(errors, string.Join("; ", errorDetails));
@@ -1396,8 +1437,6 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         {
             payloadDocument?.Dispose();
             payloadLease.Dispose();
-            headerDocument?.Dispose();
-            headerLease.Dispose();
         }
     }
 
@@ -1769,7 +1808,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
     /// </summary>
     private async Task CheckRevocationAsync(
         JsonElement payload,
-        JsonElement header,
+        string? headerKeyId,
         List<ErrorCode> errors,
         List<string> errorDetails,
         CancellationToken cancellationToken)
@@ -1780,10 +1819,9 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         }
 
         // Validate local key policy independently of any remote store failure.
-        if (header.TryGetProperty("kid", out var revocationKeyId) &&
-            revocationKeyId.ValueKind == JsonValueKind.String)
+        if (headerKeyId is not null)
         {
-            KeyIdGuard.EnsureValid(revocationKeyId.GetString()!);
+            KeyIdGuard.EnsureValid(headerKeyId);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -1805,18 +1843,16 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             }
         }
 
-        if (header.TryGetProperty("kid", out var kidElement) &&
-            kidElement.ValueKind == JsonValueKind.String)
+        if (headerKeyId is not null)
         {
-            var keyId = kidElement.GetString()!;
             var isRevoked = await ReadRevocationAsync(
-                keyId, static (store, id, ct) => store.IsKeyRevokedAsync(id, ct),
+                headerKeyId, static (store, id, ct) => store.IsKeyRevokedAsync(id, ct),
                 errors, errorDetails, cancellationToken).ConfigureAwait(false);
             if (isRevoked)
             {
                 errors.Add(ErrorCode.TokenRevokedByKey);
-                errorDetails.Add($"Signing key '{keyId}' has been revoked");
-                throw new TokenRevokedException(keyId, RevocationReason.KeyRevoked);
+                errorDetails.Add($"Signing key '{headerKeyId}' has been revoked");
+                throw new TokenRevokedException(headerKeyId, RevocationReason.KeyRevoked);
             }
         }
 

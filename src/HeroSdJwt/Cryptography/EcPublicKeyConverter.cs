@@ -22,47 +22,39 @@ public class EcPublicKeyConverter : IEcPublicKeyConverter
     {
         ArgumentNullException.ThrowIfNull(publicKeyBytes);
 
-        using var ecdsa = ECDsa.Create();
-        int bytesRead;
+        byte[] x;
+        byte[] y;
         try
         {
-            ecdsa.ImportSubjectPublicKeyInfo(publicKeyBytes, out bytesRead);
-        }
-        catch (CryptographicException ex)
-        {
-            throw new ArgumentException("Invalid ECDSA public key format", nameof(publicKeyBytes), ex);
+            (x, y) = CryptoBackend.ExtractEcdsaP256Coordinates(publicKeyBytes);
         }
         catch (PlatformNotSupportedException ex)
         {
             // Unsupported curves must not bypass the ES256 key policy.
             throw new ArgumentException("Unsupported ECDSA public key curve", nameof(publicKeyBytes), ex);
         }
-
-        // ImportSubjectPublicKeyInfo reads only the first ASN.1 value. Do not
-        // silently normalize a key blob carrying additional, untrusted data.
-        if (bytesRead != publicKeyBytes.Length)
+        catch (CryptographicException ex) when (CryptoBackend.IsEcCurveMismatch(ex))
         {
-            throw new ArgumentException("ECDSA public key must contain exactly one SPKI value without trailing bytes", nameof(publicKeyBytes));
+            var keySize = CryptoBackend.TryDetectEcKeySizeBits(publicKeyBytes);
+            var message = keySize.HasValue
+                ? $"Only P-256 (256-bit) elliptic curve is supported. Provided key is {keySize.Value}-bit; ES256 requires the named NIST P-256 curve."
+                : "Only P-256 (256-bit) elliptic curve is supported; ES256 requires the named NIST P-256 curve.";
+            throw new ArgumentException(message, nameof(publicKeyBytes), ex);
         }
-
-        // Only P-256 is supported for ES256
-        if (!EcCurveGuard.IsP256(ecdsa))
+        catch (CryptographicException ex)
         {
-            throw new ArgumentException(
-                $"Only P-256 (256-bit) elliptic curve is supported. Provided key is {ecdsa.KeySize}-bit; ES256 requires the named NIST P-256 curve.",
-                nameof(publicKeyBytes));
+            throw new ArgumentException("Invalid ECDSA public key format", nameof(publicKeyBytes), ex);
         }
-
-        // Export parameters to get x and y coordinates
-        var parameters = ecdsa.ExportParameters(false);
+        catch (ArgumentException ex)
+        {
+            throw new ArgumentException("Invalid ECDSA public key format", nameof(publicKeyBytes), ex);
+        }
 
         // Per RFC 7518 section 6.2.1, EC public key JWK contains:
         // - kty: Key Type (EC for Elliptic Curve)
         // - crv: Curve (P-256 for ES256)
         // - x: X coordinate (base64url encoded)
         // - y: Y coordinate (base64url encoded)
-        var x = parameters.Q.X ?? throw new ArgumentException("EC public key is missing X coordinate.", nameof(publicKeyBytes));
-        var y = parameters.Q.Y ?? throw new ArgumentException("EC public key is missing Y coordinate.", nameof(publicKeyBytes));
         return new Dictionary<string, object>
         {
             { "kty", "EC" },
@@ -164,7 +156,7 @@ public class EcPublicKeyConverter : IEcPublicKeyConverter
         try
         {
             ecdsa.ImportParameters(parameters);
-            return ecdsa.ExportSubjectPublicKeyInfo();
+            return CryptoBackend.EncodeEcdsaP256Spki(x, y);
         }
         catch (CryptographicException ex)
         {
@@ -280,7 +272,7 @@ public class EcPublicKeyConverter : IEcPublicKeyConverter
         try
         {
             ecdsa.ImportParameters(parameters);
-            return ecdsa.ExportSubjectPublicKeyInfo();
+            return CryptoBackend.EncodeEcdsaP256Spki(x, y);
         }
         catch (CryptographicException ex)
         {

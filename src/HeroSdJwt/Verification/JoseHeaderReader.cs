@@ -1,0 +1,414 @@
+using System.Text.Json;
+
+namespace HeroSdJwt.Verification;
+
+/// <summary>
+/// Allocation-free JOSE protected-header reader built on <see cref="Utf8JsonReader"/>.
+/// Enforces the same strict parameter, duplicate-name (including escaped JSON names),
+/// and Unicode validity guarantees as <see cref="JoseHeaderGuard"/> and
+/// <see cref="JsonObjectMemberGuard"/> without allocating a <see cref="JsonDocument"/>.
+/// </summary>
+internal static class JoseHeaderReader
+{
+    private const int MAX_DEPTH = 64;
+    private const int MAX_SMALL_OBJECT_MEMBERS = 8;
+
+    internal readonly struct ParsedJoseHeader
+    {
+        internal ParsedJoseHeader(
+            string? algorithm,
+            bool hasAlgorithm,
+            bool isExactKeyBindingJwtType,
+            bool isKeyBindingJwtType,
+            string? keyId,
+            bool hasKeyId,
+            bool hasInvalidOrUnsupportedParameters)
+        {
+            Algorithm = algorithm;
+            HasAlgorithm = hasAlgorithm;
+            IsExactKeyBindingJwtType = isExactKeyBindingJwtType;
+            IsKeyBindingJwtType = isKeyBindingJwtType;
+            KeyId = keyId;
+            HasKeyId = hasKeyId;
+            HasInvalidOrUnsupportedParameters = hasInvalidOrUnsupportedParameters;
+        }
+
+        internal string? Algorithm { get; }
+
+        internal bool HasAlgorithm { get; }
+
+        internal bool IsExactKeyBindingJwtType { get; }
+
+        internal bool IsKeyBindingJwtType { get; }
+
+        internal string? KeyId { get; }
+
+        internal bool HasKeyId { get; }
+
+        internal bool HasInvalidOrUnsupportedParameters { get; }
+    }
+
+    internal static bool TryParse(
+        ReadOnlySpan<byte> headerUtf8,
+        bool extractKeyId,
+        out ParsedJoseHeader result)
+    {
+        result = default;
+
+        try
+        {
+            var reader = new Utf8JsonReader(headerUtf8, new JsonReaderOptions { MaxDepth = MAX_DEPTH });
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+            {
+                result = new ParsedJoseHeader(null, false, false, false, null, false, hasInvalidOrUnsupportedParameters: true);
+                return true;
+            }
+
+            string? algorithm = null;
+            var hasAlgorithm = false;
+            var isExactKeyBindingJwtType = false;
+            var isKeyBindingJwtType = false;
+            string? keyId = null;
+            var hasKeyId = false;
+            var invalidOrUnsupported = false;
+
+            // Track up to 8 unescaped top-level property names via raw byte slices (0 B allocated).
+            Span<int> propStarts = stackalloc int[MAX_SMALL_OBJECT_MEMBERS];
+            Span<int> propLens = stackalloc int[MAX_SMALL_OBJECT_MEMBERS];
+            var propCount = 0;
+            HashSet<string>? seenNames = null;
+
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                if (reader.TokenType != JsonTokenType.PropertyName)
+                {
+                    result = default;
+                    return false;
+                }
+
+                // Detect duplicate member names (including escaped aliases like "\u0061lg").
+                var canTrackRaw = seenNames is null &&
+                    !reader.ValueIsEscaped &&
+                    propCount < MAX_SMALL_OBJECT_MEMBERS &&
+                    reader.TokenStartIndex < headerUtf8.Length &&
+                    headerUtf8[(int)reader.TokenStartIndex] == (byte)'"';
+
+                if (canTrackRaw)
+                {
+                    var rawStart = (int)reader.TokenStartIndex + 1;
+                    var rawLen = reader.ValueSpan.Length;
+                    if (rawStart + rawLen <= headerUtf8.Length)
+                    {
+                        var rawName = headerUtf8.Slice(rawStart, rawLen);
+                        for (var i = 0; i < propCount; i++)
+                        {
+                            if (headerUtf8.Slice(propStarts[i], propLens[i]).SequenceEqual(rawName))
+                            {
+                                invalidOrUnsupported = true;
+                                break;
+                            }
+                        }
+
+                        propStarts[propCount] = rawStart;
+                        propLens[propCount] = rawLen;
+                        propCount++;
+                    }
+                    else
+                    {
+                        seenNames = PromoteToHashSet(headerUtf8, propStarts, propLens, propCount);
+                    }
+                }
+                else
+                {
+                    seenNames ??= PromoteToHashSet(headerUtf8, propStarts, propLens, propCount);
+                }
+
+                if (seenNames is not null)
+                {
+                    try
+                    {
+                        var propName = reader.GetString()!;
+                        if (!seenNames.Add(propName))
+                        {
+                            invalidOrUnsupported = true;
+                        }
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        invalidOrUnsupported = true;
+                    }
+                }
+
+                var isCrit = false;
+                var isB64 = false;
+                var isAlg = false;
+                var isKid = false;
+                var isTyp = false;
+                var isCty = false;
+
+                try
+                {
+                    isCrit = reader.ValueTextEquals("crit"u8);
+                    isB64 = !isCrit && reader.ValueTextEquals("b64"u8);
+                    isAlg = !isCrit && !isB64 && reader.ValueTextEquals("alg"u8);
+                    isKid = !isCrit && !isB64 && !isAlg && reader.ValueTextEquals("kid"u8);
+                    isTyp = !isCrit && !isB64 && !isAlg && !isKid && reader.ValueTextEquals("typ"u8);
+                    isCty = !isCrit && !isB64 && !isAlg && !isKid && !isTyp && reader.ValueTextEquals("cty"u8);
+                }
+                catch (InvalidOperationException)
+                {
+                    // Escaped unpaired surrogate in property name.
+                    invalidOrUnsupported = true;
+                }
+
+                if (isCrit || isB64)
+                {
+                    invalidOrUnsupported = true;
+                }
+
+                if (!reader.Read())
+                {
+                    result = default;
+                    return false;
+                }
+
+                if (isAlg)
+                {
+                    hasAlgorithm = true;
+                    if (reader.TokenType != JsonTokenType.String)
+                    {
+                        invalidOrUnsupported = true;
+                    }
+                    else
+                    {
+                        try
+                        {
+                            if (reader.ValueIsEscaped)
+                            {
+                                _ = reader.GetString();
+                            }
+
+                            var matched = MatchSupportedAlgorithm(ref reader);
+                            algorithm = matched ?? reader.GetString();
+                        }
+                        catch (InvalidOperationException)
+                        {
+                            invalidOrUnsupported = true;
+                        }
+                    }
+                }
+                else if (isKid)
+                {
+                    hasKeyId = true;
+                    if (reader.TokenType != JsonTokenType.String)
+                    {
+                        invalidOrUnsupported = true;
+                    }
+                    else
+                    {
+                        try
+                        {
+                            if (extractKeyId)
+                            {
+                                keyId = reader.GetString();
+                            }
+                            else if (reader.ValueIsEscaped)
+                            {
+                                _ = reader.GetString();
+                            }
+                        }
+                        catch (InvalidOperationException)
+                        {
+                            invalidOrUnsupported = true;
+                        }
+                    }
+                }
+                else if (isTyp)
+                {
+                    if (reader.TokenType != JsonTokenType.String)
+                    {
+                        invalidOrUnsupported = true;
+                    }
+                    else
+                    {
+                        try
+                        {
+                            if (reader.ValueIsEscaped)
+                            {
+                                var typ = reader.GetString();
+                                isExactKeyBindingJwtType = typ == "kb+jwt";
+                                isKeyBindingJwtType = typ is not null &&
+                                    (typ.Equals("kb+jwt", StringComparison.OrdinalIgnoreCase) ||
+                                     typ.Equals("application/kb+jwt", StringComparison.OrdinalIgnoreCase));
+                            }
+                            else
+                            {
+                                var typBytes = reader.ValueSpan;
+                                isExactKeyBindingJwtType = typBytes.SequenceEqual("kb+jwt"u8);
+                                isKeyBindingJwtType = isExactKeyBindingJwtType ||
+                                    EqualsAsciiIgnoreCase(typBytes, "kb+jwt"u8) ||
+                                    EqualsAsciiIgnoreCase(typBytes, "application/kb+jwt"u8);
+                            }
+                        }
+                        catch (InvalidOperationException)
+                        {
+                            invalidOrUnsupported = true;
+                        }
+                    }
+                }
+                else if (isCty)
+                {
+                    if (reader.TokenType != JsonTokenType.String)
+                    {
+                        invalidOrUnsupported = true;
+                    }
+                    else
+                    {
+                        try
+                        {
+                            if (reader.ValueIsEscaped)
+                            {
+                                _ = reader.GetString();
+                            }
+                        }
+                        catch (InvalidOperationException)
+                        {
+                            invalidOrUnsupported = true;
+                        }
+                    }
+                }
+
+                if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+                {
+                    reader.Skip();
+                }
+            }
+
+            if (reader.TokenType != JsonTokenType.EndObject || reader.Read())
+            {
+                result = default;
+                return false;
+            }
+
+            result = new ParsedJoseHeader(
+                algorithm,
+                hasAlgorithm,
+                isExactKeyBindingJwtType,
+                isKeyBindingJwtType,
+                keyId,
+                hasKeyId,
+                invalidOrUnsupported);
+            return true;
+        }
+        catch (JsonException)
+        {
+            result = default;
+            return false;
+        }
+    }
+
+    private static bool EqualsAsciiIgnoreCase(ReadOnlySpan<byte> value, ReadOnlySpan<byte> expectedLowerAscii)
+    {
+        if (value.Length != expectedLowerAscii.Length)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < value.Length; i++)
+        {
+            var b = value[i];
+            if (b is >= (byte)'A' and <= (byte)'Z')
+            {
+                b = (byte)(b + 32);
+            }
+
+            if (b != expectedLowerAscii[i])
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static HashSet<string> PromoteToHashSet(
+        ReadOnlySpan<byte> headerUtf8,
+        ReadOnlySpan<int> propStarts,
+        ReadOnlySpan<int> propLens,
+        int propCount)
+    {
+#if NETSTANDARD2_0
+        var set = new HashSet<string>(StringComparer.Ordinal);
+#else
+        var set = new HashSet<string>(propCount + 1, StringComparer.Ordinal);
+#endif
+        for (var i = 0; i < propCount; i++)
+        {
+            _ = set.Add(System.Text.Encoding.UTF8.GetString(headerUtf8.Slice(propStarts[i], propLens[i])));
+        }
+
+        return set;
+    }
+
+    private static string? MatchSupportedAlgorithm(ref Utf8JsonReader reader)
+    {
+        if (reader.ValueTextEquals("HS256"u8))
+        {
+            return "HS256";
+        }
+
+        if (reader.ValueTextEquals("ES256"u8))
+        {
+            return "ES256";
+        }
+
+        if (reader.ValueTextEquals("RS256"u8))
+        {
+            return "RS256";
+        }
+
+        if (reader.ValueTextEquals("PS256"u8))
+        {
+            return "PS256";
+        }
+
+        if (reader.ValueTextEquals("EdDSA"u8))
+        {
+            return "EdDSA";
+        }
+
+        if (reader.ValueTextEquals("HS384"u8))
+        {
+            return "HS384";
+        }
+
+        if (reader.ValueTextEquals("HS512"u8))
+        {
+            return "HS512";
+        }
+
+        if (reader.ValueTextEquals("ES384"u8))
+        {
+            return "ES384";
+        }
+
+        if (reader.ValueTextEquals("ES512"u8))
+        {
+            return "ES512";
+        }
+
+#if NET10_0_OR_GREATER
+        if (reader.ValueTextEquals("MLDSA65"u8))
+        {
+            return "MLDSA65";
+        }
+
+        if (reader.ValueTextEquals("MLDSA87"u8))
+        {
+            return "MLDSA87";
+        }
+#endif
+
+        return null;
+    }
+}

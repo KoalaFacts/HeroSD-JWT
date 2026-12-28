@@ -143,12 +143,18 @@ public class KeyBindingGenerator : IKeyBindingGenerator
             var payloadByteCount = System.Text.Encoding.ASCII.GetBytes(
                 payloadBase64.AsSpan(), signingInputBytes[(headerByteCount + 1)..]);
 
-            var signature = CryptoBackend.SignEcdsaP256Holder(
+            Span<byte> signatureBuffer = stackalloc byte[64];
+            if (!CryptoBackend.TrySignEcdsaP256Holder(
                 signingInputBytes[..(headerByteCount + 1 + payloadByteCount)],
                 holderPrivateKey,
-                nameof(holderPrivateKey));
+                nameof(holderPrivateKey),
+                signatureBuffer,
+                out var signatureLength))
+            {
+                throw new InvalidOperationException("Buffer too small for ES256 key-binding signature.");
+            }
 
-            var signatureBase64 = Base64UrlEncoder.Encode(signature);
+            var signatureBase64 = Base64UrlEncoder.Encode(signatureBuffer[..signatureLength]);
             return $"{headerBase64}.{payloadBase64}.{signatureBase64}";
         }
         finally

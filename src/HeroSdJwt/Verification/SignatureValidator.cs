@@ -59,22 +59,58 @@ public class SignatureValidator : ISignatureValidator
                 ErrorCode.InvalidInput);
         }
 
-        // Decode and parse header directly from pooled, validated UTF-8 bytes
-        using var headerLease = Base64UrlEncoder.DecodeUtf8Pooled(headerSpan);
-        using var headerDocument = ParseHeaderDocument(headerLease.Memory);
-        var header = headerDocument.RootElement;
+        // Decode and parse header directly via zero-allocation Utf8JsonReader.
+        var header = ParseAndValidateHeader(headerSpan, extractKeyId: false);
 
-        if (JoseHeaderGuard.HasInvalidOrUnsupportedParameters(header))
+        // Reject unsupported or unsafe algorithms before signature work.
+        var algorithm = ValidateSupportedAlgorithm(header.HasAlgorithm, header.Algorithm);
+
+        return VerifyParsedJwtSignature(jwt, secondDot, signatureSpan, algorithm, publicKey);
+    }
+
+    internal static bool VerifyPreValidatedJwtSignature(
+        string jwt,
+        int secondDot,
+        ReadOnlySpan<char> signatureSpan,
+        string algorithm,
+        byte[] publicKey)
+    {
+        var validatedAlgorithm = ValidateSupportedAlgorithm(hasAlgorithm: true, algorithm);
+        return VerifyParsedJwtSignature(jwt, secondDot, signatureSpan, validatedAlgorithm, publicKey);
+    }
+
+    private static JoseHeaderReader.ParsedJoseHeader ParseAndValidateHeader(
+        ReadOnlySpan<char> headerSpan,
+        bool extractKeyId)
+    {
+        const int StackHeaderLimit = 512;
+        Span<byte> headerScratch = stackalloc byte[StackHeaderLimit];
+        JoseHeaderReader.ParsedJoseHeader header;
+        bool parsed;
+
+        if (Base64UrlEncoder.TryDecodeUtf8Bytes(headerSpan, headerScratch, out var headerLen))
+        {
+            parsed = JoseHeaderReader.TryParse(headerScratch[..headerLen], extractKeyId, out header);
+        }
+        else
+        {
+            using var headerLease = Base64UrlEncoder.DecodeUtf8Pooled(headerSpan);
+            parsed = JoseHeaderReader.TryParse(headerLease.Span, extractKeyId, out header);
+        }
+
+        if (!parsed)
+        {
+            throw new SdJwtException("Invalid JWT header JSON", ErrorCode.InvalidInput);
+        }
+
+        if (header.HasInvalidOrUnsupportedParameters)
         {
             throw new SdJwtException(
                 "JWT protected header has invalid or unsupported parameters",
                 ErrorCode.InvalidInput);
         }
 
-        // Reject unsupported or unsafe algorithms before signature work.
-        var algorithm = ValidateSupportedAlgorithm(header);
-
-        return VerifyParsedJwtSignature(jwt, secondDot, signatureSpan, algorithm, publicKey);
+        return header;
     }
 
     private static bool VerifyParsedJwtSignature(
@@ -222,30 +258,21 @@ public class SignatureValidator : ISignatureValidator
                 ErrorCode.InvalidInput);
         }
 
-        // Decode and parse header directly from pooled, validated UTF-8 bytes
-        using var headerLease = Base64UrlEncoder.DecodeUtf8Pooled(headerSpan);
-        using var headerDocument = ParseHeaderDocument(headerLease.Memory);
-        var header = headerDocument.RootElement;
-
-        if (JoseHeaderGuard.HasInvalidOrUnsupportedParameters(header))
-        {
-            throw new SdJwtException(
-                "JWT protected header has invalid or unsupported parameters",
-                ErrorCode.InvalidInput);
-        }
+        // Decode and parse header directly via zero-allocation Utf8JsonReader.
+        var header = ParseAndValidateHeader(headerSpan, extractKeyId: true);
 
         // The resolver may be backed by an external service. Reject an
         // unsafe/malformed algorithm before it is allowed to run.
-        var algorithm = ValidateSupportedAlgorithm(header);
+        var algorithm = ValidateSupportedAlgorithm(header.HasAlgorithm, header.Algorithm);
 
         // Check if kid is present in header
         byte[] verificationKey;
-        if (header.TryGetProperty("kid", out var kidElement) && kidElement.ValueKind == JsonValueKind.String)
+        if (header.HasKeyId && header.KeyId is not null)
         {
-            var keyId = kidElement.GetString();
+            var keyId = header.KeyId;
 
             KeyIdGuard.EnsureValid(keyId);
-            var resolvedKeyId = keyId!;
+            var resolvedKeyId = keyId;
 
             // Kid is present - must use resolver
             if (keyResolver == null)
@@ -338,7 +365,18 @@ public class SignatureValidator : ISignatureValidator
             }
         }
 
-        var algorithm = algElement.GetString();
+        return ValidateSupportedAlgorithm(hasAlgorithm: true, algElement.GetString());
+    }
+
+    internal static string ValidateSupportedAlgorithm(bool hasAlgorithm, string? algorithm)
+    {
+        if (!hasAlgorithm)
+        {
+            throw new SdJwtException(
+                "JWT header missing required 'alg' claim",
+                ErrorCode.InvalidInput);
+        }
+
         if (algorithm is null || string.IsNullOrWhiteSpace(algorithm))
         {
             throw new SdJwtException(
@@ -525,18 +563,6 @@ public class SignatureValidator : ISignatureValidator
             3 => (lastSextet & 0x03) == 0,
             _ => true
         };
-    }
-
-    private static JsonDocument ParseHeaderDocument(ReadOnlyMemory<byte> headerUtf8)
-    {
-        try
-        {
-            return JsonDocument.Parse(headerUtf8);
-        }
-        catch (JsonException ex)
-        {
-            throw new SdJwtException("Invalid JWT header JSON", ErrorCode.InvalidInput, ex);
-        }
     }
 
 }

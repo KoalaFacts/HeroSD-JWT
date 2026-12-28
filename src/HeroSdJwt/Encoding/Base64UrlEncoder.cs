@@ -406,6 +406,31 @@ public static class Base64UrlEncoder
         }
     }
 
+    // Zero-allocation canonical JOSE decode with strict UTF-8 validation into caller-supplied
+    // stack storage (net8.0+). Returns false on netstandard or when decoded bytes exceed destination.
+    internal static bool TryDecodeUtf8Bytes(
+        ReadOnlySpan<char> base64Url,
+        Span<byte> destination,
+        out int bytesWritten)
+    {
+#if NET8_0_OR_GREATER
+        if (!TryDecodeBytes(base64Url, destination, out bytesWritten))
+        {
+            return false;
+        }
+
+        if (!System.Text.Unicode.Utf8.IsValid(destination[..bytesWritten]))
+        {
+            throw new SdJwtException("Invalid UTF-8 text in base64url input", ErrorCode.InvalidInput);
+        }
+
+        return true;
+#else
+        bytesWritten = 0;
+        return false;
+#endif
+    }
+
     internal static PooledUtf8Lease DecodeUtf8Pooled(ReadOnlySpan<char> base64Url)
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(

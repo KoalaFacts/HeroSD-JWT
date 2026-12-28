@@ -1,3 +1,4 @@
+using HeroCrypt;
 using HeroCrypt.Operations;
 using HeroSdJwt.Exceptions;
 using HeroSdJwt.Primitives;
@@ -108,6 +109,187 @@ internal static class CryptoBackend
 
     internal static byte[] SignHmacSha512(ReadOnlySpan<byte> data, ReadOnlySpan<byte> key) =>
         CryptoSignatures.ComputeHmacSha512(key, data);
+
+    internal static bool TrySignHmacSha256(ReadOnlySpan<byte> data, ReadOnlySpan<byte> key, Span<byte> destination, out int bytesWritten) =>
+        CryptoSignatures.TryComputeHmacSha256(key, data, destination, out bytesWritten);
+
+    internal static bool TrySignHmacSha384(ReadOnlySpan<byte> data, ReadOnlySpan<byte> key, Span<byte> destination, out int bytesWritten) =>
+        CryptoSignatures.TryComputeHmacSha384(key, data, destination, out bytesWritten);
+
+    internal static bool TrySignHmacSha512(ReadOnlySpan<byte> data, ReadOnlySpan<byte> key, Span<byte> destination, out int bytesWritten) =>
+        CryptoSignatures.TryComputeHmacSha512(key, data, destination, out bytesWritten);
+
+    internal static bool TrySignRsa256(
+        ReadOnlySpan<byte> data,
+        ReadOnlySpan<byte> privateKeyBytes,
+        RSASignaturePadding padding,
+        string paramName,
+        Span<byte> destination,
+        out int bytesWritten)
+    {
+        try
+        {
+            return CryptoSignatures.TrySignRsa(privateKeyBytes, data, HashAlgorithmName.SHA256, padding, destination, out bytesWritten);
+        }
+        catch (CryptographicException ex) when (IsRsaKeyTooSmall(ex))
+        {
+            throw new ArgumentOutOfRangeException(paramName, ex.Message);
+        }
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
+        {
+            throw new ArgumentException(
+                "Invalid RSA private key format. Expected PKCS#8 PrivateKeyInfo format.",
+                paramName,
+                ex);
+        }
+    }
+
+    internal static bool TrySignEcdsa(
+        ReadOnlySpan<byte> data,
+        ReadOnlySpan<byte> privateKeyBytes,
+        HashAlgorithmName hashAlgorithm,
+        string expectedCurveOid,
+        string algorithmName,
+        string curveDisplayName,
+        string paramName,
+        Span<byte> destination,
+        out int bytesWritten)
+    {
+        try
+        {
+            var curveSizeBits = GetCurveSizeBits(expectedCurveOid, paramName);
+            return CryptoSignatures.TrySignEcdsa(privateKeyBytes, data, curveSizeBits, hashAlgorithm, destination, out bytesWritten);
+        }
+        catch (CryptographicException ex) when (IsCurveMismatch(ex))
+        {
+            throw new ArgumentException(
+                $"{algorithmName} requires {curveDisplayName} curve. Provided key uses a different curve.",
+                paramName,
+                ex);
+        }
+        catch (Exception ex) when (ex is CryptographicException or PlatformNotSupportedException or ArgumentException)
+        {
+            throw new ArgumentException(
+                $"Invalid ECDSA private key format. Expected PKCS#8 PrivateKeyInfo format with {curveDisplayName.Split(' ')[0]} curve.",
+                paramName,
+                ex);
+        }
+    }
+
+    internal static bool TrySignEcdsaP256Holder(
+        ReadOnlySpan<byte> data,
+        ReadOnlySpan<byte> holderPrivateKey,
+        string paramName,
+        Span<byte> destination,
+        out int bytesWritten)
+    {
+        try
+        {
+            return CryptoSignatures.TrySignEcdsa(holderPrivateKey, data, 256, HashAlgorithmName.SHA256, destination, out bytesWritten);
+        }
+        catch (CryptographicException ex) when (IsCurveMismatch(ex))
+        {
+            throw new ArgumentException(
+                "Only the named NIST P-256 elliptic curve is supported for ES256.",
+                paramName,
+                ex);
+        }
+        catch (Exception ex) when (ex is CryptographicException or PlatformNotSupportedException or ArgumentException)
+        {
+            throw new ArgumentException("Invalid ECDSA private key format", paramName, ex);
+        }
+    }
+
+    internal static bool TrySignEd25519(
+        ReadOnlySpan<byte> data,
+        ReadOnlySpan<byte> privateKeyBytes,
+        string paramName,
+        Span<byte> destination,
+        out int bytesWritten)
+    {
+        try
+        {
+            return CryptoSignatures.TrySignEd25519(privateKeyBytes, data, destination, out bytesWritten);
+        }
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
+        {
+            throw new ArgumentException("Invalid Ed25519 private key format.", paramName, ex);
+        }
+    }
+
+#if NET10_0_OR_GREATER
+    internal static bool TrySignMlDsa65(
+        ReadOnlySpan<byte> data,
+        ReadOnlySpan<byte> privateKeyBytes,
+        string paramName,
+        Span<byte> destination,
+        out int bytesWritten)
+    {
+        try
+        {
+            return MLDsaOperations.TrySign(privateKeyBytes, data, destination, out bytesWritten, expectedLevel: MLDsaSecurityLevel.MLDsa65);
+        }
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
+        {
+            throw new ArgumentException("Invalid ML-DSA-65 private key format.", paramName, ex);
+        }
+    }
+
+    internal static bool TrySignMlDsa87(
+        ReadOnlySpan<byte> data,
+        ReadOnlySpan<byte> privateKeyBytes,
+        string paramName,
+        Span<byte> destination,
+        out int bytesWritten)
+    {
+        try
+        {
+            return MLDsaOperations.TrySign(privateKeyBytes, data, destination, out bytesWritten, expectedLevel: MLDsaSecurityLevel.MLDsa87);
+        }
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
+        {
+            throw new ArgumentException("Invalid ML-DSA-87 private key format.", paramName, ex);
+        }
+    }
+#endif
+
+    internal static (byte[] X, byte[] Y) ExtractEcdsaP256Coordinates(ReadOnlySpan<byte> publicKeySpki)
+    {
+        var (x, y) = Crypto.ExtractEcdsaPublicKeyCoordinates(publicKeySpki, 256);
+
+        // Confirm the extracted coordinates lie on the named NIST P-256 curve.
+        using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        ecdsa.ImportParameters(new ECParameters
+        {
+            Curve = ECCurve.NamedCurves.nistP256,
+            Q = new ECPoint { X = x, Y = y }
+        });
+
+        return (x, y);
+    }
+
+    internal static byte[] EncodeEcdsaP256Spki(ReadOnlySpan<byte> x, ReadOnlySpan<byte> y) =>
+        Crypto.EncodeEcdsaSubjectPublicKeyInfo(x, y, 256);
+
+    internal static int? TryDetectEcKeySizeBits(ReadOnlySpan<byte> publicKeySpki)
+    {
+        foreach (var size in (ReadOnlySpan<int>)[384, 521])
+        {
+            try
+            {
+                _ = Crypto.ExtractEcdsaPublicKeyCoordinates(publicKeySpki, size);
+                return size;
+            }
+            catch (Exception ex) when (ex is CryptographicException or ArgumentException)
+            {
+            }
+        }
+
+        return null;
+    }
+
+    internal static bool IsEcCurveMismatch(Exception ex) =>
+        ex is CryptographicException cryptoEx && IsCurveMismatch(cryptoEx);
 
     internal static byte[] SignRsa256(ReadOnlySpan<byte> data, ReadOnlySpan<byte> privateKeyBytes, RSASignaturePadding padding, string paramName)
     {
@@ -378,5 +560,7 @@ internal static class CryptoBackend
 
     private static bool IsCurveMismatch(CryptographicException ex) =>
         ex.Message.IndexOf("curve OID mismatch", StringComparison.Ordinal) >= 0 ||
-        ex.Message.IndexOf("curve size mismatch", StringComparison.Ordinal) >= 0;
+        ex.Message.IndexOf("curve size mismatch", StringComparison.Ordinal) >= 0 ||
+        ex.Message.IndexOf("Unsupported EC curve", StringComparison.Ordinal) >= 0 ||
+        ex.Message.IndexOf("explicit curve", StringComparison.Ordinal) >= 0;
 }

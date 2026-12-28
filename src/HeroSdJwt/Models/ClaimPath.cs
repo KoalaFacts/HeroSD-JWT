@@ -129,7 +129,7 @@ internal readonly struct ClaimPath
                 }
 
                 var baseName = pathComponents[0];
-                var nestedPath = string.Join(".", pathComponents.Skip(1));
+                var nestedPath = claimSpec[(dotIndex + 1)..];
 
                 return new ClaimPath(claimSpec, baseName, null, nestedPath, pathComponents);
             }
@@ -164,14 +164,19 @@ internal readonly struct ClaimPath
                     nameof(claimSpec));
             }
 
-            // Extract and parse index
-            var indexStr = claimSpec[(openBracket + 1)..closeBracket];
-            if (string.IsNullOrWhiteSpace(indexStr))
+            // Extract and parse index without allocating a substring on .NET 8+.
+#if NET8_0_OR_GREATER
+            var indexSpan = claimSpec.AsSpan(openBracket + 1, closeBracket - openBracket - 1);
+            if (indexSpan.IsWhiteSpace())
+#else
+            var indexSpan = claimSpec[(openBracket + 1)..closeBracket];
+            if (string.IsNullOrWhiteSpace(indexSpan))
+#endif
             {
                 throw new ArgumentException($"Invalid claim specification '{claimSpec}': array index cannot be empty", nameof(claimSpec));
             }
 
-            if (!int.TryParse(indexStr, out var index))
+            if (!int.TryParse(indexSpan, out var index))
             {
                 throw new ArgumentException($"Invalid claim specification '{claimSpec}': array index must be a valid integer", nameof(claimSpec));
             }
@@ -182,8 +187,8 @@ internal readonly struct ClaimPath
             // index (e.g. "items[1]"). Accepting aliases like "[01]", "[+1]"
             // or "[ 1]" makes a selector valid during issuance but unusable
             // with the same spelling during presentation.
-            var canonicalIndex = indexStr.Length == 1 || indexStr[0] != '0';
-            foreach (var digit in indexStr)
+            var canonicalIndex = indexSpan.Length == 1 || indexSpan[0] != '0';
+            foreach (var digit in indexSpan)
             {
                 if (digit is < '0' or > '9')
                 {

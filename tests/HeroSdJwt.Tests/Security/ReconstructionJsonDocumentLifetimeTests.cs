@@ -10,6 +10,7 @@ namespace HeroSdJwt.Tests.Security;
 /// Reconstructing verified claims must release parser-owned buffers without
 /// invalidating the returned, independently owned JsonElement.
 /// </summary>
+[Collection("AllocationAndPoolEvents")]
 public sealed class ReconstructionJsonDocumentLifetimeTests
 {
     [Theory]
