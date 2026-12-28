@@ -3,10 +3,10 @@ using System.Text.Json;
 namespace HeroSdJwt.Verification;
 
 /// <summary>
-/// Allocation-free JOSE protected-header reader built on <see cref="Utf8JsonReader"/>.
-/// Enforces the same strict parameter, duplicate-name (including escaped JSON names),
-/// and Unicode validity guarantees as <see cref="JoseHeaderGuard"/> and
-/// <see cref="JsonObjectMemberGuard"/> without allocating a <see cref="JsonDocument"/>.
+/// Zero-allocation JOSE header reader built directly on <see cref="Utf8JsonReader"/>.
+/// Enforces strict RFC 7515/7797 parameter validation (rejecting <c>crit</c>, <c>b64</c>,
+/// malformed registered strings, lone surrogates, and duplicate member names) without
+/// allocating a <see cref="JsonDocument"/>.
 /// </summary>
 internal static class JoseHeaderReader
 {

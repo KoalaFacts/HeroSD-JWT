@@ -1626,27 +1626,6 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         };
     }
 
-    /// <summary>
-    /// Recursively collects all _sd array digests from a JSON element.
-    /// This supports nested selective disclosure structures per SD-JWT spec.
-    /// </summary>
-    private static bool IsKeyBindingJwtType(JsonElement header)
-    {
-        if (!header.TryGetProperty("typ", out var typElement) ||
-            typElement.ValueKind != JsonValueKind.String)
-        {
-            return false;
-        }
-
-        if (!TryGetString(typElement, out var typ) || typ is null || string.IsNullOrEmpty(typ))
-        {
-            return false;
-        }
-
-        return typ.Equals("kb+jwt", StringComparison.OrdinalIgnoreCase) ||
-            typ.Equals("application/kb+jwt", StringComparison.OrdinalIgnoreCase);
-    }
-
     private static bool TryGetString(JsonElement element, out string? value)
     {
         try
@@ -1661,6 +1640,10 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         }
     }
 
+    /// <summary>
+    /// Recursively collects all _sd array digests from a JSON element.
+    /// This supports nested selective disclosure structures per SD-JWT spec.
+    /// </summary>
     private static bool CollectAllSdDigests(
         JsonElement element,
         List<Digest> digests,

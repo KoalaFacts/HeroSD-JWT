@@ -289,7 +289,7 @@ internal static class CryptoBackend
     }
 
     internal static bool IsEcCurveMismatch(Exception ex) =>
-        ex is CryptographicException cryptoEx && IsCurveMismatch(cryptoEx);
+        ex is KeyFormatException { FailureReason: KeyValidationFailureReason.CurveMismatch };
 
     internal static byte[] SignRsa256(ReadOnlySpan<byte> data, ReadOnlySpan<byte> privateKeyBytes, RSASignaturePadding padding, string paramName)
     {
@@ -506,7 +506,7 @@ internal static class CryptoBackend
         {
             return CryptoSignatures.VerifyEd25519(publicKeyBytes, data, signature);
         }
-        catch (CryptographicException ex) when (ex.Message.IndexOf("not a canonical point encoding", StringComparison.Ordinal) >= 0)
+        catch (KeyFormatException ex) when (ex.FailureReason == KeyValidationFailureReason.NonCanonicalPoint)
         {
             return false;
         }
@@ -556,11 +556,8 @@ internal static class CryptoBackend
     };
 
     private static bool IsRsaKeyTooSmall(CryptographicException ex) =>
-        ex.Message.IndexOf("below the minimum required", StringComparison.Ordinal) >= 0;
+        ex is KeyFormatException { FailureReason: KeyValidationFailureReason.WeakKeySize };
 
     private static bool IsCurveMismatch(CryptographicException ex) =>
-        ex.Message.IndexOf("curve OID mismatch", StringComparison.Ordinal) >= 0 ||
-        ex.Message.IndexOf("curve size mismatch", StringComparison.Ordinal) >= 0 ||
-        ex.Message.IndexOf("Unsupported EC curve", StringComparison.Ordinal) >= 0 ||
-        ex.Message.IndexOf("explicit curve", StringComparison.Ordinal) >= 0;
+        ex is KeyFormatException { FailureReason: KeyValidationFailureReason.CurveMismatch };
 }

@@ -173,6 +173,116 @@ public class CryptoBackendContractTests
         Assert.Equal(ErrorCode.InvalidInput, spkiEx.ErrorCode);
     }
 
+    [Fact]
+    public void Should_ReturnFalseForNonCanonicalEd25519Point_AndThrowForMalformedKey()
+    {
+        var nonCanonicalPoint = new byte[32];
+        Array.Fill(nonCanonicalPoint, (byte)0xFF);
+        var signature = new byte[64];
+
+        // Non-canonical 32-byte point must fail closed with false (via KeyValidationFailureReason.NonCanonicalPoint), not throw.
+        Assert.False(CryptoBackend.VerifyEd25519(_sampleData, signature, nonCanonicalPoint));
+
+        // Wrong length still throws SdJwtException(InvalidInput).
+        var ex = Assert.Throws<SdJwtException>(() =>
+            CryptoBackend.VerifyEd25519(_sampleData, signature, new byte[31]));
+        Assert.Equal(ErrorCode.InvalidInput, ex.ErrorCode);
+    }
+
+    [Fact]
+    public void Should_RejectOffCurveEcdsaP256Point_When_ExtractingCoordinatesOrConvertingToJwk()
+    {
+        var offCurveSpki = CryptoBackend.EncodeEcdsaP256Spki(new byte[32], new byte[32]);
+
+        var ex = Assert.ThrowsAny<Exception>(() =>
+            CryptoBackend.ExtractEcdsaP256Coordinates(offCurveSpki));
+        Assert.True(
+            ex is CryptographicException or PlatformNotSupportedException,
+            $"Expected CryptographicException or PlatformNotSupportedException, got {ex.GetType().FullName}: {ex.Message}");
+        Assert.Throws<ArgumentException>(() =>
+            new EcPublicKeyConverter().ToJwk(offCurveSpki));
+    }
+
+    [Fact]
+    public void Should_MatchTrySignParity_AndEnforceTypedKeyValidationErrors()
+    {
+        // HMAC TrySign parity and undersized buffer check.
+        var k256 = CryptoBackend.GenerateHmacKey(256);
+        var k384 = CryptoBackend.GenerateHmacKey(384);
+        var k512 = CryptoBackend.GenerateHmacKey(512);
+
+        Span<byte> hmacBuf = stackalloc byte[64];
+        Assert.False(CryptoBackend.TrySignHmacSha256(_sampleData, k256, hmacBuf[..31], out _));
+        Assert.True(CryptoBackend.TrySignHmacSha256(_sampleData, k256, hmacBuf, out var h256Len));
+        Assert.Equal(CryptoBackend.SignHmacSha256(_sampleData, k256), hmacBuf[..h256Len].ToArray());
+
+        Assert.True(CryptoBackend.TrySignHmacSha384(_sampleData, k384, hmacBuf, out var h384Len));
+        Assert.Equal(CryptoBackend.SignHmacSha384(_sampleData, k384), hmacBuf[..h384Len].ToArray());
+
+        Assert.True(CryptoBackend.TrySignHmacSha512(_sampleData, k512, hmacBuf, out var h512Len));
+        Assert.Equal(CryptoBackend.SignHmacSha512(_sampleData, k512), hmacBuf[..h512Len].ToArray());
+
+        // RSA TrySign parity, undersized buffer check, and typed WeakKeySize error.
+        var rsaKp = CryptoBackend.GenerateRsaKeyPair(2048);
+        Span<byte> rsaBuf = stackalloc byte[256];
+        Assert.False(CryptoBackend.TrySignRsa256(_sampleData, rsaKp.PrivateKey, RSASignaturePadding.Pkcs1, "key", rsaBuf[..128], out _));
+        Assert.True(CryptoBackend.TrySignRsa256(_sampleData, rsaKp.PrivateKey, RSASignaturePadding.Pkcs1, "key", rsaBuf, out var rsaLen));
+        Assert.Equal(CryptoBackend.SignRsa256(_sampleData, rsaKp.PrivateKey, RSASignaturePadding.Pkcs1, "key"), rsaBuf[..rsaLen].ToArray());
+
+        using var weakRsa = RSA.Create(1024);
+        var weakPriv = weakRsa.ExportPkcs8PrivateKey();
+        var weakBuf = new byte[256];
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            CryptoBackend.TrySignRsa256(_sampleData, weakPriv, RSASignaturePadding.Pkcs1, "key", weakBuf, out _));
+
+        // ECDSA TrySign parity and typed CurveMismatch error.
+        using var p256 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var p384 = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+        var p256Priv = p256.ExportPkcs8PrivateKey();
+        var p256Pub = p256.ExportSubjectPublicKeyInfo();
+        var p384Priv = p384.ExportPkcs8PrivateKey();
+        Span<byte> ecBuf = stackalloc byte[132];
+
+        Assert.True(CryptoBackend.TrySignEcdsa(_sampleData, p256Priv, HashAlgorithmName.SHA256, CryptoBackend.P256_OID, "ES256", "P-256 (secp256r1)", "key", ecBuf, out var ecLen));
+        Assert.True(CryptoBackend.VerifyEcdsa(_sampleData, ecBuf[..ecLen], p256Pub, HashAlgorithmName.SHA256, CryptoBackend.P256_OID, 64, "ES256", "P-256 (secp256r1)"));
+
+        var ecMismatch = Assert.Throws<ArgumentException>(() =>
+            CryptoBackend.TrySignEcdsa(_sampleData, p384Priv, HashAlgorithmName.SHA256, CryptoBackend.P256_OID, "ES256", "P-256 (secp256r1)", "key", new byte[132], out _));
+        Assert.Contains("requires P-256 (secp256r1) curve", ecMismatch.Message, StringComparison.Ordinal);
+
+        // Holder ECDSA P-256 TrySign parity and typed CurveMismatch error.
+        Assert.True(CryptoBackend.TrySignEcdsaP256Holder(_sampleData, p256Priv, "holderPrivateKey", ecBuf, out var holderLen));
+        Assert.True(CryptoBackend.VerifyEcdsaP256Holder(_sampleData, ecBuf[..holderLen], p256Pub));
+
+        var holderMismatch = Assert.Throws<ArgumentException>(() =>
+            CryptoBackend.TrySignEcdsaP256Holder(_sampleData, p384Priv, "holderPrivateKey", new byte[132], out _));
+        Assert.Contains("NIST P-256", holderMismatch.Message, StringComparison.Ordinal);
+
+        // Ed25519 TrySign parity.
+        var edKp = CryptoBackend.GenerateEd25519KeyPair();
+        Span<byte> edBuf = stackalloc byte[64];
+        Assert.False(CryptoBackend.TrySignEd25519(_sampleData, edKp.PrivateKey, "key", edBuf[..63], out _));
+        Assert.True(CryptoBackend.TrySignEd25519(_sampleData, edKp.PrivateKey, "key", edBuf, out var edLen));
+        Assert.Equal(CryptoBackend.SignEd25519(_sampleData, edKp.PrivateKey, "key"), edBuf[..edLen].ToArray());
+
+#if NET10_0_OR_GREATER
+        if (HeroCrypt.Operations.MLDsaOperations.IsSupported())
+        {
+            var kp65 = CryptoBackend.GenerateMlDsa65KeyPair();
+            var buf65 = new byte[3309];
+            Assert.True(CryptoBackend.TrySignMlDsa65(_sampleData, kp65.PrivateKey, "key", buf65, out var len65));
+            Assert.Equal(3309, len65);
+            Assert.True(CryptoBackend.VerifyMlDsa65(_sampleData, buf65, kp65.PublicKey));
+
+            var kp87 = CryptoBackend.GenerateMlDsa87KeyPair();
+            var buf87 = new byte[4627];
+            Assert.True(CryptoBackend.TrySignMlDsa87(_sampleData, kp87.PrivateKey, "key", buf87, out var len87));
+            Assert.Equal(4627, len87);
+            Assert.True(CryptoBackend.VerifyMlDsa87(_sampleData, buf87, kp87.PublicKey));
+        }
+#endif
+    }
+
 #if NET10_0_OR_GREATER
     [Fact]
     public void Should_RoundTripMlDsa65And87_OrThrowPlatformNotSupported()
