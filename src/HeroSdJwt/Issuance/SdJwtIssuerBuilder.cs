@@ -1,5 +1,6 @@
 using HeroSdJwt.Cryptography;
 using HeroSdJwt.Models;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using HashAlgorithm = HeroSdJwt.Primitives.HashAlgorithm;
@@ -150,6 +151,34 @@ public sealed class SdJwtIssuerBuilder
         return this;
     }
 
+    private void SetRawSigningKey(byte[] key, SignatureAlgorithm algorithm)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        if (_signingKey is not null)
+        {
+            CryptographicOperations.ZeroMemory(_signingKey);
+        }
+
+        _signingKeyHandle = null;
+        _signingKey = (byte[])key.Clone();
+        _signatureAlgorithm = algorithm;
+    }
+
+    /// <summary>
+    /// Zeroes and clears any owned signing key material stored in this builder, and releases
+    /// the reference to any configured <see cref="SdJwtSigningKey"/> handle without disposing it.
+    /// </summary>
+    public void ClearSigningKey()
+    {
+        if (_signingKey is not null)
+        {
+            CryptographicOperations.ZeroMemory(_signingKey);
+            _signingKey = null;
+        }
+
+        _signingKeyHandle = null;
+    }
+
     /// <summary>
     /// Signs the SD-JWT with HMAC-SHA256.
     /// This is the most common and simplest signature algorithm.
@@ -158,8 +187,7 @@ public sealed class SdJwtIssuerBuilder
     public SdJwtIssuerBuilder SignWithHmac(byte[] key)
     {
         // Own the configured key material; caller-owned byte arrays may be cleared or reused.
-        _signingKey = (byte[])(key ?? throw new ArgumentNullException(nameof(key))).Clone();
-        _signatureAlgorithm = SignatureAlgorithm.HS256;
+        SetRawSigningKey(key, SignatureAlgorithm.HS256);
         return this;
     }
 
@@ -170,8 +198,7 @@ public sealed class SdJwtIssuerBuilder
     /// <param name="privateKey">RSA private key in PKCS#8 format.</param>
     public SdJwtIssuerBuilder SignWithRsa(byte[] privateKey)
     {
-        _signingKey = (byte[])(privateKey ?? throw new ArgumentNullException(nameof(privateKey))).Clone();
-        _signatureAlgorithm = SignatureAlgorithm.RS256;
+        SetRawSigningKey(privateKey, SignatureAlgorithm.RS256);
         return this;
     }
 
@@ -182,8 +209,7 @@ public sealed class SdJwtIssuerBuilder
     /// <param name="privateKey">ECDSA private key in PKCS#8 format.</param>
     public SdJwtIssuerBuilder SignWithEcdsa(byte[] privateKey)
     {
-        _signingKey = (byte[])(privateKey ?? throw new ArgumentNullException(nameof(privateKey))).Clone();
-        _signatureAlgorithm = SignatureAlgorithm.ES256;
+        SetRawSigningKey(privateKey, SignatureAlgorithm.ES256);
         return this;
     }
 
@@ -194,8 +220,14 @@ public sealed class SdJwtIssuerBuilder
     public SdJwtIssuerBuilder SignWith(SdJwtSigningKey signingKey)
     {
         ArgumentNullException.ThrowIfNull(signingKey);
+        signingKey.ThrowIfDisposed();
+        if (_signingKey is not null)
+        {
+            CryptographicOperations.ZeroMemory(_signingKey);
+            _signingKey = null;
+        }
+
         _signingKeyHandle = signingKey;
-        _signingKey = null;
         _signatureAlgorithm = signingKey.Algorithm;
         return this;
     }
@@ -213,8 +245,7 @@ public sealed class SdJwtIssuerBuilder
             throw new ArgumentException($"Unsupported algorithm: {algorithm}", nameof(algorithm));
         }
 
-        _signingKey = (byte[])signingKey.Clone();
-        _signatureAlgorithm = algorithm;
+        SetRawSigningKey(signingKey, algorithm);
         return this;
     }
 
@@ -224,8 +255,7 @@ public sealed class SdJwtIssuerBuilder
     /// <param name="key">HMAC key (minimum 384 bits / 48 bytes per RFC 7518 Section 3.2).</param>
     public SdJwtIssuerBuilder SignWithHmacSha384(byte[] key)
     {
-        _signingKey = (byte[])(key ?? throw new ArgumentNullException(nameof(key))).Clone();
-        _signatureAlgorithm = SignatureAlgorithm.HS384;
+        SetRawSigningKey(key, SignatureAlgorithm.HS384);
         return this;
     }
 
@@ -235,8 +265,7 @@ public sealed class SdJwtIssuerBuilder
     /// <param name="key">HMAC key (minimum 512 bits / 64 bytes per RFC 7518 Section 3.2).</param>
     public SdJwtIssuerBuilder SignWithHmacSha512(byte[] key)
     {
-        _signingKey = (byte[])(key ?? throw new ArgumentNullException(nameof(key))).Clone();
-        _signatureAlgorithm = SignatureAlgorithm.HS512;
+        SetRawSigningKey(key, SignatureAlgorithm.HS512);
         return this;
     }
 
@@ -247,8 +276,7 @@ public sealed class SdJwtIssuerBuilder
     /// <param name="privateKey">RSA private key in PKCS#8 format.</param>
     public SdJwtIssuerBuilder SignWithRsaPss(byte[] privateKey)
     {
-        _signingKey = (byte[])(privateKey ?? throw new ArgumentNullException(nameof(privateKey))).Clone();
-        _signatureAlgorithm = SignatureAlgorithm.PS256;
+        SetRawSigningKey(privateKey, SignatureAlgorithm.PS256);
         return this;
     }
 
@@ -259,8 +287,7 @@ public sealed class SdJwtIssuerBuilder
     /// <param name="privateKey">ECDSA P-384 private key in PKCS#8 format.</param>
     public SdJwtIssuerBuilder SignWithEcdsaP384(byte[] privateKey)
     {
-        _signingKey = (byte[])(privateKey ?? throw new ArgumentNullException(nameof(privateKey))).Clone();
-        _signatureAlgorithm = SignatureAlgorithm.ES384;
+        SetRawSigningKey(privateKey, SignatureAlgorithm.ES384);
         return this;
     }
 
@@ -271,8 +298,7 @@ public sealed class SdJwtIssuerBuilder
     /// <param name="privateKey">ECDSA P-521 private key in PKCS#8 format.</param>
     public SdJwtIssuerBuilder SignWithEcdsaP521(byte[] privateKey)
     {
-        _signingKey = (byte[])(privateKey ?? throw new ArgumentNullException(nameof(privateKey))).Clone();
-        _signatureAlgorithm = SignatureAlgorithm.ES512;
+        SetRawSigningKey(privateKey, SignatureAlgorithm.ES512);
         return this;
     }
 
@@ -284,8 +310,7 @@ public sealed class SdJwtIssuerBuilder
     /// <param name="privateKey">Ed25519 32-byte seed or RFC 8410 PKCS#8 key.</param>
     public SdJwtIssuerBuilder SignWithEd25519(byte[] privateKey)
     {
-        _signingKey = (byte[])(privateKey ?? throw new ArgumentNullException(nameof(privateKey))).Clone();
-        _signatureAlgorithm = SignatureAlgorithm.EdDSA;
+        SetRawSigningKey(privateKey, SignatureAlgorithm.EdDSA);
         return this;
     }
 
@@ -298,8 +323,7 @@ public sealed class SdJwtIssuerBuilder
     {
         ArgumentNullException.ThrowIfNull(privateKey);
 #if NET10_0_OR_GREATER
-        _signingKey = (byte[])privateKey.Clone();
-        _signatureAlgorithm = SignatureAlgorithm.MLDSA65;
+        SetRawSigningKey(privateKey, SignatureAlgorithm.MLDSA65);
         return this;
 #else
         throw new NotSupportedException("ML-DSA-65 signing requires .NET 10 or later.");
@@ -315,8 +339,7 @@ public sealed class SdJwtIssuerBuilder
     {
         ArgumentNullException.ThrowIfNull(privateKey);
 #if NET10_0_OR_GREATER
-        _signingKey = (byte[])privateKey.Clone();
-        _signatureAlgorithm = SignatureAlgorithm.MLDSA87;
+        SetRawSigningKey(privateKey, SignatureAlgorithm.MLDSA87);
         return this;
 #else
         throw new NotSupportedException("ML-DSA-87 signing requires .NET 10 or later.");

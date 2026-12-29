@@ -46,6 +46,7 @@ public sealed class KeyBindingValidator(TimeProvider timeProvider) : IKeyBinding
         ReadOnlySpan<char> expectedNonce)
     {
         ArgumentNullException.ThrowIfNull(holderVerificationKey);
+        holderVerificationKey.ThrowIfDisposed();
 
         if (holderVerificationKey.Algorithm != SignatureAlgorithm.ES256 ||
             expectedSdJwtHash.IsEmpty || expectedSdJwtHash.IsWhiteSpace() ||
@@ -88,7 +89,7 @@ public sealed class KeyBindingValidator(TimeProvider timeProvider) : IKeyBinding
 
         if (string.IsNullOrWhiteSpace(expectedSdJwtHash) ||
             keyBindingJwt.Length > Constants.MAX_JWT_SIZE_BYTES ||
-            expectedAudience is null ||
+            string.IsNullOrWhiteSpace(expectedAudience) ||
             string.IsNullOrWhiteSpace(expectedNonce))
         {
             return false;

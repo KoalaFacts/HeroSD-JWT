@@ -1,6 +1,7 @@
 using HeroSdJwt.Exceptions;
 using System.Buffers;
 using System.Buffers.Text;
+using System.Security.Cryptography;
 using System.Text;
 using ErrorCode = HeroSdJwt.Primitives.ErrorCode;
 
@@ -185,14 +186,20 @@ public static class Base64UrlEncoder
             var byteCount = _strictUtf8.GetByteCount(text);
             ArgumentOutOfRangeException.ThrowIfGreaterThan(byteCount, MAX_INPUT_LENGTH, nameof(text));
 
+            var written = 0;
             var rented = ArrayPool<byte>.Shared.Rent(byteCount);
             try
             {
-                var written = _strictUtf8.GetBytes(text, 0, text.Length, rented, 0);
+                written = _strictUtf8.GetBytes(text, 0, text.Length, rented, 0);
                 return Base64Url.EncodeToString(rented.AsSpan(0, written));
             }
             finally
             {
+                if (written > 0)
+                {
+                    CryptographicOperations.ZeroMemory(rented.AsSpan(0, written));
+                }
+
                 ArrayPool<byte>.Shared.Return(rented);
             }
         }
@@ -434,6 +441,11 @@ public static class Base64UrlEncoder
             _rented = null;
             if (rented is not null)
             {
+                if (_length > 0)
+                {
+                    CryptographicOperations.ZeroMemory(rented.AsSpan(0, _length));
+                }
+
                 ArrayPool<byte>.Shared.Return(rented);
             }
         }
@@ -488,10 +500,11 @@ public static class Base64UrlEncoder
         var decodedLength = (base64Url.Length / 4) * 3 + (remainder == 2 ? 1 : remainder == 3 ? 2 : 0);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(decodedLength, MAX_INPUT_LENGTH, nameof(base64Url));
 
+        var written = 0;
         var rented = ArrayPool<byte>.Shared.Rent(decodedLength);
         try
         {
-            if (!TryDecodeCharsToSpan(base64Url, rented.AsSpan(0, decodedLength), out var written))
+            if (!TryDecodeCharsToSpan(base64Url, rented.AsSpan(0, decodedLength), out written))
             {
                 throw new SdJwtException("Invalid base64url encoding", ErrorCode.InvalidInput);
             }
@@ -512,6 +525,11 @@ public static class Base64UrlEncoder
         }
         catch
         {
+            if (written > 0)
+            {
+                CryptographicOperations.ZeroMemory(rented.AsSpan(0, written));
+            }
+
             ArrayPool<byte>.Shared.Return(rented);
             throw;
         }

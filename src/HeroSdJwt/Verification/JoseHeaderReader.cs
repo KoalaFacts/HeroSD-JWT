@@ -237,9 +237,34 @@ internal static class JoseHeaderReader
                                     {
                                         keyIdLength = System.Text.Encoding.UTF8.GetChars(reader.ValueSpan, keyIdDestination);
                                     }
-                                    else if (reader.ValueSpan.Length > keyIdDestination.Length && !reader.ValueIsEscaped)
+                                    else if (!reader.ValueIsEscaped)
                                     {
-                                        keyIdTooLong = true;
+#if NETSTANDARD2_0
+                                        var unescaped = reader.GetString();
+                                        if (unescaped is null)
+                                        {
+                                            invalidOrUnsupported = true;
+                                        }
+                                        else if (unescaped.Length > keyIdDestination.Length)
+                                        {
+                                            keyIdTooLong = true;
+                                        }
+                                        else
+                                        {
+                                            unescaped.AsSpan().CopyTo(keyIdDestination);
+                                            keyIdLength = unescaped.Length;
+                                        }
+#else
+                                        var charCount = System.Text.Encoding.UTF8.GetCharCount(reader.ValueSpan);
+                                        if (charCount > keyIdDestination.Length)
+                                        {
+                                            keyIdTooLong = true;
+                                        }
+                                        else
+                                        {
+                                            keyIdLength = System.Text.Encoding.UTF8.GetChars(reader.ValueSpan, keyIdDestination);
+                                        }
+#endif
                                     }
                                     else
                                     {
@@ -330,9 +355,17 @@ internal static class JoseHeaderReader
                     }
                 }
 
-                if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+                else if (reader.TokenType == JsonTokenType.String && !TryValidateNestedValue(ref reader, headerUtf8, depth: 1))
                 {
-                    reader.Skip();
+                    result = new ParsedJoseHeader(null, false, false, false, null, false, hasInvalidOrUnsupportedParameters: true);
+                    return true;
+                }
+
+                if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray &&
+                    !TryValidateNestedValue(ref reader, headerUtf8, depth: 1))
+                {
+                    result = new ParsedJoseHeader(null, false, false, false, null, false, hasInvalidOrUnsupportedParameters: true);
+                    return true;
                 }
             }
 
@@ -382,6 +415,113 @@ internal static class JoseHeaderReader
         }
 
         return true;
+    }
+
+    private static bool TryValidateNestedValue(ref Utf8JsonReader reader, ReadOnlySpan<byte> jsonUtf8, int depth)
+    {
+        if (depth > MAX_DEPTH)
+        {
+            return false;
+        }
+
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            if (!reader.ValueIsEscaped)
+            {
+                return true;
+            }
+
+            try
+            {
+                return reader.GetString() is not null;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
+        if (reader.TokenType == JsonTokenType.StartObject)
+        {
+            HashSet<string>? seenNames = null;
+            Span<int> propStarts = stackalloc int[MAX_SMALL_OBJECT_MEMBERS];
+            Span<int> propLens = stackalloc int[MAX_SMALL_OBJECT_MEMBERS];
+            var propCount = 0;
+
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                if (reader.TokenType != JsonTokenType.PropertyName ||
+                    !TryTrackMemberName(ref reader, jsonUtf8, propStarts, propLens, ref propCount, ref seenNames) ||
+                    !reader.Read() ||
+                    !TryValidateNestedValue(ref reader, jsonUtf8, depth + 1))
+                {
+                    return false;
+                }
+            }
+
+            return reader.TokenType == JsonTokenType.EndObject;
+        }
+
+        if (reader.TokenType == JsonTokenType.StartArray)
+        {
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+            {
+                if (!TryValidateNestedValue(ref reader, jsonUtf8, depth + 1))
+                {
+                    return false;
+                }
+            }
+
+            return reader.TokenType == JsonTokenType.EndArray;
+        }
+
+        return true;
+    }
+
+    private static bool TryTrackMemberName(
+        ref Utf8JsonReader reader,
+        ReadOnlySpan<byte> jsonUtf8,
+        scoped Span<int> propStarts,
+        scoped Span<int> propLens,
+        ref int propCount,
+        ref HashSet<string>? seenNames)
+    {
+        if (seenNames is null &&
+            !reader.ValueIsEscaped &&
+            propCount < propStarts.Length &&
+            reader.TokenStartIndex < jsonUtf8.Length &&
+            jsonUtf8[(int)reader.TokenStartIndex] == (byte)'"')
+        {
+            var rawStart = (int)reader.TokenStartIndex + 1;
+            var rawLen = reader.ValueSpan.Length;
+            if (rawStart + rawLen <= jsonUtf8.Length)
+            {
+                var rawName = jsonUtf8.Slice(rawStart, rawLen);
+                for (var i = 0; i < propCount; i++)
+                {
+                    if (jsonUtf8.Slice(propStarts[i], propLens[i]).SequenceEqual(rawName))
+                    {
+                        return false;
+                    }
+                }
+
+                propStarts[propCount] = rawStart;
+                propLens[propCount] = rawLen;
+                propCount++;
+                return true;
+            }
+        }
+
+        seenNames ??= PromoteToHashSet(jsonUtf8, propStarts, propLens, propCount);
+        try
+        {
+            var name = reader.GetString();
+            return name is not null && seenNames.Add(name);
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     private static HashSet<string> PromoteToHashSet(

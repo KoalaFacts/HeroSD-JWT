@@ -227,6 +227,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
     {
         ArgumentNullException.ThrowIfNull(presentation);
         ArgumentNullException.ThrowIfNull(verificationKey);
+        verificationKey.ThrowIfDisposed();
 
         var result = VerifyPresentationInternalAsync(
             presentation,
@@ -253,6 +254,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
     {
         ArgumentNullException.ThrowIfNull(presentation);
         ArgumentNullException.ThrowIfNull(verificationKey);
+        verificationKey.ThrowIfDisposed();
 
         try
         {
@@ -282,6 +284,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
     {
         ArgumentNullException.ThrowIfNull(presentation);
         ArgumentNullException.ThrowIfNull(verificationKey);
+        verificationKey.ThrowIfDisposed();
 
         return RequireValidAsync(VerifyPresentationInternalAsync(
             presentation,
@@ -302,6 +305,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
     {
         ArgumentNullException.ThrowIfNull(presentation);
         ArgumentNullException.ThrowIfNull(verificationKey);
+        verificationKey.ThrowIfDisposed();
 
         try
         {
@@ -693,19 +697,6 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                         ErrorCode.KeyResolverMissing);
                 }
 
-                // Preserve algorithm/key-type, kid and resolver configuration
-                // diagnostics before checking impossible JOSE signature sizes.
-                // Avoid external key resolution for a signature that cannot
-                // authenticate a JWT under the built-in validator.
-                if (_signatureValidator.GetType() == typeof(SignatureValidator) &&
-                    SignatureValidator.HasImpossibleEncodedSignatureLength(algorithm, jwt.Length - secondDot - 1))
-                {
-                    _ = Base64UrlEncoder.DecodeBytes(jwt.AsSpan(secondDot + 1));
-                    errors.Add(ErrorCode.InvalidInput);
-                    errorDetails.Add("JWT signature has invalid length for its algorithm");
-                    return new VerificationResult(errors, string.Join("; ", errorDetails));
-                }
-
                 // A plausible signature length is not enough to justify a
                 // remote key lookup: padding, invalid characters and nonzero
                 // unused bits still make the compact JWS impossible to verify.
@@ -714,6 +705,18 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 {
                     errors.Add(ErrorCode.InvalidInput);
                     errorDetails.Add("JWT signature has invalid base64url encoding");
+                    return new VerificationResult(errors, string.Join("; ", errorDetails));
+                }
+
+                // Preserve algorithm/key-type, kid and resolver configuration
+                // diagnostics before checking impossible JOSE signature sizes.
+                // Avoid external key resolution for a signature that cannot
+                // authenticate a JWT under the built-in validator.
+                if (_signatureValidator.GetType() == typeof(SignatureValidator) &&
+                    SignatureValidator.HasImpossibleEncodedSignatureLength(algorithm, jwt.Length - secondDot - 1))
+                {
+                    errors.Add(ErrorCode.InvalidInput);
+                    errorDetails.Add("JWT signature has invalid length for its algorithm");
                     return new VerificationResult(errors, string.Join("; ", errorDetails));
                 }
 
@@ -990,6 +993,17 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 return new VerificationResult(errors, string.Join("; ", errorDetails));
             }
 
+            if (verificationKeyHandle is not null)
+            {
+                verificationKeyHandle.ThrowIfDisposed();
+                if (verificationKeyHandle.KeyType != _options.ExpectedKeyType)
+                {
+                    errors.Add(ErrorCode.AlgorithmConfusion);
+                    errorDetails.Add("Verification key type does not match expected key type policy");
+                    return new VerificationResult(errors, string.Join("; ", errorDetails));
+                }
+            }
+
             // The built-in decoder already rejects noncanonical signatures,
             // but the generic provider-error catch below would misclassify
             // malformed JOSE text as an ordinary signature mismatch. Match
@@ -1034,6 +1048,10 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             catch (AlgorithmNotSupportedException)
             {
                 throw; // Preserve the built-in validator's existing exception contract.
+            }
+            catch (ObjectDisposedException)
+            {
+                throw;
             }
             catch (OperationCanceledException)
             {
@@ -1384,10 +1402,11 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                     var prefixLength = presentation.Length - keyBindingJwt.Length;
                     var prefixSpan = presentation.AsSpan(0, prefixLength);
                     var maxByteCount = System.Text.Encoding.UTF8.GetByteCount(prefixSpan);
+                    var bytesWritten = 0;
                     var rented = ArrayPool<byte>.Shared.Rent(maxByteCount);
                     try
                     {
-                        var bytesWritten = System.Text.Encoding.UTF8.GetBytes(prefixSpan, rented);
+                        bytesWritten = System.Text.Encoding.UTF8.GetBytes(prefixSpan, rented);
                         var sdJwtBytes = rented.AsSpan(0, bytesWritten);
                         Span<byte> hashBytes = stackalloc byte[64];
                         var hashLength = algorithm switch
@@ -1401,6 +1420,11 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                     }
                     finally
                     {
+                        if (bytesWritten > 0)
+                        {
+                            CryptographicOperations.ZeroMemory(rented.AsSpan(0, bytesWritten));
+                        }
+
                         ArrayPool<byte>.Shared.Return(rented);
                     }
                 }

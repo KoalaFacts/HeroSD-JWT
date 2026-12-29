@@ -9,6 +9,7 @@ using HeroSdJwt.Presentation;
 using HeroSdJwt.Primitives;
 using HeroSdJwt.Verification;
 using System.Security.Cryptography;
+using System.Text.Json;
 using HashAlgorithm = HeroSdJwt.Primitives.HashAlgorithm;
 
 namespace HeroSdJwt.Tests.Fuzz;
@@ -265,5 +266,192 @@ public class SdJwtPropertyFuzzTests
                 var res = verifier.TryVerifyPresentation(mutated, _ecKeyPair.PublicKey);
                 Assert.False(res.IsValid);
             }, iter: 300);
+    }
+
+    [Fact]
+    public void JoseHeader_EscapedAndNestedDuplicateOrMalformedUnicode_AlwaysRejected()
+    {
+        var sigValidator = new SignatureValidator();
+        var kbValidator = new KeyBindingValidator();
+        var verifier = TestHelpers.CreateVerifier(new SdJwtVerificationOptions
+        {
+            ExpectedKeyType = VerificationKeyType.Symmetric
+        });
+
+        using var holder = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var holderSpki = holder.ExportSubjectPublicKeyInfo();
+        using var hmacHandle = SdJwtVerificationKey.FromHmac(_hmacKey, SignatureAlgorithm.HS256);
+        using var holderHandle = SdJwtVerificationKey.FromEcdsa(holderSpki, SignatureAlgorithm.ES256);
+
+        var surrogateGen = Gen.OneOfConst("\\uD800", "\\uDBFF", "\\uDC00", "\\uDFFF");
+        var escapedKeyGen = Gen.OneOfConst("\\u0061lg", "\\u006bid", "\\u0074yp", "\\u0065xt");
+        var mutationKindGen = Gen.Int[0, 5];
+
+        Gen.Select(mutationKindGen, surrogateGen, escapedKeyGen, Gen.Int[0, 999])
+            .Sample(tuple =>
+            {
+                var (kind, surrogate, escapedKey, nonceNum) = tuple;
+                var issuerHeader = kind switch
+                {
+                    0 => $"{{\"alg\":\"HS256\",\"typ\":\"JWT\",\"kid\":\"k1\",\"ext\":\"v\",\"{escapedKey}\":\"HS256\",\"n\":{nonceNum}}}",
+                    1 => $"{{\"alg\":\"HS256\",\"typ\":\"JWT\",\"ext\":{{\"a\":{nonceNum},\"\\u0061\":1}}}}",
+                    2 => $"{{\"alg\":\"HS256\",\"typ\":\"JWT\",\"jwk\":{{\"kty\":\"EC\",\"kty\":\"OKP\",\"n\":{nonceNum}}}}}",
+                    3 => $"{{\"alg\":\"HS256\",\"typ\":\"JWT\",\"u\":\"{surrogate}\",\"n\":{nonceNum}}}",
+                    4 => $"{{\"alg\":\"HS256\",\"typ\":\"JWT\",\"ext\":{{\"nested\":[\"{surrogate}\",{nonceNum}]}}}}",
+                    _ => $"{{\"alg\":\"HS256\",\"typ\":\"JWT\",\"{surrogate}\":{nonceNum}}}"
+                };
+                var kbHeader = kind switch
+                {
+                    0 => $"{{\"alg\":\"ES256\",\"typ\":\"kb+jwt\",\"kid\":\"k1\",\"ext\":\"v\",\"{escapedKey}\":\"ES256\",\"n\":{nonceNum}}}",
+                    1 => $"{{\"alg\":\"ES256\",\"typ\":\"kb+jwt\",\"ext\":{{\"a\":{nonceNum},\"\\u0061\":1}}}}",
+                    2 => $"{{\"alg\":\"ES256\",\"typ\":\"kb+jwt\",\"jwk\":{{\"kty\":\"EC\",\"kty\":\"OKP\",\"n\":{nonceNum}}}}}",
+                    3 => $"{{\"alg\":\"ES256\",\"typ\":\"kb+jwt\",\"u\":\"{surrogate}\",\"n\":{nonceNum}}}",
+                    4 => $"{{\"alg\":\"ES256\",\"typ\":\"kb+jwt\",\"ext\":{{\"nested\":[\"{surrogate}\",{nonceNum}]}}}}",
+                    _ => $"{{\"alg\":\"ES256\",\"typ\":\"kb+jwt\",\"{surrogate}\":{nonceNum}}}"
+                };
+
+                var payload = JsonSerializer.Serialize(new
+                {
+                    iss = "https://issuer.example.test",
+                    sub = "u-fuzz",
+                    exp = DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds(),
+                    _sd_alg = "sha-256",
+                    _sd = Array.Empty<string>()
+                });
+                var jwtInput = Base64UrlEncoder.Encode(issuerHeader) + "." + Base64UrlEncoder.Encode(payload);
+                var jwt = jwtInput + "." + Base64UrlEncoder.Encode(HMACSHA256.HashData(_hmacKey, System.Text.Encoding.UTF8.GetBytes(jwtInput)));
+
+                var resolverCalls = 0;
+                Assert.Equal(ErrorCode.InvalidInput, Assert.Throws<SdJwtException>(() => sigValidator.VerifyJwtSignature(jwt, _hmacKey)).ErrorCode);
+                Assert.Equal(ErrorCode.InvalidInput, Assert.Throws<SdJwtException>(() => sigValidator.VerifyJwtSignature(jwt.AsSpan(), hmacHandle)).ErrorCode);
+                Assert.Equal(ErrorCode.InvalidInput, Assert.Throws<SdJwtException>(() => sigValidator.VerifyJwtSignature(jwt.AsSpan(), _ =>
+                {
+                    resolverCalls++;
+                    return hmacHandle;
+                })).ErrorCode);
+
+                var verified = verifier.TryVerifyPresentation(jwt + "~", _ =>
+                {
+                    resolverCalls++;
+                    return _hmacKey;
+                });
+                Assert.False(verified.IsValid);
+                Assert.Contains(ErrorCode.InvalidInput, verified.Errors);
+                Assert.Equal(0, resolverCalls);
+
+                var kbPayload = JsonSerializer.Serialize(new
+                {
+                    sd_hash = "hash-fuzz",
+                    aud = "https://rp.example",
+                    nonce = "nonce-fuzz",
+                    iat = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+                });
+                var kbInput = Base64UrlEncoder.Encode(kbHeader) + "." + Base64UrlEncoder.Encode(kbPayload);
+                var kbSig = holder.SignData(System.Text.Encoding.UTF8.GetBytes(kbInput), HashAlgorithmName.SHA256);
+                var kbJwt = kbInput + "." + Base64UrlEncoder.Encode(kbSig);
+
+                Assert.False(kbValidator.ValidateKeyBinding(kbJwt, holderSpki, "hash-fuzz", "https://rp.example", "nonce-fuzz"));
+                Assert.False(kbValidator.ValidateKeyBinding(kbJwt.AsSpan(), holderHandle, "hash-fuzz".AsSpan(), "https://rp.example".AsSpan(), "nonce-fuzz".AsSpan()));
+            }, iter: 200);
+    }
+
+    [Fact]
+    public void KeyBindingJwt_MaliciousPayloads_AlwaysRejectedWithoutThrowing()
+    {
+        var kbValidator = new KeyBindingValidator();
+        using var holder = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var holderSpki = holder.ExportSubjectPublicKeyInfo();
+        using var holderHandle = SdJwtVerificationKey.FromEcdsa(holderSpki, SignatureAlgorithm.ES256);
+        var headerB64 = Base64UrlEncoder.Encode(/*lang=json,strict*/ """{"alg":"ES256","typ":"kb+jwt"}""");
+
+        var surrogateGen = Gen.OneOfConst("\\uD800", "\\uDC00", "\\uDFFF");
+        var timeOffsetGen = Gen.OneOf(Gen.Int[-10000, -600], Gen.Int[120, 10000]);
+
+        Gen.Select(Gen.Int[0, 9], surrogateGen, timeOffsetGen, Gen.Int[65, 72])
+            .Sample(tuple =>
+            {
+                var (kind, surrogate, offset, depth) = tuple;
+                var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                var payloadJson = kind switch
+                {
+                    0 => $"{{\"sd_hash\":\"hash-fuzz\",\"\\u0073d_hash\":\"hash-fuzz\",\"aud\":\"https://rp.example\",\"nonce\":\"nonce-fuzz\",\"iat\":{now}}}",
+                    1 => $"{{\"sd_hash\":\"hash-fuzz\",\"aud\":\"https://rp.example\",\"aud\":\"https://rp.example\",\"nonce\":\"nonce-fuzz\",\"iat\":{now}}}",
+                    2 => $"{{\"sd_hash\":\"hash-fuzz\",\"aud\":\"https://rp.example\",\"nonce\":\"nonce-fuzz\",\"iat\":{now},\"ext\":{{\"a\":1,\"a\":2}}}}",
+                    3 => $"{{\"sd_hash\":\"hash-fuzz\",\"aud\":\"https://rp.example\",\"nonce\":\"nonce-fuzz\",\"iat\":{now},\"bad\":\"{surrogate}\"}}",
+                    4 => $"{{\"sd_hash\":123,\"aud\":\"https://rp.example\",\"nonce\":\"nonce-fuzz\",\"iat\":{now}}}",
+                    5 => $"{{\"sd_hash\":\"hash-fuzz\",\"aud\":[\"https://rp.example\"],\"nonce\":\"nonce-fuzz\",\"iat\":{now}}}",
+                    6 => $"{{\"sd_hash\":\"hash-fuzz\",\"aud\":\"https://rp.example\",\"nonce\":true,\"iat\":{now}}}",
+                    7 => $"{{\"sd_hash\":\"hash-fuzz\",\"aud\":\"https://rp.example\",\"nonce\":\"nonce-fuzz\",\"iat\":\"{now}\"}}",
+                    8 => $"{{\"sd_hash\":\"hash-fuzz\",\"aud\":\"https://rp.example\",\"nonce\":\"nonce-fuzz\",\"iat\":{now + offset}}}",
+                    _ => $"{{\"sd_hash\":\"hash-fuzz\",\"aud\":\"https://rp.example\",\"nonce\":\"nonce-fuzz\",\"iat\":{now},\"nest\":{new string('[', depth)}1{new string(']', depth)}}}"
+                };
+
+                var input = headerB64 + "." + Base64UrlEncoder.Encode(payloadJson);
+                var sig = holder.SignData(System.Text.Encoding.UTF8.GetBytes(input), HashAlgorithmName.SHA256);
+                var kbJwt = input + "." + Base64UrlEncoder.Encode(sig);
+
+                Assert.False(kbValidator.ValidateKeyBinding(kbJwt, holderSpki, "hash-fuzz", "https://rp.example", "nonce-fuzz"));
+                Assert.False(kbValidator.ValidateKeyBinding(kbJwt.AsSpan(), holderHandle, "hash-fuzz".AsSpan(), "https://rp.example".AsSpan(), "nonce-fuzz".AsSpan()));
+            }, iter: 200);
+    }
+
+    [Fact]
+    public void NestedSdDisclosureChains_ValidDepthAcceptedAndExcessiveDepthRejectedCleanly()
+    {
+        var verifier = TestHelpers.CreateVerifier(new SdJwtVerificationOptions
+        {
+            ExpectedKeyType = VerificationKeyType.Symmetric
+        });
+
+        static string BuildChainedPresentation(int depth, out string leafValue)
+        {
+            leafValue = $"leaf-{depth}";
+            var digestCalc = new DigestCalculator();
+            var disclosures = new List<string>(depth);
+            var currentValueJson = JsonSerializer.Serialize(leafValue);
+            var currentName = "leaf";
+
+            for (var i = depth; i >= 1; i--)
+            {
+                var salt = $"salt-{i:D3}-abcdefghijklmnop";
+                var disclosureJson = $"[\"{salt}\",\"{currentName}\",{currentValueJson}]";
+                var disclosure = Base64UrlEncoder.Encode(disclosureJson);
+                disclosures.Add(disclosure);
+                var digest = digestCalc.ComputeDigest(disclosure, HashAlgorithm.Sha256);
+                currentName = $"n{i - 1}";
+                currentValueJson = $"{{\"_sd\":[\"{digest}\"]}}";
+            }
+
+            disclosures.Reverse();
+            var rootPayload = $"{{\"iss\":\"https://issuer.example.test\",\"sub\":\"chain-user\",\"exp\":{DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds()},\"_sd_alg\":\"sha-256\",\"_sd\":{currentValueJson[(currentValueJson.IndexOf('[', StringComparison.Ordinal))..^1]}}}";
+            var headerB64 = Base64UrlEncoder.Encode(/*lang=json,strict*/ """{"alg":"HS256","typ":"JWT"}""");
+            var input = headerB64 + "." + Base64UrlEncoder.Encode(rootPayload);
+            var sig = Base64UrlEncoder.Encode(HMACSHA256.HashData(_hmacKey, System.Text.Encoding.UTF8.GetBytes(input)));
+            return input + "." + sig + "~" + string.Join("~", disclosures) + "~";
+        }
+
+        Gen.Int[1, 12].Sample(depth =>
+        {
+            var presentation = BuildChainedPresentation(depth, out var expectedLeaf);
+            var result = verifier.VerifyPresentation(presentation, _hmacKey);
+            Assert.True(result.IsValid);
+            var expectedPath = string.Join(".", Enumerable.Range(1, depth - 1).Select(i => $"n{i}")) + (depth > 1 ? ".leaf" : "leaf");
+            Assert.Equal(expectedLeaf, result.DisclosedClaims[expectedPath].GetString());
+        }, iter: 40);
+
+        Gen.Int[65, 75].Sample(depth =>
+        {
+            var presentation = BuildChainedPresentation(depth, out _);
+            var tryResult = verifier.TryVerifyPresentation(presentation, _hmacKey);
+            Assert.False(tryResult.IsValid);
+            Assert.Contains(ErrorCode.MalformedDisclosure, tryResult.Errors);
+
+            var thrown = Assert.Throws<SdJwtException>(() => verifier.VerifyPresentation(presentation, _hmacKey));
+            Assert.Equal(ErrorCode.MalformedDisclosure, thrown.ErrorCode);
+
+            var asyncResult = verifier.TryVerifyPresentationAsync(presentation, _hmacKey, cancellationToken: TestContext.Current.CancellationToken).AsTask().GetAwaiter().GetResult();
+            Assert.False(asyncResult.IsValid);
+            Assert.Contains(ErrorCode.MalformedDisclosure, asyncResult.Errors);
+        }, iter: 20);
     }
 }

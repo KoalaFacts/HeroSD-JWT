@@ -75,6 +75,7 @@ public sealed class SignatureValidator : ISignatureValidator
     public bool VerifyJwtSignature(ReadOnlySpan<char> jwt, SdJwtVerificationKey verificationKey)
     {
         ArgumentNullException.ThrowIfNull(verificationKey);
+        verificationKey.ThrowIfDisposed();
 
         if (jwt.Length > Constants.MAX_JWT_SIZE_BYTES)
         {
@@ -165,17 +166,16 @@ public sealed class SignatureValidator : ISignatureValidator
                     ErrorCode.KeyResolverMissing);
             }
 
-            if (HasImpossibleEncodedSignatureLength(algorithm, signatureSpan.Length))
-            {
-                _ = Base64UrlEncoder.DecodeBytes(signatureSpan);
-                return false;
-            }
-
             if (!HasCanonicalBase64UrlEncoding(signatureSpan))
             {
                 throw new SdJwtException(
                     "JWT signature has invalid base64url encoding",
                     ErrorCode.InvalidInput);
+            }
+
+            if (HasImpossibleEncodedSignatureLength(algorithm, signatureSpan.Length))
+            {
+                return false;
             }
 
             SdJwtVerificationKey? resolvedKey;
@@ -211,6 +211,8 @@ public sealed class SignatureValidator : ISignatureValidator
                     "JWT has no 'kid' parameter and no fallback key was provided",
                     ErrorCode.KeyResolverMissing);
         }
+
+        verificationKey.ThrowIfDisposed();
 
         if (!MatchesAlgorithm(algorithm, verificationKey.Algorithm))
         {
@@ -573,15 +575,6 @@ public sealed class SignatureValidator : ISignatureValidator
                     ErrorCode.KeyResolverMissing);
             }
 
-            // Keep malformed-kid and missing-resolver errors authoritative.
-            // Only structurally valid key IDs may reach a remote resolver,
-            // and impossible fixed-width signatures must never trigger it.
-            if (HasImpossibleEncodedSignatureLength(algorithm, signatureSpan.Length))
-            {
-                _ = Base64UrlEncoder.DecodeBytes(signatureSpan);
-                return false;
-            }
-
             // Badly encoded signatures must not trigger external key-store or
             // KMS lookups just because their encoded length is plausible.
             if (!HasCanonicalBase64UrlEncoding(signatureSpan))
@@ -589,6 +582,14 @@ public sealed class SignatureValidator : ISignatureValidator
                 throw new SdJwtException(
                     "JWT signature has invalid base64url encoding",
                     ErrorCode.InvalidInput);
+            }
+
+            // Keep malformed-kid and missing-resolver errors authoritative.
+            // Only structurally valid key IDs may reach a remote resolver,
+            // and impossible fixed-width signatures must never trigger it.
+            if (HasImpossibleEncodedSignatureLength(algorithm, signatureSpan.Length))
+            {
+                return false;
             }
 
             // Resolve key ID to verification key. Backend exceptions can contain

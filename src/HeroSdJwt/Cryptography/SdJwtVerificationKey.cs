@@ -19,7 +19,7 @@ public sealed class SdJwtVerificationKey : IDisposable
     private readonly MLDsaKeyHandle? _mldsaHandle;
 #endif
     private byte[]? _rawKey;
-    private bool _disposed;
+    private int _disposed;
 
     private SdJwtVerificationKey(
         SignatureAlgorithm algorithm,
@@ -195,9 +195,9 @@ public sealed class SdJwtVerificationKey : IDisposable
 
         return Algorithm switch
         {
-            SignatureAlgorithm.HS256 => signature.Length == 32 && CryptoSignatures.VerifyHmacSha256(_rawKey!, data, signature),
-            SignatureAlgorithm.HS384 => signature.Length == 48 && CryptoSignatures.VerifyHmacSha384(_rawKey!, data, signature),
-            SignatureAlgorithm.HS512 => signature.Length == 64 && CryptoSignatures.VerifyHmacSha512(_rawKey!, data, signature),
+            SignatureAlgorithm.HS256 => signature.Length == 32 && CryptoSignatures.VerifyHmacSha256(GetRawKeyOrThrow(), data, signature),
+            SignatureAlgorithm.HS384 => signature.Length == 48 && CryptoSignatures.VerifyHmacSha384(GetRawKeyOrThrow(), data, signature),
+            SignatureAlgorithm.HS512 => signature.Length == 64 && CryptoSignatures.VerifyHmacSha512(GetRawKeyOrThrow(), data, signature),
             SignatureAlgorithm.RS256 => _rsaHandle!.Verify(data, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1),
             SignatureAlgorithm.PS256 => _rsaHandle!.Verify(data, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pss),
             SignatureAlgorithm.ES256 => _ecdsaHandle!.Verify(data, signature, HashAlgorithmName.SHA256),
@@ -211,6 +211,12 @@ public sealed class SdJwtVerificationKey : IDisposable
         };
     }
 
+    private byte[] GetRawKeyOrThrow()
+    {
+        var rawKey = Volatile.Read(ref _rawKey);
+        return rawKey ?? throw new ObjectDisposedException(nameof(SdJwtVerificationKey));
+    }
+
     private bool VerifyEd25519Core(ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature)
     {
         if (signature.Length != 64)
@@ -220,7 +226,7 @@ public sealed class SdJwtVerificationKey : IDisposable
 
         try
         {
-            return CryptoSignatures.VerifyEd25519(_rawKey, data, signature);
+            return CryptoSignatures.VerifyEd25519(GetRawKeyOrThrow(), data, signature);
         }
         catch (KeyFormatException ex) when (ex.FailureReason == KeyValidationFailureReason.NonCanonicalPoint)
         {
@@ -233,31 +239,26 @@ public sealed class SdJwtVerificationKey : IDisposable
     /// </summary>
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
 
-        _disposed = true;
         _rsaHandle?.Dispose();
         _ecdsaHandle?.Dispose();
 #if NET10_0_OR_GREATER
         _mldsaHandle?.Dispose();
 #endif
-        if (_rawKey is not null)
+        var rawKey = Interlocked.Exchange(ref _rawKey, null);
+        if (rawKey is not null && KeyType == VerificationKeyType.Symmetric)
         {
-            if (KeyType == VerificationKeyType.Symmetric)
-            {
-                CryptographicOperations.ZeroMemory(_rawKey);
-            }
-
-            _rawKey = null;
+            CryptographicOperations.ZeroMemory(rawKey);
         }
     }
 
-    private void ThrowIfDisposed()
+    internal void ThrowIfDisposed()
     {
-        if (_disposed)
+        if (Volatile.Read(ref _disposed) != 0)
         {
             throw new ObjectDisposedException(nameof(SdJwtVerificationKey));
         }

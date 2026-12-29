@@ -161,6 +161,7 @@ public sealed class JwtSigner : IJwtSigner
         {
             if (rentedSigningInput is not null)
             {
+                CryptographicOperations.ZeroMemory(rentedSigningInput.AsSpan(0, signingInputLength));
                 ArrayPool<byte>.Shared.Return(rentedSigningInput);
             }
         }
@@ -181,6 +182,7 @@ public sealed class JwtSigner : IJwtSigner
     {
         ArgumentNullException.ThrowIfNull(payload);
         ArgumentNullException.ThrowIfNull(signingKey);
+        signingKey.ThrowIfDisposed();
 
         var algorithm = signingKey.Algorithm;
         var algName = algorithm switch
@@ -225,6 +227,7 @@ public sealed class JwtSigner : IJwtSigner
         var signingInputLength = headerBase64.Length + 1 + payloadBase64.Length;
         const int StackSigningInputLimit = 1024;
         const int StackSignatureLimit = 512;
+        var maxSigLen = signingKey.MaxSignatureSizeInBytes;
         byte[]? rentedSigningInput = null;
         byte[]? rentedSignature = null;
         try
@@ -238,7 +241,6 @@ public sealed class JwtSigner : IJwtSigner
             _ = System.Text.Encoding.ASCII.GetBytes(
                 payloadBase64.AsSpan(), signingInputBytes[(headerBytesWritten + 1)..]);
 
-            var maxSigLen = signingKey.MaxSignatureSizeInBytes;
             Span<byte> signatureBuffer = maxSigLen <= StackSignatureLimit
                 ? stackalloc byte[maxSigLen]
                 : (rentedSignature = ArrayPool<byte>.Shared.Rent(maxSigLen)).AsSpan(0, maxSigLen);
@@ -261,11 +263,13 @@ public sealed class JwtSigner : IJwtSigner
         {
             if (rentedSigningInput is not null)
             {
+                CryptographicOperations.ZeroMemory(rentedSigningInput.AsSpan(0, signingInputLength));
                 ArrayPool<byte>.Shared.Return(rentedSigningInput);
             }
 
             if (rentedSignature is not null)
             {
+                CryptographicOperations.ZeroMemory(rentedSignature.AsSpan(0, maxSigLen));
                 ArrayPool<byte>.Shared.Return(rentedSignature);
             }
         }
@@ -295,11 +299,12 @@ public sealed class JwtSigner : IJwtSigner
         if (algorithm is SignatureAlgorithm.MLDSA65 or SignatureAlgorithm.MLDSA87)
         {
             const int MaxMlDsaSignatureBytes = 4627;
+            var sigLen = 0;
             var rentedSig = ArrayPool<byte>.Shared.Rent(MaxMlDsaSignatureBytes);
             try
             {
                 var ok = algorithm == SignatureAlgorithm.MLDSA65
-                    ? CryptoBackend.TrySignMlDsa65(signingInputBytes, signingKey, nameof(signingKey), rentedSig, out var sigLen)
+                    ? CryptoBackend.TrySignMlDsa65(signingInputBytes, signingKey, nameof(signingKey), rentedSig, out sigLen)
                     : CryptoBackend.TrySignMlDsa87(signingInputBytes, signingKey, nameof(signingKey), rentedSig, out sigLen);
                 if (!ok)
                 {
@@ -310,6 +315,11 @@ public sealed class JwtSigner : IJwtSigner
             }
             finally
             {
+                if (sigLen > 0)
+                {
+                    CryptographicOperations.ZeroMemory(rentedSig.AsSpan(0, sigLen));
+                }
+
                 ArrayPool<byte>.Shared.Return(rentedSig);
             }
         }

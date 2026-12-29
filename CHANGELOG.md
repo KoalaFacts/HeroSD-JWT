@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- **v3.0.0 Consolidation Step 2 (Security Boundary Hardening, Zeroization & Deepened Fuzzing)**:
+  - Hardened `JoseHeaderReader` with zero-allocation recursive validation for nested duplicate member names and escaped unpaired UTF-16 surrogates, plus UTF-8 char-count `kid` checks so multi-byte non-ASCII `kid` values (`<= 256` chars) report `KeyIdInvalidCharacters` instead of `KeyIdTooLong`.
+  - Tightened `KeyBindingValidator` direct-caller validation (`string.IsNullOrWhiteSpace(expectedAudience)`) and fail-fast `ThrowIfDisposed()` checks across `SdJwtVerifier`, `SignatureValidator`, `KeyBindingValidator`, `JwtSigner`, `KeyBindingGenerator`, and `SdJwtIssuerBuilder`.
+  - Made `SdJwtSigningKey`/`SdJwtVerificationKey` disposal thread-safe (`Interlocked`/`Volatile`), enforced `KeyType == ExpectedKeyType` (`AlgorithmConfusion`) on handle-based verification, propagated `ObjectDisposedException` cleanly instead of misclassifying as `InvalidSignature`, and reordered zero-alloc base64url checks before length checks on resolver paths.
+  - Fixed `SdJwtIssuerBuilder` handle-override bug when switching from `SignWith(SdJwtSigningKey)` to raw `byte[]` `SignWith*`, added `SdJwtIssuerBuilder.ClearSigningKey()` and `KeyPair.ZeroPrivateKey()`, and zeroized sensitive written slices before returning `ArrayPool<byte>.Shared` buffers in `PooledByteBufferWriter`, `Base64UrlEncoder`, `JwtSigner`, `KeyBindingGenerator`, `DigestCalculator`, and `SdJwtVerifier`.
+  - Updated `DisclosureClaimPathMapper.BuildClaimPathMapping` to reject duplicate disclosures with `MalformedDisclosureException` for direct callers.
+  - Added `V3SecurityHardeningAndZeroizationTests` and deepened CsCheck fuzzing in `SdJwtPropertyFuzzTests` (escaped/nested JOSE headers, malicious KB-JWT payloads, and chained `_sd` disclosures up to excessive depth `65–75`).
+
 - **v3.0.0 Wave B (Reusable Zero-Alloc Key Handles, `Utf8JsonReader` KB-JWT, Span `kid` Resolver & `ValueTask`)**:
   - Added reusable `SdJwtSigningKey` / `SdJwtVerificationKey` handles wrapping `HeroCrypt 1.4.0` `RsaKeyHandle`, `EcdsaKeyHandle`, `MLDsaKeyHandle` (and zeroized symmetric/seed bytes), wired into `JwtSigner`, `KeyBindingGenerator`, `SdJwtIssuerBuilder.SignWith(...)`, `SignatureValidator`, `KeyBindingValidator`, and `SdJwtVerifier`.
   - Added zero-allocation `VerificationKeyResolver(ReadOnlySpan<char>)` with span-based `kid` extraction in `JoseHeaderReader` and span-based `KeyIdValidator` / `KeyIdGuard` (0 B/call for HS256/RS256/EdDSA handle & `kid`-resolved verification).

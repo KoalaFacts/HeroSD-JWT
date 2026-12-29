@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+
 namespace HeroSdJwt.Primitives;
 
 /// <summary>
@@ -40,6 +42,15 @@ public readonly record struct KeyPair
 
         PrivateKey = privateKey;
         PublicKey = publicKey;
+    }
+
+    /// <summary>
+    /// Overwrites the private key buffer with zeroes using <see cref="CryptographicOperations.ZeroMemory"/>.
+    /// Does not modify <see cref="PublicKey"/>.
+    /// </summary>
+    public void ZeroPrivateKey()
+    {
+        CryptographicOperations.ZeroMemory(PrivateKey);
     }
 
     /// <summary>

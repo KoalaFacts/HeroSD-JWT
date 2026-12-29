@@ -67,14 +67,20 @@ public sealed class DigestCalculator : IDigestCalculator
         }
 
         var byteCount = GetStrictUtf8ByteCount(disclosure);
+        var rentedWritten = 0;
         var rented = ArrayPool<byte>.Shared.Rent(byteCount);
         try
         {
-            var written = GetStrictUtf8Bytes(disclosure, rented);
-            return HashSpan(rented.AsSpan(0, written), algorithm, hashDestination);
+            rentedWritten = GetStrictUtf8Bytes(disclosure, rented);
+            return HashSpan(rented.AsSpan(0, rentedWritten), algorithm, hashDestination);
         }
         finally
         {
+            if (rentedWritten > 0)
+            {
+                CryptographicOperations.ZeroMemory(rented.AsSpan(0, rentedWritten));
+            }
+
             ArrayPool<byte>.Shared.Return(rented);
         }
     }

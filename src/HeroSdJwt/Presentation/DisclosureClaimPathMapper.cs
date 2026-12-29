@@ -124,7 +124,12 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
         for (int i = 0; i < sdJwt.Disclosures.Count; i++)
         {
             var digest = _digestCalculator.ComputeDigest(sdJwt.Disclosures[i], sdJwt.HashAlgorithm);
-            digestToIndex[digest] = i;
+            if (digestToIndex.ContainsKey(digest))
+            {
+                throw new MalformedDisclosureException("Duplicate disclosure detected in SD-JWT.");
+            }
+
+            digestToIndex.Add(digest, i);
         }
 
         // RFC 9901 forbids reusing any digest, including decoys and array slots.

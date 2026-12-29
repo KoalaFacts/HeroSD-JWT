@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Security.Cryptography;
 
 namespace HeroSdJwt.Internal;
 
@@ -109,6 +110,11 @@ internal sealed class PooledByteBufferWriter : IBufferWriter<byte>, IDisposable
         var newBuffer = ArrayPool<byte>.Shared.Rent(newSize);
         buffer.AsSpan(0, WrittenCount).CopyTo(newBuffer);
         _buffer = newBuffer;
+        if (WrittenCount > 0)
+        {
+            CryptographicOperations.ZeroMemory(buffer.AsSpan(0, WrittenCount));
+        }
+
         ArrayPool<byte>.Shared.Return(buffer);
         return newBuffer;
     }
@@ -116,11 +122,17 @@ internal sealed class PooledByteBufferWriter : IBufferWriter<byte>, IDisposable
     public void Dispose()
     {
         var buffer = _buffer;
+        var written = WrittenCount;
         _buffer = null;
         WrittenCount = 0;
 
         if (buffer is not null)
         {
+            if (written > 0)
+            {
+                CryptographicOperations.ZeroMemory(buffer.AsSpan(0, written));
+            }
+
             ArrayPool<byte>.Shared.Return(buffer);
         }
 

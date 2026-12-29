@@ -4,6 +4,7 @@ using HeroSdJwt.Internal;
 using HeroSdJwt.Primitives;
 using System.Buffers;
 using System.Buffers.Text;
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace HeroSdJwt.KeyBinding;
@@ -53,6 +54,7 @@ public sealed class KeyBindingGenerator : IKeyBindingGenerator
         string nonce)
     {
         ArgumentNullException.ThrowIfNull(holderSigningKey);
+        holderSigningKey.ThrowIfDisposed();
         if (holderSigningKey.Algorithm != SignatureAlgorithm.ES256)
         {
             throw new ArgumentException("Only ES256 signing keys are supported for key binding JWTs.", nameof(holderSigningKey));
@@ -201,6 +203,7 @@ public sealed class KeyBindingGenerator : IKeyBindingGenerator
         {
             if (rentedSigningInput is not null)
             {
+                CryptographicOperations.ZeroMemory(rentedSigningInput.AsSpan(0, signingInputLength));
                 ArrayPool<byte>.Shared.Return(rentedSigningInput);
             }
         }
