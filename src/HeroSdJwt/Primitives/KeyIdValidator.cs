@@ -17,8 +17,16 @@ internal static class KeyIdValidator
     public static void Validate(string keyId)
     {
         ArgumentNullException.ThrowIfNull(keyId);
+        Validate(keyId.AsSpan());
+    }
 
-        if (string.IsNullOrWhiteSpace(keyId))
+    /// <summary>
+    /// Validates a key identifier span without allocating.
+    /// </summary>
+    /// <param name="keyId">The key identifier span to validate.</param>
+    public static void Validate(ReadOnlySpan<char> keyId)
+    {
+        if (keyId.IsEmpty || keyId.IsWhiteSpace())
         {
             throw new ArgumentException("Key ID cannot be empty or whitespace", nameof(keyId));
         }
@@ -32,11 +40,14 @@ internal static class KeyIdValidator
 
         // Check for non-printable characters (ASCII 32-126 are printable)
         // This prevents injection attacks via control characters
-        if (keyId.Any(c => c is < ' ' or > '~'))
+        for (var i = 0; i < keyId.Length; i++)
         {
-            throw new ArgumentException(
-                "Key ID contains non-printable characters. Only printable ASCII characters (32-126) are allowed.",
-                nameof(keyId));
+            if (keyId[i] is < ' ' or > '~')
+            {
+                throw new ArgumentException(
+                    "Key ID contains non-printable characters. Only printable ASCII characters (32-126) are allowed.",
+                    nameof(keyId));
+            }
         }
     }
 }

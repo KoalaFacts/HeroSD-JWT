@@ -12,7 +12,7 @@ namespace HeroSdJwt.KeyBinding;
 /// Generates key binding JWTs for SD-JWT presentations.
 /// Key binding proves the holder controls the private key referenced in the SD-JWT.
 /// </summary>
-public class KeyBindingGenerator : IKeyBindingGenerator
+public sealed class KeyBindingGenerator : IKeyBindingGenerator
 {
     // Serialize the fixed protected header just once. In particular, retain
     // Utf8JsonWriter's exact escaping of "kb+jwt" for byte-compatible proofs.
@@ -38,6 +38,30 @@ public class KeyBindingGenerator : IKeyBindingGenerator
     }
 
     /// <summary>
+    /// Creates a key binding JWT signed with a reusable ES256 <see cref="SdJwtSigningKey"/> handle,
+    /// avoiding repeated ECDSA key parsing and OS key import.
+    /// </summary>
+    /// <param name="holderSigningKey">The holder's ES256 signing key handle.</param>
+    /// <param name="sdJwtHash">The hash of the SD-JWT being presented.</param>
+    /// <param name="audience">The intended audience (verifier).</param>
+    /// <param name="nonce">A nonce for replay protection.</param>
+    /// <returns>The key binding JWT string.</returns>
+    public string CreateKeyBindingJwt(
+        SdJwtSigningKey holderSigningKey,
+        string sdJwtHash,
+        string audience,
+        string nonce)
+    {
+        ArgumentNullException.ThrowIfNull(holderSigningKey);
+        if (holderSigningKey.Algorithm != SignatureAlgorithm.ES256)
+        {
+            throw new ArgumentException("Only ES256 signing keys are supported for key binding JWTs.", nameof(holderSigningKey));
+        }
+
+        return CreateKeyBindingJwtCore(holderPrivateKey: null, holderSigningKey, sdJwtHash, audience, nonce);
+    }
+
+    /// <summary>
     /// Creates a key binding JWT signed with the holder's private key.
     /// </summary>
     /// <param name="holderPrivateKey">The holder's P-256 private key in SEC1 or PKCS#8 format.</param>
@@ -53,6 +77,16 @@ public class KeyBindingGenerator : IKeyBindingGenerator
         string nonce)
     {
         ArgumentNullException.ThrowIfNull(holderPrivateKey);
+        return CreateKeyBindingJwtCore(holderPrivateKey, holderSigningKey: null, sdJwtHash, audience, nonce);
+    }
+
+    private string CreateKeyBindingJwtCore(
+        byte[]? holderPrivateKey,
+        SdJwtSigningKey? holderSigningKey,
+        string sdJwtHash,
+        string audience,
+        string nonce)
+    {
         ArgumentNullException.ThrowIfNull(sdJwtHash);
         ArgumentNullException.ThrowIfNull(audience);
         ArgumentNullException.ThrowIfNull(nonce);
@@ -144,12 +178,18 @@ public class KeyBindingGenerator : IKeyBindingGenerator
                 payloadBase64.AsSpan(), signingInputBytes[(headerByteCount + 1)..]);
 
             Span<byte> signatureBuffer = stackalloc byte[64];
-            if (!CryptoBackend.TrySignEcdsaP256Holder(
-                signingInputBytes[..(headerByteCount + 1 + payloadByteCount)],
-                holderPrivateKey,
-                nameof(holderPrivateKey),
-                signatureBuffer,
-                out var signatureLength))
+            var signed = holderSigningKey is not null
+                ? holderSigningKey.TrySign(
+                    signingInputBytes[..(headerByteCount + 1 + payloadByteCount)],
+                    signatureBuffer,
+                    out var signatureLength)
+                : CryptoBackend.TrySignEcdsaP256Holder(
+                    signingInputBytes[..(headerByteCount + 1 + payloadByteCount)],
+                    holderPrivateKey,
+                    nameof(holderPrivateKey),
+                    signatureBuffer,
+                    out signatureLength);
+            if (!signed)
             {
                 throw new InvalidOperationException("Buffer too small for ES256 key-binding signature.");
             }

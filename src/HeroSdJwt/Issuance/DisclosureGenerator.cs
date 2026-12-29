@@ -10,7 +10,7 @@ namespace HeroSdJwt.Issuance;
 /// Generates disclosure documents with cryptographically secure salts.
 /// Supports both object property and array element disclosures.
 /// </summary>
-public class DisclosureGenerator : IDisclosureGenerator
+public sealed class DisclosureGenerator : IDisclosureGenerator
 {
 
     /// <summary>

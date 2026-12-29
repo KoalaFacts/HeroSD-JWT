@@ -65,9 +65,9 @@ public class VerificationEntryPointTests
         }
         Task<VerificationResult> VerifyAsync()
         {
-            return useResolver
+            return (useResolver
                 ? verifier.VerifyAsync(presentation, Resolve, cancellationToken: TestContext.Current.CancellationToken)
-                : verifier.VerifyAsync(presentation, wrongKey, cancellationToken: TestContext.Current.CancellationToken);
+                : verifier.VerifyAsync(presentation, wrongKey, cancellationToken: TestContext.Current.CancellationToken)).AsTask();
         }
 
         var syncError = Assert.Throws<SdJwtException>(VerifySync);
@@ -122,7 +122,7 @@ public class VerificationEntryPointTests
         }
         Task<VerificationResult> InvokeAsync()
         {
-            return tryApi ? verifier.TryVerifyAsync(presentation, Resolve) : verifier.VerifyAsync(presentation, Resolve);
+            return (tryApi ? verifier.TryVerifyAsync(presentation, Resolve) : verifier.VerifyAsync(presentation, Resolve)).AsTask();
         }
         VerificationResult InvokeSync()
         {
@@ -145,7 +145,7 @@ public class VerificationEntryPointTests
         cancellation.Cancel();
         Task<VerificationResult> Invoke()
         {
-            return InvokeAsync(verifier, useResolver, tryApi, cancellation.Token);
+            return InvokeAsync(verifier, useResolver, tryApi, cancellation.Token).AsTask();
         }
 
         var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(Invoke);
@@ -164,7 +164,7 @@ public class VerificationEntryPointTests
         var verifier = new RecordingVerifier { OnCall = cancellation.Cancel };
         Task<VerificationResult> Invoke()
         {
-            return InvokeAsync(verifier, useResolver, tryApi, cancellation.Token);
+            return InvokeAsync(verifier, useResolver, tryApi, cancellation.Token).AsTask();
         }
 
         var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(Invoke);
@@ -194,7 +194,7 @@ public class VerificationEntryPointTests
         var verifier = new RecordingVerifier { Response = result };
         Task<VerificationResult> Invoke()
         {
-            return InvokeAsync(verifier, useResolver, false, default);
+            return InvokeAsync(verifier, useResolver, false, default).AsTask();
         }
 
         var error = await Assert.ThrowsAsync<SdJwtException>(Invoke);
@@ -212,7 +212,7 @@ public class VerificationEntryPointTests
         var verifier = new RecordingVerifier { Failure = expected };
         Task<VerificationResult> Invoke()
         {
-            return InvokeAsync(verifier, useResolver, true, default);
+            return InvokeAsync(verifier, useResolver, true, default).AsTask();
         }
 
         Assert.Same(expected, await Assert.ThrowsAsync<InvalidOperationException>(Invoke));
@@ -265,7 +265,7 @@ public class VerificationEntryPointTests
         Assert.Throws<ArgumentNullException>(NullKey);
     }
 
-    private static Task<VerificationResult> InvokeAsync(ISdJwtVerifierAsync verifier, bool useResolver, bool tryApi, CancellationToken token)
+    private static ValueTask<VerificationResult> InvokeAsync(ISdJwtVerifierAsync verifier, bool useResolver, bool tryApi, CancellationToken token)
     {
         if (useResolver)
         {
@@ -312,27 +312,27 @@ public class VerificationEntryPointTests
         public HashAlgorithm? Hash { get; private set; }
         public CancellationToken Token { get; private set; }
 
-        public Task<VerificationResult> VerifyPresentationAsync(string presentation, byte[] publicKey, HashAlgorithm? expectedHashAlgorithm = null, CancellationToken cancellationToken = default)
+        public ValueTask<VerificationResult> VerifyPresentationAsync(string presentation, byte[] publicKey, HashAlgorithm? expectedHashAlgorithm = null, CancellationToken cancellationToken = default)
         {
             return Record(presentation, publicKey, null, expectedHashAlgorithm, cancellationToken);
         }
 
-        public Task<VerificationResult> VerifyPresentationAsync(string presentation, KeyResolver? keyResolver, byte[]? fallbackKey = null, HashAlgorithm? expectedHashAlgorithm = null, CancellationToken cancellationToken = default)
+        public ValueTask<VerificationResult> VerifyPresentationAsync(string presentation, KeyResolver? keyResolver, byte[]? fallbackKey = null, HashAlgorithm? expectedHashAlgorithm = null, CancellationToken cancellationToken = default)
         {
             return Record(presentation, fallbackKey, keyResolver, expectedHashAlgorithm, cancellationToken);
         }
 
-        public Task<VerificationResult> TryVerifyPresentationAsync(string presentation, byte[] publicKey, HashAlgorithm? expectedHashAlgorithm = null, CancellationToken cancellationToken = default)
+        public ValueTask<VerificationResult> TryVerifyPresentationAsync(string presentation, byte[] publicKey, HashAlgorithm? expectedHashAlgorithm = null, CancellationToken cancellationToken = default)
         {
             throw new InvalidOperationException("The new API must not invoke the legacy Try path.");
         }
 
-        public Task<VerificationResult> TryVerifyPresentationAsync(string presentation, KeyResolver? keyResolver, byte[]? fallbackKey = null, HashAlgorithm? expectedHashAlgorithm = null, CancellationToken cancellationToken = default)
+        public ValueTask<VerificationResult> TryVerifyPresentationAsync(string presentation, KeyResolver? keyResolver, byte[]? fallbackKey = null, HashAlgorithm? expectedHashAlgorithm = null, CancellationToken cancellationToken = default)
         {
             throw new InvalidOperationException("The new API must not invoke the legacy Try path.");
         }
 
-        private Task<VerificationResult> Record(string presentation, byte[]? key, KeyResolver? resolver, HashAlgorithm? hash, CancellationToken token)
+        private ValueTask<VerificationResult> Record(string presentation, byte[]? key, KeyResolver? resolver, HashAlgorithm? hash, CancellationToken token)
         {
             Calls++;
             Presentation = presentation;
@@ -346,7 +346,7 @@ public class VerificationEntryPointTests
                 throw Failure;
             }
 
-            return Pending ?? Task.FromResult(Response);
+            return Pending is not null ? new ValueTask<VerificationResult>(Pending) : ValueTask.FromResult(Response);
         }
     }
 }

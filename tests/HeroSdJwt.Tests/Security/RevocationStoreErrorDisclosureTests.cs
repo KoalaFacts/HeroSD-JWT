@@ -65,11 +65,11 @@ public sealed class RevocationStoreErrorDisclosureTests
         Assert.Null(syncError.InnerException);
         Assert.DoesNotContain(BACKEND_SECRET, syncError.ToString(), StringComparison.Ordinal);
 
-        var asyncError = await Assert.ThrowsAsync<SdJwtException>(() => resolveKey
+        var asyncError = await Assert.ThrowsAsync<SdJwtException>(() => (resolveKey
             ? verifier.VerifyPresentationAsync(
                 presentation, ResolveKey, cancellationToken: TestContext.Current.CancellationToken)
             : verifier.VerifyPresentationAsync(
-                presentation, _signingKey, cancellationToken: TestContext.Current.CancellationToken));
+                presentation, _signingKey, cancellationToken: TestContext.Current.CancellationToken)).AsTask());
         Assert.Equal(ErrorCode.InvalidInput, asyncError.ErrorCode);
         Assert.Null(asyncError.InnerException);
         Assert.DoesNotContain(BACKEND_SECRET, asyncError.ToString(), StringComparison.Ordinal);

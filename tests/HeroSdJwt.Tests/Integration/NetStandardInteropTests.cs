@@ -369,7 +369,9 @@ public class NetStandardInteropTests
             var sdHash = Base64UrlEncoder.Encode(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(basePresStr)));
 
             var kbGen = Activator.CreateInstance(asm.GetType("HeroSdJwt.KeyBinding.KeyBindingGenerator")!)!;
-            kbJwt = (string)kbGen.GetType().GetMethod("CreateKeyBindingJwt")!.Invoke(
+            kbJwt = (string)kbGen.GetType().GetMethod(
+                "CreateKeyBindingJwt",
+                [typeof(byte[]), typeof(string), typeof(string), typeof(string)])!.Invoke(
                 kbGen, [holderPriv, sdHash, "https://rp.example", "nonce-123"])!;
         }
 

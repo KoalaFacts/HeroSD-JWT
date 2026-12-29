@@ -29,7 +29,7 @@ public sealed class AsyncTryVerifierCancellationContractTests
 
         Task<VerificationResult> Verify()
         {
-            return useResolver
+            return (useResolver
                 ? verifier.TryVerifyPresentationAsync(
                     presentation,
                     _ => _signingKey,
@@ -37,7 +37,7 @@ public sealed class AsyncTryVerifierCancellationContractTests
                 : verifier.TryVerifyPresentationAsync(
                     presentation,
                     _signingKey,
-                    cancellationToken: request.Token);
+                    cancellationToken: request.Token)).AsTask();
         }
 
         // A canceled request is not an invalid credential. ASP.NET Core must

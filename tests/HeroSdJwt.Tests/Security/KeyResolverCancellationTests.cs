@@ -31,14 +31,14 @@ public class KeyResolverCancellationTests
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             verifier.VerifyPresentationAsync(
-                presentation, resolver, cancellationToken: cancellation.Token));
+                presentation, resolver, cancellationToken: cancellation.Token).AsTask());
         Assert.Equal(0, calls);
 
         // A canceled request must not be classified as an invalid credential,
         // and must not reach the resolver via either async entry point.
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             verifier.TryVerifyPresentationAsync(
-                presentation, resolver, cancellationToken: cancellation.Token));
+                presentation, resolver, cancellationToken: cancellation.Token).AsTask());
         Assert.Equal(0, calls);
     }
 
@@ -67,14 +67,14 @@ public class KeyResolverCancellationTests
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             verifier.VerifyPresentationAsync(
-                presentation, resolver, cancellationToken: cancellation.Token));
+                presentation, resolver, cancellationToken: cancellation.Token).AsTask());
         Assert.Equal(1, calls);
 
         if (cancelCaller)
         {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
                 verifier.TryVerifyPresentationAsync(
-                    presentation, resolver, cancellationToken: cancellation.Token));
+                    presentation, resolver, cancellationToken: cancellation.Token).AsTask());
             Assert.Equal(1, calls);
         }
         else

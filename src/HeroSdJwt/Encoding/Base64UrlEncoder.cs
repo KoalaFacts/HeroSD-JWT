@@ -41,6 +41,92 @@ public static class Base64UrlEncoder
     ];
 
     /// <summary>
+    /// Returns the exact Base64url character count for <paramref name="byteCount"/> input bytes (without padding).
+    /// </summary>
+    /// <param name="byteCount">Number of raw bytes.</param>
+    /// <returns>Exact encoded Base64url character length.</returns>
+    public static int GetEncodedLength(int byteCount)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(byteCount);
+        return ((byteCount / 3) * 4) + (byteCount % 3) switch
+        {
+            1 => 2,
+            2 => 3,
+            _ => 0
+        };
+    }
+
+    /// <summary>
+    /// Returns the exact decoded byte count for a canonical unpadded Base64url input of length <paramref name="charCount"/>.
+    /// </summary>
+    /// <param name="charCount">Number of Base64url characters.</param>
+    /// <returns>Decoded byte count.</returns>
+    public static int GetMaxDecodedLength(int charCount)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(charCount);
+        var remainder = charCount % 4;
+        return ((charCount / 4) * 3) + (remainder == 2 ? 1 : remainder == 3 ? 2 : 0);
+    }
+
+    /// <summary>
+    /// Encodes <paramref name="data"/> as canonical unpadded Base64url directly into <paramref name="destination"/>
+    /// without allocating.
+    /// </summary>
+    /// <param name="data">Raw bytes to encode.</param>
+    /// <param name="destination">Destination character buffer.</param>
+    /// <param name="charsWritten">Number of Base64url characters written on success.</param>
+    /// <returns><see langword="true"/> if encoded; <see langword="false"/> if <paramref name="destination"/> is too small.</returns>
+    public static bool TryEncode(ReadOnlySpan<byte> data, Span<char> destination, out int charsWritten)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(data.Length, MAX_INPUT_LENGTH, nameof(data));
+
+        var requiredLength = GetEncodedLength(data.Length);
+        if (destination.Length < requiredLength)
+        {
+            charsWritten = 0;
+            return false;
+        }
+
+#if NET9_0_OR_GREATER
+        return Base64Url.TryEncodeToChars(data, destination, out charsWritten);
+#else
+        const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        var src = 0;
+        var dst = 0;
+        var fullGroups = data.Length / 3;
+        for (var i = 0; i < fullGroups; i++)
+        {
+            var b0 = data[src++];
+            var b1 = data[src++];
+            var b2 = data[src++];
+            destination[dst++] = alphabet[b0 >> 2];
+            destination[dst++] = alphabet[((b0 & 0x03) << 4) | (b1 >> 4)];
+            destination[dst++] = alphabet[((b1 & 0x0F) << 2) | (b2 >> 6)];
+            destination[dst++] = alphabet[b2 & 0x3F];
+        }
+
+        var rem = data.Length - src;
+        if (rem == 1)
+        {
+            var b0 = data[src];
+            destination[dst++] = alphabet[b0 >> 2];
+            destination[dst++] = alphabet[(b0 & 0x03) << 4];
+        }
+        else if (rem == 2)
+        {
+            var b0 = data[src++];
+            var b1 = data[src];
+            destination[dst++] = alphabet[b0 >> 2];
+            destination[dst++] = alphabet[((b0 & 0x03) << 4) | (b1 >> 4)];
+            destination[dst++] = alphabet[(b1 & 0x0F) << 2];
+        }
+
+        charsWritten = dst;
+        return true;
+#endif
+    }
+
+    /// <summary>
     /// Converts a byte array to a base64url-encoded string.
     /// Base64url encoding uses URL-safe characters: no +, /, or = padding.
     /// Uses System.Buffers.Text.Base64Url from .NET BCL.
@@ -137,9 +223,15 @@ public static class Base64UrlEncoder
     internal static byte[] DecodeBytes(ReadOnlySpan<char> base64Url) =>
         DecodeBytesCore(base64Url);
 
-    // Zero-allocation canonical Base64Url decode into caller-supplied stack/pooled storage.
-    // Returns false only when decoded bytes exceed destination; throws on invalid/non-canonical input.
-    internal static bool TryDecodeBytes(
+    /// <summary>
+    /// Decodes a canonical unpadded Base64url character span directly into <paramref name="destination"/>
+    /// without allocating.
+    /// </summary>
+    /// <param name="base64Url">Canonical Base64url input characters.</param>
+    /// <param name="destination">Destination byte buffer.</param>
+    /// <param name="bytesWritten">Number of decoded bytes written on success.</param>
+    /// <returns><see langword="true"/> if decoded; <see langword="false"/> if <paramref name="destination"/> is too small.</returns>
+    public static bool TryDecodeBytes(
         ReadOnlySpan<char> base64Url,
         Span<byte> destination,
         out int bytesWritten)

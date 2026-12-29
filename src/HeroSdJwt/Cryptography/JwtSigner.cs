@@ -15,7 +15,7 @@ namespace HeroSdJwt.Cryptography;
 /// For ECDSA (ES256/ES384/ES512) the signature is emitted in JOSE raw R||S format per JWS specification
 /// (not ASN.1 DER).
 /// </summary>
-public class JwtSigner : IJwtSigner
+public sealed class JwtSigner : IJwtSigner
 {
     // JsonDocument.Parse in SdJwtVerifier accepts at most 64 nested JSON levels.
     private const int MAX_VERIFIER_JSON_DEPTH = 64;
@@ -162,6 +162,111 @@ public class JwtSigner : IJwtSigner
             if (rentedSigningInput is not null)
             {
                 ArrayPool<byte>.Shared.Return(rentedSigningInput);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Creates a signed JWT using a reusable, pre-validated <see cref="SdJwtSigningKey"/> handle,
+    /// eliminating repeated key parsing and OS key import overhead.
+    /// </summary>
+    /// <param name="payload">JWT payload claims.</param>
+    /// <param name="signingKey">Reusable signing key handle.</param>
+    /// <param name="keyId">Optional key identifier to include in JWT header (RFC 7515 'kid' parameter).</param>
+    /// <returns>Signed JWT in format: header.payload.signature</returns>
+    public string CreateJwt(
+        Dictionary<string, object> payload,
+        SdJwtSigningKey signingKey,
+        string? keyId = null)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        ArgumentNullException.ThrowIfNull(signingKey);
+
+        var algorithm = signingKey.Algorithm;
+        var algName = algorithm switch
+        {
+            SignatureAlgorithm.HS256 => "HS256",
+            SignatureAlgorithm.RS256 => "RS256",
+            SignatureAlgorithm.ES256 => "ES256",
+            SignatureAlgorithm.EdDSA => "EdDSA",
+            SignatureAlgorithm.HS384 => "HS384",
+            SignatureAlgorithm.HS512 => "HS512",
+            SignatureAlgorithm.PS256 => "PS256",
+            SignatureAlgorithm.ES384 => "ES384",
+            SignatureAlgorithm.ES512 => "ES512",
+#if NET10_0_OR_GREATER
+            SignatureAlgorithm.MLDSA65 => "MLDSA65",
+            SignatureAlgorithm.MLDSA87 => "MLDSA87",
+#endif
+            _ => throw new ArgumentException($"Unsupported algorithm: {algorithm}", nameof(signingKey))
+        };
+
+        string headerBase64;
+        if (keyId is not null && !string.IsNullOrWhiteSpace(keyId))
+        {
+            KeyIdValidator.Validate(keyId);
+            headerBase64 = SerializeHeaderBase64Url(algName, keyId);
+        }
+        else
+        {
+            headerBase64 = GetCachedHeaderBase64Url(algorithm);
+        }
+
+        var payloadBase64 = SerializeDictionaryBase64Url(payload);
+        var encodedWireLengthWithoutSignature = (long)headerBase64.Length + payloadBase64.Length + 2;
+        const int MinimumSignatureBase64UrlLength = 43;
+        if (encodedWireLengthWithoutSignature + MinimumSignatureBase64UrlLength > Constants.MAX_JWT_SIZE_BYTES)
+        {
+            throw new ArgumentException(
+                $"JWT exceeds the maximum allowed size of {Constants.MAX_JWT_SIZE_BYTES} bytes.",
+                nameof(payload));
+        }
+
+        var signingInputLength = headerBase64.Length + 1 + payloadBase64.Length;
+        const int StackSigningInputLimit = 1024;
+        const int StackSignatureLimit = 512;
+        byte[]? rentedSigningInput = null;
+        byte[]? rentedSignature = null;
+        try
+        {
+            Span<byte> signingInputBytes = signingInputLength <= StackSigningInputLimit
+                ? stackalloc byte[signingInputLength]
+                : (rentedSigningInput = ArrayPool<byte>.Shared.Rent(signingInputLength)).AsSpan(0, signingInputLength);
+            var headerBytesWritten = System.Text.Encoding.ASCII.GetBytes(
+                headerBase64.AsSpan(), signingInputBytes);
+            signingInputBytes[headerBytesWritten] = (byte)'.';
+            _ = System.Text.Encoding.ASCII.GetBytes(
+                payloadBase64.AsSpan(), signingInputBytes[(headerBytesWritten + 1)..]);
+
+            var maxSigLen = signingKey.MaxSignatureSizeInBytes;
+            Span<byte> signatureBuffer = maxSigLen <= StackSignatureLimit
+                ? stackalloc byte[maxSigLen]
+                : (rentedSignature = ArrayPool<byte>.Shared.Rent(maxSigLen)).AsSpan(0, maxSigLen);
+            if (!signingKey.TrySign(signingInputBytes, signatureBuffer, out var sigLen))
+            {
+                throw new InvalidOperationException($"Buffer too small for {algorithm} signature.");
+            }
+
+            var signatureBase64 = Base64UrlEncoder.Encode(signatureBuffer[..sigLen]);
+            if (encodedWireLengthWithoutSignature + signatureBase64.Length > Constants.MAX_JWT_SIZE_BYTES)
+            {
+                throw new ArgumentException(
+                    $"JWT exceeds the maximum allowed size of {Constants.MAX_JWT_SIZE_BYTES} bytes.",
+                    nameof(payload));
+            }
+
+            return $"{headerBase64}.{payloadBase64}.{signatureBase64}";
+        }
+        finally
+        {
+            if (rentedSigningInput is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rentedSigningInput);
+            }
+
+            if (rentedSignature is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rentedSignature);
             }
         }
     }

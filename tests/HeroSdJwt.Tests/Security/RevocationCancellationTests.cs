@@ -38,11 +38,11 @@ public class RevocationCancellationTests
         {
             if (cancelCaller)
             {
-                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => resolveKey
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => (resolveKey
                     ? verifier.TryVerifyPresentationAsync(
                         presentation, ResolveKey, cancellationToken: cancellation.Token)
                     : verifier.TryVerifyPresentationAsync(
-                        presentation, _signingKey, cancellationToken: cancellation.Token));
+                        presentation, _signingKey, cancellationToken: cancellation.Token)).AsTask());
             }
             else
             {
@@ -60,11 +60,11 @@ public class RevocationCancellationTests
         }
         else
         {
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => resolveKey
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => (resolveKey
                 ? verifier.VerifyPresentationAsync(
                     presentation, ResolveKey, cancellationToken: cancellation.Token)
                 : verifier.VerifyPresentationAsync(
-                    presentation, _signingKey, cancellationToken: cancellation.Token));
+                    presentation, _signingKey, cancellationToken: cancellation.Token)).AsTask());
         }
 
         Assert.Equal(1, store.LookupCount);
@@ -133,19 +133,19 @@ public class RevocationCancellationTests
         {
             // Even a store that ignores the token must not turn a canceled
             // request into a successful Try* result.
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => resolveKey
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => (resolveKey
                 ? verifier.TryVerifyPresentationAsync(
                     presentation, ResolveKey, cancellationToken: cancellation.Token)
                 : verifier.TryVerifyPresentationAsync(
-                    presentation, _signingKey, cancellationToken: cancellation.Token));
+                    presentation, _signingKey, cancellationToken: cancellation.Token)).AsTask());
         }
         else
         {
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => resolveKey
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => (resolveKey
                 ? verifier.VerifyPresentationAsync(
                     presentation, ResolveKey, cancellationToken: cancellation.Token)
                 : verifier.VerifyPresentationAsync(
-                    presentation, _signingKey, cancellationToken: cancellation.Token));
+                    presentation, _signingKey, cancellationToken: cancellation.Token)).AsTask());
         }
 
         // Stop as soon as the canceled read completes; don't access another backend.

@@ -15,7 +15,7 @@ namespace HeroSdJwt.Issuance;
 /// For simple usage: new DecoyDigestGenerator(new DigestCalculator())
 /// </remarks>
 /// <param name="digestCalculator">The digest calculator to use.</param>
-public class DecoyDigestGenerator(IDigestCalculator digestCalculator) : IDecoyDigestGenerator
+public sealed class DecoyDigestGenerator(IDigestCalculator digestCalculator) : IDecoyDigestGenerator
 {
     // SHA-256 produces at least 43 base64url characters per digest. More
     // than this many decoys cannot fit in even an otherwise empty 64-KiB JWT.

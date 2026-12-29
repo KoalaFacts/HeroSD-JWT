@@ -16,7 +16,7 @@ namespace HeroSdJwt.Presentation;
 /// <remarks>
 /// Initializes a new instance of the <see cref="DisclosureClaimPathMapper"/> class with dependencies.
 /// </remarks>
-public class DisclosureClaimPathMapper(IDigestCalculator digestCalculator, IDisclosureParser disclosureParser) : IDisclosureClaimPathMapper
+public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator, IDisclosureParser disclosureParser) : IDisclosureClaimPathMapper
 {
     private const int MAX_NESTING_DEPTH = 64;
     private readonly IDigestCalculator _digestCalculator = digestCalculator ?? throw new ArgumentNullException(nameof(digestCalculator));

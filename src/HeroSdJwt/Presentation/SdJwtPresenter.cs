@@ -15,7 +15,7 @@ namespace HeroSdJwt.Presentation;
 /// Initializes a new instance of the <see cref="SdJwtPresenter"/> class with dependencies.
 /// </remarks>
 /// <param name="claimPathMapper">The claim path mapper to use.</param>
-public class SdJwtPresenter(IDisclosureClaimPathMapper claimPathMapper) : ISdJwtPresenter
+public sealed class SdJwtPresenter(IDisclosureClaimPathMapper claimPathMapper) : ISdJwtPresenter
 {
     private readonly IDisclosureClaimPathMapper _claimPathMapper = claimPathMapper ?? throw new ArgumentNullException(nameof(claimPathMapper));
 

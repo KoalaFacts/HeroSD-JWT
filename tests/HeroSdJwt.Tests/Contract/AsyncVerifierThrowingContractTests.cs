@@ -34,7 +34,7 @@ public class AsyncVerifierThrowingContractTests
 
         Task<VerificationResult> Verify()
         {
-            return useResolver
+            return (useResolver
                 ? verifier.VerifyPresentationAsync(
                     presentation,
                     _ => _wrongKey,
@@ -42,7 +42,7 @@ public class AsyncVerifierThrowingContractTests
                 : verifier.VerifyPresentationAsync(
                     presentation,
                     _wrongKey,
-                    cancellationToken: TestContext.Current.CancellationToken);
+                    cancellationToken: TestContext.Current.CancellationToken)).AsTask();
         }
 
         var error = await Assert.ThrowsAsync<SdJwtException>(Verify);

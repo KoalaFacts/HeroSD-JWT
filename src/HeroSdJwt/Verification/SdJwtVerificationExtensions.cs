@@ -124,7 +124,7 @@ public static class SdJwtVerificationExtensions
     /// <exception cref="SdJwtException">Verification failed.</exception>
     /// <exception cref="ArgumentNullException">A required argument is null; checked synchronously.</exception>
     /// <exception cref="OperationCanceledException">The caller or a verification dependency canceled the operation.</exception>
-    public static Task<VerificationResult> VerifyAsync(
+    public static ValueTask<VerificationResult> VerifyAsync(
         this ISdJwtVerifierAsync verifier,
         string presentation,
         byte[] verificationKey,
@@ -149,7 +149,7 @@ public static class SdJwtVerificationExtensions
     /// <exception cref="SdJwtException">Verification failed.</exception>
     /// <exception cref="ArgumentNullException">The verifier or presentation is null; checked synchronously.</exception>
     /// <exception cref="OperationCanceledException">The caller or a verification dependency canceled the operation.</exception>
-    public static Task<VerificationResult> VerifyAsync(
+    public static ValueTask<VerificationResult> VerifyAsync(
         this ISdJwtVerifierAsync verifier,
         string presentation,
         KeyResolver? keyResolver,
@@ -172,7 +172,7 @@ public static class SdJwtVerificationExtensions
     /// <returns>A task producing a result whose IsValid property distinguishes success from verification failure.</returns>
     /// <exception cref="ArgumentNullException">A required argument is null; checked synchronously.</exception>
     /// <exception cref="OperationCanceledException">The caller or a verification dependency canceled the operation.</exception>
-    public static Task<VerificationResult> TryVerifyAsync(
+    public static ValueTask<VerificationResult> TryVerifyAsync(
         this ISdJwtVerifierAsync verifier,
         string presentation,
         byte[] verificationKey,
@@ -196,7 +196,7 @@ public static class SdJwtVerificationExtensions
     /// <returns>A task producing a result whose IsValid property distinguishes success from verification failure.</returns>
     /// <exception cref="ArgumentNullException">The verifier or presentation is null; checked synchronously.</exception>
     /// <exception cref="OperationCanceledException">The caller or a verification dependency canceled the operation.</exception>
-    public static Task<VerificationResult> TryVerifyAsync(
+    public static ValueTask<VerificationResult> TryVerifyAsync(
         this ISdJwtVerifierAsync verifier,
         string presentation,
         KeyResolver? keyResolver,
@@ -210,7 +210,7 @@ public static class SdJwtVerificationExtensions
             useResolver: true, throwOnFailure: false, expectedHashAlgorithm, cancellationToken);
     }
 
-    private static async Task<VerificationResult> VerifyCoreAsync(
+    private static async ValueTask<VerificationResult> VerifyCoreAsync(
         ISdJwtVerifierAsync verifier,
         string presentation,
         byte[]? key,

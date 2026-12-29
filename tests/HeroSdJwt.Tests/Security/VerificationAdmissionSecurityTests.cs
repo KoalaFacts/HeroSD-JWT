@@ -189,7 +189,7 @@ public class VerificationAdmissionSecurityTests
         var presentation = fixture.CreatePresentation();
 
         await Assert.ThrowsAsync<OperationCanceledException>(() =>
-            verifier.VerifyPresentationAsync(presentation, fixture.IssuerKey, cancellationToken: cancellation.Token));
+            verifier.VerifyPresentationAsync(presentation, fixture.IssuerKey, cancellationToken: cancellation.Token).AsTask());
 
         Assert.False(await cache.ExistsAsync(ISSUER, JTI, TestContext.Current.CancellationToken));
         var accepted = await CreateVerifier(cache, replayOptions).TryVerifyPresentationAsync(

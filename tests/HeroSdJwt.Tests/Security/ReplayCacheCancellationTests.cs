@@ -30,11 +30,11 @@ public class ReplayCacheCancellationTests
         var verifier = CreateVerifier(cache);
         var presentation = CreatePresentation();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => resolveKey
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => (resolveKey
             ? verifier.VerifyPresentationAsync(
                 presentation, ResolveKey, cancellationToken: cancellation.Token)
             : verifier.VerifyPresentationAsync(
-                presentation, _signingKey, cancellationToken: cancellation.Token));
+                presentation, _signingKey, cancellationToken: cancellation.Token)).AsTask());
 
         Assert.Equal(1, cache.AdmissionAttempts);
     }
@@ -54,11 +54,11 @@ public class ReplayCacheCancellationTests
 
         if (cancelCaller)
         {
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => resolveKey
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => (resolveKey
                 ? verifier.TryVerifyPresentationAsync(
                     presentation, ResolveKey, cancellationToken: cancellation.Token)
                 : verifier.TryVerifyPresentationAsync(
-                    presentation, _signingKey, cancellationToken: cancellation.Token));
+                    presentation, _signingKey, cancellationToken: cancellation.Token)).AsTask());
         }
         else
         {
@@ -94,19 +94,19 @@ public class ReplayCacheCancellationTests
 
         if (tryApi)
         {
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => resolveKey
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => (resolveKey
                 ? verifier.TryVerifyPresentationAsync(
                     presentation, ResolveKey, cancellationToken: cancellation.Token)
                 : verifier.TryVerifyPresentationAsync(
-                    presentation, _signingKey, cancellationToken: cancellation.Token));
+                    presentation, _signingKey, cancellationToken: cancellation.Token)).AsTask());
         }
         else
         {
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => resolveKey
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => (resolveKey
                 ? verifier.VerifyPresentationAsync(
                     presentation, ResolveKey, cancellationToken: cancellation.Token)
                 : verifier.VerifyPresentationAsync(
-                    presentation, _signingKey, cancellationToken: cancellation.Token));
+                    presentation, _signingKey, cancellationToken: cancellation.Token)).AsTask());
         }
 
         Assert.Equal(1, cache.AdmissionAttempts);

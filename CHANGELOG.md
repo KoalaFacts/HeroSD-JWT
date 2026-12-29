@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- **v3.0.0 Wave B (Reusable Zero-Alloc Key Handles, `Utf8JsonReader` KB-JWT, Span `kid` Resolver & `ValueTask`)**:
+  - Added reusable `SdJwtSigningKey` / `SdJwtVerificationKey` handles wrapping `HeroCrypt 1.4.0` `RsaKeyHandle`, `EcdsaKeyHandle`, `MLDsaKeyHandle` (and zeroized symmetric/seed bytes), wired into `JwtSigner`, `KeyBindingGenerator`, `SdJwtIssuerBuilder.SignWith(...)`, `SignatureValidator`, `KeyBindingValidator`, and `SdJwtVerifier`.
+  - Added zero-allocation `VerificationKeyResolver(ReadOnlySpan<char>)` with span-based `kid` extraction in `JoseHeaderReader` and span-based `KeyIdValidator` / `KeyIdGuard` (0 B/call for HS256/RS256/EdDSA handle & `kid`-resolved verification).
+  - Replaced `JsonDocument.Parse` inside `KeyBindingValidator` with a single-pass `Utf8JsonReader` payload validator (with `NumericDateParser.TryParseUnixTicks(ref Utf8JsonReader, ...)`, recursive duplicate-key and lone-surrogate checks).
+  - Promoted `Base64UrlEncoder.TryDecodeBytes` to `public static` and added `TryEncode`, `GetEncodedLength`, and `GetMaxDecodedLength`.
+  - **Breaking:** Changed `ISdJwtVerifierAsync` and `SdJwtVerificationExtensions` async methods to return `ValueTask<VerificationResult>`.
+  - Sealed hot-path concrete classes (`JwtSigner`, `KeyGenerator`, `EcPublicKeyConverter`, `SignatureValidator`, `DigestValidator`, `KeyBindingGenerator`, `KeyBindingValidator`, `ClaimValidator`, `DisclosureGenerator`, `DigestCalculator`, `DecoyDigestGenerator`, `DisclosureParser`, `DisclosureClaimPathMapper`, `SdJwtPresenter`, `SdJwtIssuer`, `SdJwtIssuerBuilder`, `SdJwtVerifierBuilder`).
 - **v3.0.0 Wave C (`HeroCrypt 1.4.0` deep integration & CI lockfile/benchmark fix)**:
   - Upgraded `HeroCrypt` `1.3.0` → `1.4.0` across all 6 core TFMs and refreshed all `packages.lock.json` files (including missing `Microsoft.NET.ILLink.Tasks` entries in `HeroSdJwt.AspNetCore/packages.lock.json` introduced by `<IsAotCompatible>true</IsAotCompatible>`).
   - Replaced temporary `ECDsa.ImportParameters` on-curve checks in `CryptoBackend` / `EcPublicKeyConverter` and `#if NETSTANDARD` split in `SdJwtVerifier` with unified zero-allocation `CryptoKeyConverter.TryExtractEcdsaPublicKeyCoordinates` / `EncodeEcdsaSubjectPublicKeyInfo` (**0 B/op** coordinate extraction/encoding with native affine NIST P-256 curve validation).

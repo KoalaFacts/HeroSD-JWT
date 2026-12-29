@@ -46,6 +46,37 @@ internal static class NumericDateParser
         return true;
     }
 
+    internal static bool TryParseUnixTicks(ref Utf8JsonReader reader, out decimal unixTicks)
+    {
+        unixTicks = default;
+
+        if (reader.TokenType != JsonTokenType.Number)
+        {
+            return false;
+        }
+
+        if (reader.TryGetInt64(out var wholeSeconds))
+        {
+            if (wholeSeconds < MIN_UNIX_SECONDS || wholeSeconds >= MAX_UNIX_SECONDS_EXCLUSIVE)
+            {
+                return false;
+            }
+
+            unixTicks = wholeSeconds * TimeSpan.TicksPerSecond;
+            return true;
+        }
+
+        if (!reader.TryGetDecimal(out var seconds) ||
+            seconds < MIN_UNIX_SECONDS ||
+            seconds >= MAX_UNIX_SECONDS_EXCLUSIVE)
+        {
+            return false;
+        }
+
+        unixTicks = seconds * TimeSpan.TicksPerSecond;
+        return true;
+    }
+
     internal static long GetCurrentUnixTicks(DateTimeOffset now) =>
         now.UtcTicks - DateTimeOffset.UnixEpoch.Ticks;
 }

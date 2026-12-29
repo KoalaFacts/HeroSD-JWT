@@ -6,7 +6,7 @@ namespace HeroSdJwt.Cryptography;
 /// Default implementation of IKeyGenerator delegating to <see cref="CryptoBackend"/>.
 /// This class is thread-safe and can be used as a singleton.
 /// </summary>
-public class KeyGenerator : IKeyGenerator
+public sealed class KeyGenerator : IKeyGenerator
 {
     /// <summary>
     /// Singleton instance for convenience.

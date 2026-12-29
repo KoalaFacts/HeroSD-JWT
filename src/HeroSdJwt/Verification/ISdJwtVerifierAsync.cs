@@ -16,7 +16,7 @@ public interface ISdJwtVerifierAsync
     /// <param name="publicKey">Verification key.</param>
     /// <param name="expectedHashAlgorithm">Optional expected disclosure hash algorithm.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    Task<VerificationResult> VerifyPresentationAsync(
+    ValueTask<VerificationResult> VerifyPresentationAsync(
         string presentation,
         byte[] publicKey,
         HashAlgorithm? expectedHashAlgorithm = null,
@@ -25,7 +25,7 @@ public interface ISdJwtVerifierAsync
     /// <summary>
     /// Attempts to verify an SD-JWT presentation using a direct key without throwing.
     /// </summary>
-    Task<VerificationResult> TryVerifyPresentationAsync(
+    ValueTask<VerificationResult> TryVerifyPresentationAsync(
         string presentation,
         byte[] publicKey,
         HashAlgorithm? expectedHashAlgorithm = null,
@@ -40,7 +40,7 @@ public interface ISdJwtVerifierAsync
     /// <param name="fallbackKey">Optional fallback when no kid is present.</param>
     /// <param name="expectedHashAlgorithm">Optional expected disclosure hash algorithm.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    Task<VerificationResult> VerifyPresentationAsync(
+    ValueTask<VerificationResult> VerifyPresentationAsync(
         string presentation,
         Primitives.KeyResolver? keyResolver,
         byte[]? fallbackKey = null,
@@ -50,7 +50,7 @@ public interface ISdJwtVerifierAsync
     /// <summary>
     /// Attempts to verify an SD-JWT presentation using key resolution without throwing.
     /// </summary>
-    Task<VerificationResult> TryVerifyPresentationAsync(
+    ValueTask<VerificationResult> TryVerifyPresentationAsync(
         string presentation,
         Primitives.KeyResolver? keyResolver,
         byte[]? fallbackKey = null,

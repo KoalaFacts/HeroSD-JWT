@@ -11,7 +11,7 @@ namespace HeroSdJwt.Issuance;
 /// Calculates cryptographic digests of disclosure documents.
 /// Digest = Base64url(Hash(disclosure))
 /// </summary>
-public class DigestCalculator : IDigestCalculator
+public sealed class DigestCalculator : IDigestCalculator
 {
     // Disclosure hashing must not silently turn malformed UTF-16 into the
     // replacement character: two different caller inputs could then hash alike.

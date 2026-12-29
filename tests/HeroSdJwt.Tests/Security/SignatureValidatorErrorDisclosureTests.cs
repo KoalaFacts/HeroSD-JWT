@@ -127,11 +127,11 @@ public sealed class SignatureValidatorErrorDisclosureTests
         Assert.Contains(expectedCode, asyncResult.Errors);
         Assert.DoesNotContain(BACKEND_DIAGNOSTIC, asyncResult.ErrorDetails ?? string.Empty, StringComparison.Ordinal);
 
-        var asyncError = await Assert.ThrowsAnyAsync<SdJwtException>(() => useResolver
+        var asyncError = await Assert.ThrowsAnyAsync<SdJwtException>(() => (useResolver
             ? verifier.VerifyPresentationAsync(
                 presentation, ResolveKey, cancellationToken: TestContext.Current.CancellationToken)
             : verifier.VerifyPresentationAsync(
-                presentation, _signingKey, cancellationToken: TestContext.Current.CancellationToken));
+                presentation, _signingKey, cancellationToken: TestContext.Current.CancellationToken)).AsTask());
         Assert.Equal(expectedCode, asyncError.ErrorCode);
         Assert.DoesNotContain(BACKEND_DIAGNOSTIC, asyncError.ToString(), StringComparison.Ordinal);
     }

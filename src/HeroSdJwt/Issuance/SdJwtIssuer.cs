@@ -21,7 +21,7 @@ namespace HeroSdJwt.Issuance;
 /// <param name="_digestCalculator">The digest calculator.</param>
 /// <param name="ecPublicKeyConverter">The EC public key converter.</param>
 /// <param name="_jwtSigner">The JWT signer.</param>
-public class SdJwtIssuer(
+public sealed class SdJwtIssuer(
     IDisclosureGenerator _disclosureGenerator,
     IDigestCalculator _digestCalculator,
     IEcPublicKeyConverter ecPublicKeyConverter,
@@ -91,9 +91,58 @@ public class SdJwtIssuer(
         string? keyId,
         bool addDefaultExpiration)
     {
+        ArgumentNullException.ThrowIfNull(signingKey);
+        return CreateSdJwtCore(
+            claims,
+            selectivelyDisclosableClaims,
+            signingKey,
+            signingKeyHandle: null,
+            hashAlgorithm,
+            signatureAlgorithm,
+            holderPublicKey,
+            decoyDigestCount,
+            keyId,
+            addDefaultExpiration);
+    }
+
+    internal SdJwt CreateSdJwt(
+        Dictionary<string, object> claims,
+        IEnumerable<string> selectivelyDisclosableClaims,
+        SdJwtSigningKey signingKeyHandle,
+        HashAlgorithm hashAlgorithm,
+        byte[]? holderPublicKey,
+        int decoyDigestCount,
+        string? keyId,
+        bool addDefaultExpiration)
+    {
+        ArgumentNullException.ThrowIfNull(signingKeyHandle);
+        return CreateSdJwtCore(
+            claims,
+            selectivelyDisclosableClaims,
+            signingKey: null,
+            signingKeyHandle,
+            hashAlgorithm,
+            signingKeyHandle.Algorithm,
+            holderPublicKey,
+            decoyDigestCount,
+            keyId,
+            addDefaultExpiration);
+    }
+
+    private SdJwt CreateSdJwtCore(
+        Dictionary<string, object> claims,
+        IEnumerable<string> selectivelyDisclosableClaims,
+        byte[]? signingKey,
+        SdJwtSigningKey? signingKeyHandle,
+        HashAlgorithm hashAlgorithm,
+        SignatureAlgorithm signatureAlgorithm,
+        byte[]? holderPublicKey,
+        int decoyDigestCount,
+        string? keyId,
+        bool addDefaultExpiration)
+    {
         ArgumentNullException.ThrowIfNull(claims);
         ArgumentNullException.ThrowIfNull(selectivelyDisclosableClaims);
-        ArgumentNullException.ThrowIfNull(signingKey);
         ArgumentOutOfRangeException.ThrowIfNegative(decoyDigestCount, nameof(decoyDigestCount));
         ArgumentOutOfRangeException.ThrowIfGreaterThan(
             decoyDigestCount, DecoyDigestGenerator.MAXIMUM_DECOY_DIGESTS, nameof(decoyDigestCount));
@@ -462,8 +511,10 @@ public class SdJwtIssuer(
             };
             }
 
-            // Step 3: Create JWT using the specified signature algorithm
-            var jwt = _jwtSigner.CreateJwt(payload, signingKey, signatureAlgorithm, keyId);
+            // Step 3: Create JWT using reusable handle or raw key bytes
+            var jwt = signingKeyHandle is not null
+                ? ((JwtSigner)_jwtSigner).CreateJwt(payload, signingKeyHandle, keyId)
+                : _jwtSigner.CreateJwt(payload, signingKey!, signatureAlgorithm, keyId);
 
             // Step 4: Compute claim path mapping for presentation performance optimization
             // This caches the mapping at issuance time to avoid recomputation on every presentation

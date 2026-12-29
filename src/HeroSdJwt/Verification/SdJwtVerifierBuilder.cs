@@ -33,7 +33,7 @@ namespace HeroSdJwt.Verification;
 ///     .Build();
 /// </code>
 /// </example>
-public class SdJwtVerifierBuilder
+public sealed class SdJwtVerifierBuilder
 {
     private TimeSpan _clockSkew = TimeSpan.FromMinutes(5);
     private bool _requireKeyBinding = false;

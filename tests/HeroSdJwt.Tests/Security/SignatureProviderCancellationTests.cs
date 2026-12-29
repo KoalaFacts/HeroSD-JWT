@@ -30,7 +30,7 @@ public sealed class SignatureProviderCancellationTests
                 verifier.VerifyPresentation(presentation, ResolveKey));
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
                 verifier.VerifyPresentationAsync(
-                    presentation, ResolveKey, cancellationToken: TestContext.Current.CancellationToken));
+                    presentation, ResolveKey, cancellationToken: TestContext.Current.CancellationToken).AsTask());
         }
         else
         {
@@ -38,7 +38,7 @@ public sealed class SignatureProviderCancellationTests
                 verifier.VerifyPresentation(presentation, _signingKey));
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
                 verifier.VerifyPresentationAsync(
-                    presentation, _signingKey, cancellationToken: TestContext.Current.CancellationToken));
+                    presentation, _signingKey, cancellationToken: TestContext.Current.CancellationToken).AsTask());
         }
     }
 

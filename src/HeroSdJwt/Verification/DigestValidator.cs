@@ -14,7 +14,7 @@ namespace HeroSdJwt.Verification;
 /// Initializes a new instance of the <see cref="DigestValidator"/> class with a digest calculator.
 /// </remarks>
 /// <param name="digestCalculator">The digest calculator to use.</param>
-public class DigestValidator(IDigestCalculator digestCalculator) : IDigestValidator
+public sealed class DigestValidator(IDigestCalculator digestCalculator) : IDigestValidator
 {
     private readonly IDigestCalculator _digestCalculator = digestCalculator ?? throw new ArgumentNullException(nameof(digestCalculator));
 

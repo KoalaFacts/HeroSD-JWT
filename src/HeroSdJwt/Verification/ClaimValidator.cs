@@ -5,7 +5,7 @@ namespace HeroSdJwt.Verification;
 /// <summary>
 /// Validates JWT claims including temporal claims (exp, nbf, iat).
 /// </summary>
-public class ClaimValidator : IClaimValidator
+public sealed class ClaimValidator : IClaimValidator
 {
     /// <summary>
     /// Validates temporal claims in a JWT payload with optional clock skew tolerance.

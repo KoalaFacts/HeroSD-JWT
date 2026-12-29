@@ -30,11 +30,12 @@ namespace HeroSdJwt.Issuance;
 ///     .Build();
 /// </code>
 /// </example>
-public class SdJwtIssuerBuilder
+public sealed class SdJwtIssuerBuilder
 {
     private Dictionary<string, object>? _claims;
     private readonly List<string> _selectiveClaims = [];
     private byte[]? _signingKey;
+    private SdJwtSigningKey? _signingKeyHandle;
     private HashAlgorithm _hashAlgorithm = HashAlgorithm.Sha256;
     private SignatureAlgorithm _signatureAlgorithm = SignatureAlgorithm.HS256;
     private byte[]? _holderPublicKey;
@@ -183,6 +184,19 @@ public class SdJwtIssuerBuilder
     {
         _signingKey = (byte[])(privateKey ?? throw new ArgumentNullException(nameof(privateKey))).Clone();
         _signatureAlgorithm = SignatureAlgorithm.ES256;
+        return this;
+    }
+
+    /// <summary>
+    /// Signs the SD-JWT with a reusable, pre-validated <see cref="SdJwtSigningKey"/> handle.
+    /// The caller retains ownership and disposal responsibility for <paramref name="signingKey"/>.
+    /// </summary>
+    public SdJwtIssuerBuilder SignWith(SdJwtSigningKey signingKey)
+    {
+        ArgumentNullException.ThrowIfNull(signingKey);
+        _signingKeyHandle = signingKey;
+        _signingKey = null;
+        _signatureAlgorithm = signingKey.Algorithm;
         return this;
     }
 
@@ -390,9 +404,9 @@ public class SdJwtIssuerBuilder
             throw new InvalidOperationException("Claims must be set. Call WithClaims() or WithClaim().");
         }
 
-        if (_signingKey == null)
+        if (_signingKey == null && _signingKeyHandle == null)
         {
-            throw new InvalidOperationException("Signing key must be set. Call SignWithHmac(), SignWithRsa(), SignWithEcdsa(), or SignWithEd25519().");
+            throw new InvalidOperationException("Signing key must be set. Call SignWith(), SignWithHmac(), SignWithRsa(), SignWithEcdsa(), or SignWithEd25519().");
         }
 
         var issuer = new SdJwtIssuer(
@@ -400,15 +414,25 @@ public class SdJwtIssuerBuilder
             new DigestCalculator(),
             new EcPublicKeyConverter(),
             new JwtSigner());
-        return issuer.CreateSdJwt(
-            _claims,
-            _selectiveClaims,
-            _signingKey,
-            _hashAlgorithm,
-            _signatureAlgorithm,
-            _holderPublicKey,
-            _decoyDigestCount,
-            _keyId,
-            _addDefaultExpiration);
+        return _signingKeyHandle is not null
+            ? issuer.CreateSdJwt(
+                _claims,
+                _selectiveClaims,
+                _signingKeyHandle,
+                _hashAlgorithm,
+                _holderPublicKey,
+                _decoyDigestCount,
+                _keyId,
+                _addDefaultExpiration)
+            : issuer.CreateSdJwt(
+                _claims,
+                _selectiveClaims,
+                _signingKey!,
+                _hashAlgorithm,
+                _signatureAlgorithm,
+                _holderPublicKey,
+                _decoyDigestCount,
+                _keyId,
+                _addDefaultExpiration);
     }
 }

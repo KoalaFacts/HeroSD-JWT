@@ -22,7 +22,8 @@ internal static class JoseHeaderReader
             bool isKeyBindingJwtType,
             string? keyId,
             bool hasKeyId,
-            bool hasInvalidOrUnsupportedParameters)
+            bool hasInvalidOrUnsupportedParameters,
+            bool keyIdTooLong = false)
         {
             Algorithm = algorithm;
             HasAlgorithm = hasAlgorithm;
@@ -31,6 +32,7 @@ internal static class JoseHeaderReader
             KeyId = keyId;
             HasKeyId = hasKeyId;
             HasInvalidOrUnsupportedParameters = hasInvalidOrUnsupportedParameters;
+            KeyIdTooLong = keyIdTooLong;
         }
 
         internal string? Algorithm { get; }
@@ -46,13 +48,31 @@ internal static class JoseHeaderReader
         internal bool HasKeyId { get; }
 
         internal bool HasInvalidOrUnsupportedParameters { get; }
+
+        internal bool KeyIdTooLong { get; }
     }
 
     internal static bool TryParse(
         ReadOnlySpan<byte> headerUtf8,
         bool extractKeyId,
+        out ParsedJoseHeader result) =>
+        TryParseCore(headerUtf8, extractKeyId, [], out _, out result);
+
+    internal static bool TryParse(
+        ReadOnlySpan<byte> headerUtf8,
+        Span<char> keyIdDestination,
+        out int keyIdLength,
+        out ParsedJoseHeader result) =>
+        TryParseCore(headerUtf8, extractKeyId: true, keyIdDestination, out keyIdLength, out result);
+
+    private static bool TryParseCore(
+        ReadOnlySpan<byte> headerUtf8,
+        bool extractKeyId,
+        Span<char> keyIdDestination,
+        out int keyIdLength,
         out ParsedJoseHeader result)
     {
+        keyIdLength = 0;
         result = default;
 
         try
@@ -71,6 +91,7 @@ internal static class JoseHeaderReader
             string? keyId = null;
             var hasKeyId = false;
             var invalidOrUnsupported = false;
+            var keyIdTooLong = false;
 
             // Track up to 8 unescaped top-level property names via raw byte slices (0 B allocated).
             Span<int> propStarts = stackalloc int[MAX_SMALL_OBJECT_MEMBERS];
@@ -210,7 +231,38 @@ internal static class JoseHeaderReader
                         {
                             if (extractKeyId)
                             {
-                                keyId = reader.GetString();
+                                if (!keyIdDestination.IsEmpty)
+                                {
+                                    if (!reader.ValueIsEscaped && reader.ValueSpan.Length <= keyIdDestination.Length)
+                                    {
+                                        keyIdLength = System.Text.Encoding.UTF8.GetChars(reader.ValueSpan, keyIdDestination);
+                                    }
+                                    else if (reader.ValueSpan.Length > keyIdDestination.Length && !reader.ValueIsEscaped)
+                                    {
+                                        keyIdTooLong = true;
+                                    }
+                                    else
+                                    {
+                                        var unescaped = reader.GetString();
+                                        if (unescaped is null)
+                                        {
+                                            invalidOrUnsupported = true;
+                                        }
+                                        else if (unescaped.Length > keyIdDestination.Length)
+                                        {
+                                            keyIdTooLong = true;
+                                        }
+                                        else
+                                        {
+                                            unescaped.AsSpan().CopyTo(keyIdDestination);
+                                            keyIdLength = unescaped.Length;
+                                        }
+                                    }
+                                }
+                                else
+                                {
+                                    keyId = reader.GetString();
+                                }
                             }
                             else if (reader.ValueIsEscaped)
                             {
@@ -297,7 +349,8 @@ internal static class JoseHeaderReader
                 isKeyBindingJwtType,
                 keyId,
                 hasKeyId,
-                invalidOrUnsupported);
+                invalidOrUnsupported,
+                keyIdTooLong);
             return true;
         }
         catch (JsonException)

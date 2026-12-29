@@ -47,7 +47,7 @@ public class KeyBindingGeneratorTests
 
         // Act & Assert
         _ = Assert.Throws<ArgumentNullException>(() =>
-            generator.CreateKeyBindingJwt(null!, "hash", "aud", "nonce"));
+            generator.CreateKeyBindingJwt((byte[])null!, "hash", "aud", "nonce"));
     }
 
     [Fact]

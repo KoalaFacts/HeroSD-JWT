@@ -150,6 +150,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         var result = VerifyPresentationInternalAsync(
             presentation,
             publicKey,
+            verificationKeyHandle: null,
             expectedHashAlgorithm,
             CancellationToken.None).GetAwaiter().GetResult();
 
@@ -187,6 +188,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             return VerifyPresentationInternalAsync(
                 presentation,
                 publicKey,
+                verificationKeyHandle: null,
                 expectedHashAlgorithm,
                 CancellationToken.None).GetAwaiter().GetResult();
         }
@@ -215,10 +217,118 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
     }
 
     /// <summary>
+    /// Verifies an SD-JWT presentation using a reusable, algorithm-pinned <see cref="SdJwtVerificationKey"/> handle.
+    /// Throws <see cref="SdJwtException"/> on failure.
+    /// </summary>
+    public VerificationResult VerifyPresentation(
+        string presentation,
+        SdJwtVerificationKey verificationKey,
+        HashAlgorithm? expectedHashAlgorithm = null)
+    {
+        ArgumentNullException.ThrowIfNull(presentation);
+        ArgumentNullException.ThrowIfNull(verificationKey);
+
+        var result = VerifyPresentationInternalAsync(
+            presentation,
+            publicKey: null,
+            verificationKey,
+            expectedHashAlgorithm,
+            CancellationToken.None).GetAwaiter().GetResult();
+
+        if (!result.IsValid)
+        {
+            throw new SdJwtException("SD-JWT verification failed", result.Errors.FirstOrDefault());
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Attempts to verify an SD-JWT presentation using a reusable <see cref="SdJwtVerificationKey"/> handle.
+    /// </summary>
+    public VerificationResult TryVerifyPresentation(
+        string presentation,
+        SdJwtVerificationKey verificationKey,
+        HashAlgorithm? expectedHashAlgorithm = null)
+    {
+        ArgumentNullException.ThrowIfNull(presentation);
+        ArgumentNullException.ThrowIfNull(verificationKey);
+
+        try
+        {
+            return VerifyPresentationInternalAsync(
+                presentation,
+                publicKey: null,
+                verificationKey,
+                expectedHashAlgorithm,
+                CancellationToken.None).GetAwaiter().GetResult();
+        }
+        catch (TokenRevokedException ex) { return new VerificationResult(ex.ErrorCode, ex.Message); }
+        catch (ReplayAttackException ex) { return new VerificationResult(ErrorCode.ReplayAttack, ex.Message); }
+        catch (AlgorithmConfusionException ex) { return new VerificationResult(ErrorCode.AlgorithmConfusion, ex.Message); }
+        catch (AlgorithmNotSupportedException ex) { return new VerificationResult(ErrorCode.UnsupportedAlgorithm, ex.Message); }
+        catch (SdJwtException ex) { return new VerificationResult(ex.ErrorCode, $"Verification failed: {ex.Message}"); }
+        catch (Exception) { return new VerificationResult(ErrorCode.InvalidInput, "Verification failed"); }
+    }
+
+    /// <summary>
+    /// Asynchronously verifies an SD-JWT presentation using a reusable <see cref="SdJwtVerificationKey"/> handle.
+    /// </summary>
+    public ValueTask<VerificationResult> VerifyPresentationAsync(
+        string presentation,
+        SdJwtVerificationKey verificationKey,
+        HashAlgorithm? expectedHashAlgorithm = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(presentation);
+        ArgumentNullException.ThrowIfNull(verificationKey);
+
+        return RequireValidAsync(VerifyPresentationInternalAsync(
+            presentation,
+            publicKey: null,
+            verificationKey,
+            expectedHashAlgorithm,
+            cancellationToken));
+    }
+
+    /// <summary>
+    /// Asynchronously attempts to verify an SD-JWT presentation using a reusable <see cref="SdJwtVerificationKey"/> handle.
+    /// </summary>
+    public async ValueTask<VerificationResult> TryVerifyPresentationAsync(
+        string presentation,
+        SdJwtVerificationKey verificationKey,
+        HashAlgorithm? expectedHashAlgorithm = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(presentation);
+        ArgumentNullException.ThrowIfNull(verificationKey);
+
+        try
+        {
+            return await VerifyPresentationInternalAsync(
+                presentation,
+                publicKey: null,
+                verificationKey,
+                expectedHashAlgorithm,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (TokenRevokedException ex) { return new VerificationResult(ex.ErrorCode, ex.Message); }
+        catch (ReplayAttackException ex) { return new VerificationResult(ErrorCode.ReplayAttack, ex.Message); }
+        catch (AlgorithmConfusionException ex) { return new VerificationResult(ErrorCode.AlgorithmConfusion, ex.Message); }
+        catch (AlgorithmNotSupportedException ex) { return new VerificationResult(ErrorCode.UnsupportedAlgorithm, ex.Message); }
+        catch (SdJwtException ex) { return new VerificationResult(ex.ErrorCode, $"Verification failed: {ex.Message}"); }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception) { return new VerificationResult(ErrorCode.InvalidInput, "Verification failed"); }
+    }
+
+    /// <summary>
     /// Asynchronously verifies an SD-JWT presentation.
     /// Throws exceptions on validation failures.
     /// </summary>
-    public Task<VerificationResult> VerifyPresentationAsync(
+    public ValueTask<VerificationResult> VerifyPresentationAsync(
         string presentation,
         byte[] publicKey,
         HashAlgorithm? expectedHashAlgorithm = null,
@@ -230,6 +340,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         return RequireValidAsync(VerifyPresentationInternalAsync(
             presentation,
             publicKey,
+            verificationKeyHandle: null,
             expectedHashAlgorithm,
             cancellationToken));
     }
@@ -237,7 +348,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
     /// <summary>
     /// Asynchronously attempts to verify an SD-JWT presentation without throwing exceptions.
     /// </summary>
-    public async Task<VerificationResult> TryVerifyPresentationAsync(
+    public async ValueTask<VerificationResult> TryVerifyPresentationAsync(
         string presentation,
         byte[] publicKey,
         HashAlgorithm? expectedHashAlgorithm = null,
@@ -251,6 +362,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             return await VerifyPresentationInternalAsync(
                 presentation,
                 publicKey,
+                verificationKeyHandle: null,
                 expectedHashAlgorithm,
                 cancellationToken).ConfigureAwait(false);
         }
@@ -356,7 +468,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
     /// <summary>
     /// Asynchronously verifies an SD-JWT presentation using key resolution.
     /// </summary>
-    public Task<VerificationResult> VerifyPresentationAsync(
+    public ValueTask<VerificationResult> VerifyPresentationAsync(
         string presentation,
         KeyResolver? keyResolver,
         byte[]? fallbackKey = null,
@@ -376,7 +488,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
     /// <summary>
     /// Asynchronously attempts to verify an SD-JWT presentation using key resolution.
     /// </summary>
-    public async Task<VerificationResult> TryVerifyPresentationAsync(
+    public async ValueTask<VerificationResult> TryVerifyPresentationAsync(
         string presentation,
         KeyResolver? keyResolver,
         byte[]? fallbackKey = null,
@@ -409,7 +521,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
 
     // The async VerifyPresentation contract is throwing, unlike TryVerifyPresentation.
     // Keep cancellation and upstream exceptions intact while rejecting failed results.
-    private static async Task<VerificationResult> RequireValidAsync(Task<VerificationResult> verification)
+    private static async ValueTask<VerificationResult> RequireValidAsync(ValueTask<VerificationResult> verification)
     {
         var result = await verification.ConfigureAwait(false);
         if (!result.IsValid)
@@ -423,7 +535,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
     /// <summary>
     /// Internal verification logic with key resolver support.
     /// </summary>
-    private async Task<VerificationResult> VerifyPresentationInternalWithResolverAsync(
+    private async ValueTask<VerificationResult> VerifyPresentationInternalWithResolverAsync(
         string presentation,
         KeyResolver? keyResolver,
         byte[]? fallbackKey,
@@ -663,6 +775,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         return await VerifyPresentationInternalAsync(
             presentation,
             verificationKey,
+            verificationKeyHandle: null,
             expectedHashAlgorithm,
             cancellationToken).ConfigureAwait(false);
     }
@@ -700,9 +813,10 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
     /// <summary>
     /// Internal verification logic shared by both throwing and non-throwing methods.
     /// </summary>
-    private async Task<VerificationResult> VerifyPresentationInternalAsync(
+    private async ValueTask<VerificationResult> VerifyPresentationInternalAsync(
         string presentation,
-        byte[] publicKey,
+        byte[]? publicKey,
+        SdJwtVerificationKey? verificationKeyHandle,
         HashAlgorithm? expectedHashAlgorithm,
         CancellationToken cancellationToken)
     {
@@ -895,9 +1009,11 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             bool signatureValid = false;
             try
             {
-                signatureValid = _signatureValidator.GetType() == typeof(SignatureValidator)
-                    ? SignatureValidator.VerifyPreValidatedJwtSignature(jwt, secondDot, jwt.AsSpan(secondDot + 1), alg, publicKey)
-                    : _signatureValidator.VerifyJwtSignature(jwt, publicKey);
+                signatureValid = verificationKeyHandle is not null
+                    ? SignatureValidator.VerifyPreValidatedJwtSignatureWithHandle(jwt, secondDot, jwt.AsSpan(secondDot + 1), alg, verificationKeyHandle)
+                    : _signatureValidator.GetType() == typeof(SignatureValidator)
+                        ? SignatureValidator.VerifyPreValidatedJwtSignature(jwt, secondDot, jwt.AsSpan(secondDot + 1), alg, publicKey!)
+                        : _signatureValidator.VerifyJwtSignature(jwt, publicKey!);
             }
             catch (AlgorithmConfusionException) when (_signatureValidator.GetType() != typeof(SignatureValidator))
             {

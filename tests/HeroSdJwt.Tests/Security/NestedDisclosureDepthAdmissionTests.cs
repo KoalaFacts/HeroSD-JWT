@@ -115,7 +115,7 @@ public class NestedDisclosureDepthAdmissionTests
                     kid => kid == "depth-test-key" ? _signingKey : null));
             var asyncError = await Assert.ThrowsAsync<SdJwtException>(() =>
                 verifier.VerifyPresentationAsync(
-                    presentation, _signingKey, cancellationToken: TestContext.Current.CancellationToken));
+                    presentation, _signingKey, cancellationToken: TestContext.Current.CancellationToken).AsTask());
 
             Assert.Equal(ErrorCode.InvalidInput, directError.ErrorCode);
             Assert.Equal(ErrorCode.InvalidInput, resolvedError.ErrorCode);

@@ -61,7 +61,7 @@ public class KeyResolverErrorDisclosureTests
 
         var asyncException = await Assert.ThrowsAsync<SdJwtException>(() =>
             verifier.VerifyPresentationAsync(
-                presentation, resolver, cancellationToken: TestContext.Current.CancellationToken));
+                presentation, resolver, cancellationToken: TestContext.Current.CancellationToken).AsTask());
         Assert.Equal(ErrorCode.KeyResolverFailed, asyncException.ErrorCode);
         Assert.DoesNotContain(BACKEND_SECRET, asyncException.ToString(), StringComparison.Ordinal);
     }

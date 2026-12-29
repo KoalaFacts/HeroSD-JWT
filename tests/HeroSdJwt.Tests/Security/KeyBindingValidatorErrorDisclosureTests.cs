@@ -95,7 +95,7 @@ public sealed class KeyBindingValidatorErrorDisclosureTests
 
         await Assert.ThrowsAsync<OperationCanceledException>(() =>
             verifier.VerifyPresentationAsync(
-                presentation, _issuerKey, cancellationToken: TestContext.Current.CancellationToken));
+                presentation, _issuerKey, cancellationToken: TestContext.Current.CancellationToken).AsTask());
     }
 
     private static string CreateValidPresentation()

@@ -174,29 +174,29 @@ public sealed class AuthenticationCancellationTests
             return this;
         }
 
-        private static Task<VerificationResult> Canceled() =>
-            Task.FromCanceled<VerificationResult>(new CancellationToken(canceled: true));
+        private static ValueTask<VerificationResult> Canceled() =>
+            ValueTask.FromCanceled<VerificationResult>(new CancellationToken(canceled: true));
 
-        public Task<VerificationResult> TryVerifyPresentationAsync(
+        public ValueTask<VerificationResult> TryVerifyPresentationAsync(
             string presentation,
             byte[] publicKey,
             HashAlgorithm? expectedHashAlgorithm = null,
             CancellationToken cancellationToken = default) => Canceled();
 
-        public Task<VerificationResult> TryVerifyPresentationAsync(
+        public ValueTask<VerificationResult> TryVerifyPresentationAsync(
             string presentation,
             KeyResolver? keyResolver,
             byte[]? fallbackKey = null,
             HashAlgorithm? expectedHashAlgorithm = null,
             CancellationToken cancellationToken = default) => Canceled();
 
-        public Task<VerificationResult> VerifyPresentationAsync(
+        public ValueTask<VerificationResult> VerifyPresentationAsync(
             string presentation,
             byte[] publicKey,
             HashAlgorithm? expectedHashAlgorithm = null,
             CancellationToken cancellationToken = default) => Canceled();
 
-        public Task<VerificationResult> VerifyPresentationAsync(
+        public ValueTask<VerificationResult> VerifyPresentationAsync(
             string presentation,
             KeyResolver? keyResolver,
             byte[]? fallbackKey = null,

@@ -16,7 +16,7 @@ namespace HeroSdJwt.KeyBinding;
 /// Initializes a new instance of the <see cref="KeyBindingValidator"/> class with dependencies.
 /// </remarks>
 /// <param name="timeProvider">The time provider for temporal validation.</param>
-public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidator
+public sealed class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidator
 {
     private readonly TimeProvider _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
 
@@ -26,6 +26,44 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
     public KeyBindingValidator()
         : this(TimeProvider.System)
     {
+    }
+
+    /// <summary>
+    /// Validates a key binding JWT against a reusable ES256 <see cref="SdJwtVerificationKey"/> handle
+    /// using zero-allocation <see cref="Utf8JsonReader"/> header and payload parsing.
+    /// </summary>
+    /// <param name="keyBindingJwt">The key binding JWT to validate.</param>
+    /// <param name="holderVerificationKey">The holder's reusable ES256 verification key handle from the cnf claim.</param>
+    /// <param name="expectedSdJwtHash">The expected SD-JWT hash.</param>
+    /// <param name="expectedAudience">The expected audience.</param>
+    /// <param name="expectedNonce">The expected nonce.</param>
+    /// <returns>True if valid; otherwise, false.</returns>
+    public bool ValidateKeyBinding(
+        ReadOnlySpan<char> keyBindingJwt,
+        SdJwtVerificationKey holderVerificationKey,
+        ReadOnlySpan<char> expectedSdJwtHash,
+        ReadOnlySpan<char> expectedAudience,
+        ReadOnlySpan<char> expectedNonce)
+    {
+        ArgumentNullException.ThrowIfNull(holderVerificationKey);
+
+        if (holderVerificationKey.Algorithm != SignatureAlgorithm.ES256 ||
+            expectedSdJwtHash.IsEmpty || expectedSdJwtHash.IsWhiteSpace() ||
+            keyBindingJwt.Length > Constants.MAX_JWT_SIZE_BYTES ||
+            expectedAudience.IsEmpty || expectedAudience.IsWhiteSpace() ||
+            expectedNonce.IsEmpty || expectedNonce.IsWhiteSpace())
+        {
+            return false;
+        }
+
+        return ValidateKeyBindingCoreSpan(
+            keyBindingJwt,
+            holderPublicKey: null,
+            holderVerificationKey,
+            expectedSdJwtHash,
+            expectedAudience,
+            expectedAudiences: null,
+            expectedNonce);
     }
 
     /// <summary>
@@ -44,13 +82,26 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
         string? expectedAudience = null,
         string? expectedNonce = null)
     {
-        return ValidateKeyBindingCore(
-            keyBindingJwt,
+        ArgumentNullException.ThrowIfNull(keyBindingJwt);
+        ArgumentNullException.ThrowIfNull(holderPublicKey);
+        ArgumentNullException.ThrowIfNull(expectedSdJwtHash);
+
+        if (string.IsNullOrWhiteSpace(expectedSdJwtHash) ||
+            keyBindingJwt.Length > Constants.MAX_JWT_SIZE_BYTES ||
+            expectedAudience is null ||
+            string.IsNullOrWhiteSpace(expectedNonce))
+        {
+            return false;
+        }
+
+        return ValidateKeyBindingCoreSpan(
+            keyBindingJwt.AsSpan(),
             holderPublicKey,
-            expectedSdJwtHash,
-            expectedAudience,
+            holderVerificationKey: null,
+            expectedSdJwtHash.AsSpan(),
+            expectedAudience.AsSpan(),
             expectedAudiences: null,
-            expectedNonce);
+            expectedNonce.AsSpan());
     }
 
     /// <summary>
@@ -69,53 +120,38 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
         IReadOnlyCollection<string> expectedAudiences,
         string? expectedNonce = null)
     {
-        ArgumentNullException.ThrowIfNull(expectedAudiences);
-
-        return ValidateKeyBindingCore(
-            keyBindingJwt,
-            holderPublicKey,
-            expectedSdJwtHash,
-            singleExpectedAudience: null,
-            expectedAudiences,
-            expectedNonce);
-    }
-
-    private bool ValidateKeyBindingCore(
-        string keyBindingJwt,
-        byte[] holderPublicKey,
-        string expectedSdJwtHash,
-        string? singleExpectedAudience,
-        IReadOnlyCollection<string>? expectedAudiences,
-        string? expectedNonce)
-    {
         ArgumentNullException.ThrowIfNull(keyBindingJwt);
         ArgumentNullException.ThrowIfNull(holderPublicKey);
         ArgumentNullException.ThrowIfNull(expectedSdJwtHash);
+        ArgumentNullException.ThrowIfNull(expectedAudiences);
 
-        // A caller-supplied blank expected hash provides no binding to the
-        // presented SD-JWT, even if a correctly signed KB-JWT repeats it.
-        if (string.IsNullOrWhiteSpace(expectedSdJwtHash))
+        if (string.IsNullOrWhiteSpace(expectedSdJwtHash) ||
+            keyBindingJwt.Length > Constants.MAX_JWT_SIZE_BYTES ||
+            expectedAudiences.Count == 0 ||
+            string.IsNullOrWhiteSpace(expectedNonce))
         {
             return false;
         }
 
-        // Direct callers bypass the SD-JWT presentation size gate. Bound a
-        // compact KB-JWT before splitting or decoding untrusted input.
-        if (keyBindingJwt.Length > Constants.MAX_JWT_SIZE_BYTES)
-        {
-            return false;
-        }
+        return ValidateKeyBindingCoreSpan(
+            keyBindingJwt.AsSpan(),
+            holderPublicKey,
+            holderVerificationKey: null,
+            expectedSdJwtHash.AsSpan(),
+            singleExpectedAudience: default,
+            expectedAudiences,
+            expectedNonce.AsSpan());
+    }
 
-        if (expectedAudiences is null ? singleExpectedAudience is null : expectedAudiences.Count == 0)
-        {
-            return false; // Spec requires audience binding
-        }
-
-        if (string.IsNullOrWhiteSpace(expectedNonce))
-        {
-            return false; // Spec requires nonce binding
-        }
-
+    private bool ValidateKeyBindingCoreSpan(
+        ReadOnlySpan<char> keyBindingJwt,
+        byte[]? holderPublicKey,
+        SdJwtVerificationKey? holderVerificationKey,
+        ReadOnlySpan<char> expectedSdJwtHash,
+        ReadOnlySpan<char> singleExpectedAudience,
+        IReadOnlyCollection<string>? expectedAudiences,
+        ReadOnlySpan<char> expectedNonce)
+    {
         try
         {
             // Discover exactly two JWT separators without Split. On .NET 8
@@ -127,22 +163,25 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
                 return false;
             }
 
-            var secondSeparator = keyBindingJwt.IndexOf('.', firstSeparator + 1);
-            if (secondSeparator <= firstSeparator + 1 ||
-                secondSeparator == keyBindingJwt.Length - 1 ||
-                keyBindingJwt.IndexOf('.', secondSeparator + 1) >= 0)
+            var restAfterFirst = keyBindingJwt[(firstSeparator + 1)..];
+            var secondOffset = restAfterFirst.IndexOf('.');
+            if (secondOffset <= 0)
             {
                 return false;
             }
 
-            var headerSpan = keyBindingJwt.AsSpan(0, firstSeparator);
-            var payloadSpan = keyBindingJwt.AsSpan(firstSeparator + 1, secondSeparator - firstSeparator - 1);
-            var signatureSpan = keyBindingJwt.AsSpan(secondSeparator + 1);
+            var secondSeparator = firstSeparator + 1 + secondOffset;
+            if (secondSeparator == keyBindingJwt.Length - 1 ||
+                keyBindingJwt[(secondSeparator + 1)..].IndexOf('.') >= 0)
+            {
+                return false;
+            }
 
-            // RFC 4648 unused pad bits must be zero. Otherwise, different
-            // compact KB-JWT strings can decode to the same signed header,
-            // payload or ES256 signature. Match issuer JWT validation and
-            // reject aliases before importing the holder key.
+            var headerSpan = keyBindingJwt[..firstSeparator];
+            var payloadSpan = keyBindingJwt.Slice(firstSeparator + 1, secondSeparator - firstSeparator - 1);
+            var signatureSpan = keyBindingJwt[(secondSeparator + 1)..];
+
+            // RFC 4648 unused pad bits must be zero.
             if (!SignatureValidator.HasCanonicalBase64UrlEncoding(headerSpan) ||
                 !SignatureValidator.HasCanonicalBase64UrlEncoding(payloadSpan) ||
                 !SignatureValidator.HasCanonicalBase64UrlEncoding(signatureSpan))
@@ -165,8 +204,7 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
                 headerParsed = JoseHeaderReader.TryParse(headerLease.Span, extractKeyId: false, out header);
             }
 
-            // Validate protected JOSE string types and Unicode before reading
-            // alg/typ. Only ES256 key-binding JWTs with typ=kb+jwt are supported.
+            // Only ES256 key-binding JWTs with typ=kb+jwt are supported.
             if (!headerParsed ||
                 header.HasInvalidOrUnsupportedParameters ||
                 header.Algorithm != "ES256" ||
@@ -175,11 +213,7 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
                 return false;
             }
 
-            // Authenticate the holder proof before parsing claims or consulting
-            // the clock. An invalid signature must not consume application
-            // services or cause errors from untrusted payload data.
-            // ES256 uses exactly 64 bytes of JOSE R||S. Decode into stack storage
-            // and reject malformed signatures before the more expensive key import.
+            // ES256 uses exactly 64 bytes of JOSE R||S.
             Span<byte> signatureBuffer = stackalloc byte[64];
             if (!Base64UrlEncoder.TryDecodeBytes(signatureSpan, signatureBuffer, out var signatureLength) ||
                 signatureLength != 64)
@@ -187,9 +221,7 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
                 return false;
             }
 
-            // The compact protected header and payload are canonical
-            // base64url (ASCII), validated above. Signatures authenticate
-            // the exact header.payload bytes, including the dot.
+            // Authenticate header.payload bytes using reusable handle or raw SPKI.
             const int StackSigningInputLimit = 1024;
             byte[]? rentedSigningInput = null;
             try
@@ -198,12 +230,12 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
                     ? stackalloc byte[secondSeparator]
                     : (rentedSigningInput = ArrayPool<byte>.Shared.Rent(secondSeparator)).AsSpan(0, secondSeparator);
                 var byteCount = System.Text.Encoding.ASCII.GetBytes(
-                    keyBindingJwt.AsSpan(0, secondSeparator), signingInputBytes);
+                    keyBindingJwt[..secondSeparator], signingInputBytes);
 
-                if (!CryptoBackend.VerifyEcdsaP256Holder(
-                    signingInputBytes[..byteCount],
-                    signatureBuffer,
-                    holderPublicKey))
+                var signatureValid = holderVerificationKey is not null
+                    ? holderVerificationKey.Verify(signingInputBytes[..byteCount], signatureBuffer)
+                    : CryptoBackend.VerifyEcdsaP256Holder(signingInputBytes[..byteCount], signatureBuffer, holderPublicKey!);
+                if (!signatureValid)
                 {
                     return false;
                 }
@@ -216,191 +248,395 @@ public class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidat
                 }
             }
 
-            // Decode and validate payload directly from pooled, validated UTF-8 bytes
-            using var payloadLease = Base64UrlEncoder.DecodeUtf8Pooled(payloadSpan);
-            using var payloadDocument = JsonDocument.Parse(payloadLease.Memory);
-            var payload = payloadDocument.RootElement;
-            // A signed KB-JWT may carry supplemental claims. Reject malformed
-            // Unicode and duplicate member names at every depth so downstream
-            // consumers cannot interpret the same holder proof differently.
-            if (payload.ValueKind != JsonValueKind.Object ||
-                JsonObjectMemberGuard.HasInvalidOrDuplicateNamesRecursively(payload))
-            {
-                // RFC 7519 requires unique claim names. A valid ES256 signature
-                // cannot make ambiguous holder claims safe to consume.
-                return false;
-            }
-
-            // RFC 9901 defines a KB-JWT as a JWT. RFC 7519 requires
-            // registered iss, sub and jti claims to be strings when present.
-            // Their shape is mandatory even without a separate matching policy.
-            if ((payload.TryGetProperty("iss", out var issuer) &&
-                 !HasValidRegisteredString(issuer)) ||
-                (payload.TryGetProperty("sub", out var subject) &&
-                 !HasValidRegisteredString(subject)) ||
-                (payload.TryGetProperty("jti", out var jwtId) &&
-                 !HasValidRegisteredString(jwtId)))
-            {
-                return false;
-            }
-
-            // Validate sd_hash claim exists and matches expected value
-            if (!payload.TryGetProperty("sd_hash", out var sdHashElement) ||
-                !TryGetValidatedString(sdHashElement, out var sdHashClaim))
-            {
-                return false;
-            }
-            if (sdHashClaim != expectedSdJwtHash)
-            {
-                return false; // SD-JWT hash mismatch
-            }
-
-            // RFC 9901 Section 4.3 requires exactly one string audience in a KB-JWT.
-            // The verifier may be configured with multiple acceptable audiences,
-            // but the holder proof itself must not contain an audience array.
-            if (!payload.TryGetProperty("aud", out var audElement) ||
-                !TryGetValidatedString(audElement, out var audience))
-            {
-                return false;
-            }
-            if (string.IsNullOrEmpty(audience))
-            {
-                return false; // Audience mismatch
-            }
-
-            // A forged proof must not force enumeration/allocation of the
-            // application's expected-audience policy. The signed KB-JWT
-            // contains one audience, so compare directly after signature
-            // verification instead of building a temporary HashSet per call.
-            var audienceMatches = false;
-            if (expectedAudiences is null)
-            {
-                audienceMatches = !string.IsNullOrWhiteSpace(singleExpectedAudience) &&
-                    string.Equals(audience, singleExpectedAudience, StringComparison.Ordinal);
-            }
-            else
-            {
-                foreach (var expectedAudience in expectedAudiences)
-                {
-                    if (!string.IsNullOrWhiteSpace(expectedAudience) &&
-                        string.Equals(audience, expectedAudience, StringComparison.Ordinal))
-                    {
-                        audienceMatches = true;
-                        break;
-                    }
-                }
-            }
-
-            if (!audienceMatches)
-            {
-                return false; // Audience mismatch
-            }
-
-            // Validate nonce (required)
-            if (!payload.TryGetProperty("nonce", out var nonceElement) ||
-                !TryGetValidatedString(nonceElement, out var nonceClaim))
-            {
-                return false;
-            }
-            if (string.IsNullOrWhiteSpace(nonceClaim) ||
-                !string.Equals(nonceClaim, expectedNonce, StringComparison.Ordinal))
-            {
-                return false;
-            }
-
-            // Validate iat (issued at) claim for freshness - REQUIRED by spec section 4.3.3
-            // "The Verifier MUST check that the creation time of the Key Binding JWT,
-            // as determined by the iat claim, is within an acceptable window."
-            if (!payload.TryGetProperty("iat", out var iatElement) ||
-                !NumericDateParser.TryParseUnixTicks(iatElement, out var iatTicks))
-            {
-                return false; // Invalid or out-of-range NumericDate.
-            }
-
+            // Decode and validate payload directly via zero-allocation Utf8JsonReader (no JsonDocument).
             var nowTicks = NumericDateParser.GetCurrentUnixTicks(_timeProvider.GetUtcNow());
-
-            // Compare at the original precision, including sub-100ns fractions.
-            // Rounding iat first would widen either the age or future-skew limit.
-            var maxAgeTicks = Constants.MAX_KEY_BINDING_JWT_AGE_SECONDS * TimeSpan.TicksPerSecond;
-            if (nowTicks - iatTicks > maxAgeTicks)
+            const int StackPayloadLimit = 512;
+            Span<byte> payloadScratch = stackalloc byte[StackPayloadLimit];
+            if (Base64UrlEncoder.TryDecodeUtf8Bytes(payloadSpan, payloadScratch, out var payloadLen))
             {
-                return false; // KB-JWT is too old
+                return TryValidatePayloadUtf8(
+                    payloadScratch[..payloadLen],
+                    expectedSdJwtHash,
+                    singleExpectedAudience,
+                    expectedAudiences,
+                    expectedNonce,
+                    nowTicks);
             }
 
-            var clockSkewToleranceTicks = TimeSpan.FromSeconds(60).Ticks;
-            if (iatTicks - nowTicks > clockSkewToleranceTicks)
-            {
-                return false; // KB-JWT issued in the future
-            }
-
-            // RFC 9901 defines KB-JWT as a JWT. Although exp and nbf are
-            // optional here, RFC 7519 requires enforcing their validity
-            // whenever the holder includes them. A fresh iat cannot override
-            // an already expired or not-yet-valid signed holder proof.
-            if (payload.TryGetProperty("exp", out var expElement) &&
-                (!NumericDateParser.TryParseUnixTicks(expElement, out var expTicks) ||
-                 nowTicks >= expTicks))
-            {
-                return false;
-            }
-
-            if (payload.TryGetProperty("nbf", out var nbfElement) &&
-                (!NumericDateParser.TryParseUnixTicks(nbfElement, out var nbfTicks) ||
-                 nowTicks < nbfTicks))
-            {
-                return false;
-            }
-
-            return true;
+            using var payloadLease = Base64UrlEncoder.DecodeUtf8Pooled(payloadSpan);
+            return TryValidatePayloadUtf8(
+                payloadLease.Span,
+                expectedSdJwtHash,
+                singleExpectedAudience,
+                expectedAudiences,
+                expectedNonce,
+                nowTicks);
         }
         catch (CryptographicException)
         {
-            // Cryptographic operation failed
             return false;
         }
         catch (PlatformNotSupportedException)
         {
-            // Some platforms reject an unsupported curve while importing its SPKI.
             return false;
         }
         catch (FormatException)
         {
-            // Base64 decoding failed
             return false;
         }
         catch (JsonException)
         {
-            // JSON parsing failed
             return false;
         }
         catch (SdJwtException)
         {
-            // Base64UrlEncoder.DecodeBytes/DecodeString throws SdJwtException on invalid input
             return false;
         }
     }
-    // A JSON String token can still contain an invalid escaped surrogate.
-    // Reject malformed signed registered claims, even when no matching policy uses them.
-    private static bool HasValidRegisteredString(JsonElement claim) =>
-        TryGetValidatedString(claim, out _);
 
-    private static bool TryGetValidatedString(JsonElement claim, out string? value)
+    private static bool TryValidatePayloadUtf8(
+        ReadOnlySpan<byte> payloadUtf8,
+        ReadOnlySpan<char> expectedSdJwtHash,
+        ReadOnlySpan<char> singleExpectedAudience,
+        IReadOnlyCollection<string>? expectedAudiences,
+        ReadOnlySpan<char> expectedNonce,
+        long nowTicks)
     {
-        value = null;
-        if (claim.ValueKind != JsonValueKind.String)
+        const int MaxDepth = 64;
+        const int MaxSmallMembers = 8;
+
+        var reader = new Utf8JsonReader(payloadUtf8, new JsonReaderOptions { MaxDepth = MaxDepth });
+        if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
         {
             return false;
+        }
+
+        Span<int> propStarts = stackalloc int[MaxSmallMembers];
+        Span<int> propLens = stackalloc int[MaxSmallMembers];
+        var propCount = 0;
+        HashSet<string>? seenNames = null;
+
+        var hasSdHash = false;
+        var sdHashMatches = false;
+        var hasAud = false;
+        var audMatches = false;
+        var hasNonce = false;
+        var nonceMatches = false;
+        var hasIat = false;
+        decimal iatTicks = 0;
+        var hasExp = false;
+        decimal expTicks = 0;
+        var hasNbf = false;
+        decimal nbfTicks = 0;
+
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            if (reader.TokenType != JsonTokenType.PropertyName)
+            {
+                return false;
+            }
+
+            // Detect duplicate member names (including escaped aliases) with 0 B for <= 8 unescaped keys.
+            if (!TryTrackMemberName(ref reader, payloadUtf8, propStarts, propLens, ref propCount, ref seenNames))
+            {
+                return false;
+            }
+
+            var isIss = ValueTextEqualsSafe(ref reader, "iss", out var nameValid);
+            if (!nameValid)
+            {
+                return false;
+            }
+
+            var isSub = !isIss && reader.ValueTextEquals("sub"u8);
+            var isJti = !isIss && !isSub && reader.ValueTextEquals("jti"u8);
+            var isSdHash = !isIss && !isSub && !isJti && reader.ValueTextEquals("sd_hash"u8);
+            var isAud = !isIss && !isSub && !isJti && !isSdHash && reader.ValueTextEquals("aud"u8);
+            var isNonce = !isIss && !isSub && !isJti && !isSdHash && !isAud && reader.ValueTextEquals("nonce"u8);
+            var isIat = !isIss && !isSub && !isJti && !isSdHash && !isAud && !isNonce && reader.ValueTextEquals("iat"u8);
+            var isExp = !isIss && !isSub && !isJti && !isSdHash && !isAud && !isNonce && !isIat && reader.ValueTextEquals("exp"u8);
+            var isNbf = !isIss && !isSub && !isJti && !isSdHash && !isAud && !isNonce && !isIat && !isExp && reader.ValueTextEquals("nbf"u8);
+
+            if (!reader.Read())
+            {
+                return false;
+            }
+
+            if (isIss || isSub || isJti)
+            {
+                if (!IsValidJsonStringToken(ref reader))
+                {
+                    return false;
+                }
+            }
+            else if (isSdHash)
+            {
+                hasSdHash = true;
+                if (!TryEqualsJsonString(ref reader, expectedSdJwtHash, out sdHashMatches))
+                {
+                    return false;
+                }
+            }
+            else if (isAud)
+            {
+                hasAud = true;
+                if (reader.TokenType != JsonTokenType.String)
+                {
+                    return false;
+                }
+
+                if (expectedAudiences is null)
+                {
+                    if (!TryEqualsJsonString(ref reader, singleExpectedAudience, out audMatches))
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    if (!IsValidJsonStringToken(ref reader) || IsEmptyJsonString(ref reader))
+                    {
+                        return false;
+                    }
+
+                    foreach (var candidate in expectedAudiences)
+                    {
+                        if (!string.IsNullOrWhiteSpace(candidate) &&
+                            ValueTextEqualsSafe(ref reader, candidate.AsSpan(), out var ok) && ok)
+                        {
+                            audMatches = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            else if (isNonce)
+            {
+                hasNonce = true;
+                if (!TryEqualsJsonString(ref reader, expectedNonce, out nonceMatches))
+                {
+                    return false;
+                }
+            }
+            else if (isIat)
+            {
+                hasIat = true;
+                if (!NumericDateParser.TryParseUnixTicks(ref reader, out iatTicks))
+                {
+                    return false;
+                }
+            }
+            else if (isExp)
+            {
+                hasExp = true;
+                if (!NumericDateParser.TryParseUnixTicks(ref reader, out expTicks))
+                {
+                    return false;
+                }
+            }
+            else if (isNbf)
+            {
+                hasNbf = true;
+                if (!NumericDateParser.TryParseUnixTicks(ref reader, out nbfTicks))
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                if (!TryValidateNestedValue(ref reader, payloadUtf8, depth: 1))
+                {
+                    return false;
+                }
+            }
+        }
+
+        if (reader.TokenType != JsonTokenType.EndObject || reader.Read())
+        {
+            return false;
+        }
+
+        if (!hasSdHash || !sdHashMatches || !hasAud || !audMatches || !hasNonce || !nonceMatches || !hasIat)
+        {
+            return false;
+        }
+
+        var maxAgeTicks = Constants.MAX_KEY_BINDING_JWT_AGE_SECONDS * TimeSpan.TicksPerSecond;
+        if (nowTicks - iatTicks > maxAgeTicks)
+        {
+            return false;
+        }
+
+        var clockSkewToleranceTicks = TimeSpan.FromSeconds(60).Ticks;
+        if (iatTicks - nowTicks > clockSkewToleranceTicks)
+        {
+            return false;
+        }
+
+        if (hasExp && nowTicks >= expTicks)
+        {
+            return false;
+        }
+
+        if (hasNbf && nowTicks < nbfTicks)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool TryTrackMemberName(
+        ref Utf8JsonReader reader,
+        ReadOnlySpan<byte> jsonUtf8,
+        scoped Span<int> propStarts,
+        scoped Span<int> propLens,
+        ref int propCount,
+        ref HashSet<string>? seenNames)
+    {
+        if (seenNames is null &&
+            !reader.ValueIsEscaped &&
+            propCount < propStarts.Length &&
+            reader.TokenStartIndex < jsonUtf8.Length &&
+            jsonUtf8[(int)reader.TokenStartIndex] == (byte)'"')
+        {
+            var rawStart = (int)reader.TokenStartIndex + 1;
+            var rawLen = reader.ValueSpan.Length;
+            if (rawStart + rawLen <= jsonUtf8.Length)
+            {
+                var rawName = jsonUtf8.Slice(rawStart, rawLen);
+                for (var i = 0; i < propCount; i++)
+                {
+                    if (jsonUtf8.Slice(propStarts[i], propLens[i]).SequenceEqual(rawName))
+                    {
+                        return false;
+                    }
+                }
+
+                propStarts[propCount] = rawStart;
+                propLens[propCount] = rawLen;
+                propCount++;
+                return true;
+            }
+        }
+
+        if (seenNames is null)
+        {
+            seenNames = [];
+            for (var i = 0; i < propCount; i++)
+            {
+                seenNames.Add(System.Text.Encoding.UTF8.GetString(jsonUtf8.Slice(propStarts[i], propLens[i])));
+            }
         }
 
         try
         {
-            value = claim.GetString();
-            return value is not null;
+            var name = reader.GetString();
+            return name is not null && seenNames.Add(name);
         }
         catch (InvalidOperationException)
         {
-            // JSON parsing accepts an escaped lone surrogate, but a signed
-            // string must decode cleanly before its contents can be trusted.
+            return false;
+        }
+    }
+
+    private static bool TryValidateNestedValue(ref Utf8JsonReader reader, ReadOnlySpan<byte> jsonUtf8, int depth)
+    {
+        const int MaxDepth = 64;
+        if (depth > MaxDepth)
+        {
+            return false;
+        }
+
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            return IsValidJsonStringToken(ref reader);
+        }
+
+        if (reader.TokenType == JsonTokenType.StartObject)
+        {
+            HashSet<string>? seenNames = null;
+            Span<int> propStarts = stackalloc int[8];
+            Span<int> propLens = stackalloc int[8];
+            var propCount = 0;
+
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                if (reader.TokenType != JsonTokenType.PropertyName ||
+                    !TryTrackMemberName(ref reader, jsonUtf8, propStarts, propLens, ref propCount, ref seenNames) ||
+                    !reader.Read() ||
+                    !TryValidateNestedValue(ref reader, jsonUtf8, depth + 1))
+                {
+                    return false;
+                }
+            }
+
+            return reader.TokenType == JsonTokenType.EndObject;
+        }
+
+        if (reader.TokenType == JsonTokenType.StartArray)
+        {
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+            {
+                if (!TryValidateNestedValue(ref reader, jsonUtf8, depth + 1))
+                {
+                    return false;
+                }
+            }
+
+            return reader.TokenType == JsonTokenType.EndArray;
+        }
+
+        return true;
+    }
+
+    private static bool IsValidJsonStringToken(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.String)
+        {
+            return false;
+        }
+
+        if (!reader.ValueIsEscaped)
+        {
+            return true;
+        }
+
+        try
+        {
+            return reader.GetString() is not null;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsEmptyJsonString(ref Utf8JsonReader reader) =>
+        !reader.ValueIsEscaped && reader.ValueSpan.IsEmpty;
+
+    private static bool TryEqualsJsonString(ref Utf8JsonReader reader, ReadOnlySpan<char> expected, out bool matches)
+    {
+        matches = false;
+        if (reader.TokenType != JsonTokenType.String)
+        {
+            return false;
+        }
+
+        matches = ValueTextEqualsSafe(ref reader, expected, out var valid);
+        return valid;
+    }
+
+    private static bool ValueTextEqualsSafe(ref Utf8JsonReader reader, ReadOnlySpan<char> expected, out bool valid)
+    {
+        try
+        {
+            valid = true;
+            return reader.ValueTextEquals(expected);
+        }
+        catch (InvalidOperationException)
+        {
+            valid = false;
             return false;
         }
     }

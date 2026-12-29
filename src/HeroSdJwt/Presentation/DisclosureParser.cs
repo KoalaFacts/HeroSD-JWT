@@ -9,7 +9,7 @@ namespace HeroSdJwt.Presentation;
 /// <summary>
 /// Parses disclosure documents from base64url-encoded format.
 /// </summary>
-public class DisclosureParser : IDisclosureParser
+public sealed class DisclosureParser : IDisclosureParser
 {
 
     /// <summary>

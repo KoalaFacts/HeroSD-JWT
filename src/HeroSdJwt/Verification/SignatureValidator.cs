@@ -13,7 +13,7 @@ namespace HeroSdJwt.Verification;
 /// Validates JWT signatures using cryptographic verification.
 /// ECDSA signatures (ES256/ES384/ES512) verify JOSE raw R||S using IEEE P1363 encoding.
 /// </summary>
-public class SignatureValidator : ISignatureValidator
+public sealed class SignatureValidator : ISignatureValidator
 {
     /// <summary>
     /// Verifies the signature of a JWT.
@@ -66,6 +66,297 @@ public class SignatureValidator : ISignatureValidator
         var algorithm = ValidateSupportedAlgorithm(header.HasAlgorithm, header.Algorithm);
 
         return VerifyParsedJwtSignature(jwt, secondDot, signatureSpan, algorithm, publicKey);
+    }
+
+    /// <summary>
+    /// Verifies a JWT signature span using a reusable, algorithm-pinned <see cref="SdJwtVerificationKey"/> handle.
+    /// Zero heap allocations for HMAC, RSA, Ed25519, and ML-DSA keys.
+    /// </summary>
+    public bool VerifyJwtSignature(ReadOnlySpan<char> jwt, SdJwtVerificationKey verificationKey)
+    {
+        ArgumentNullException.ThrowIfNull(verificationKey);
+
+        if (jwt.Length > Constants.MAX_JWT_SIZE_BYTES)
+        {
+            throw new SdJwtException("JWT exceeds the maximum allowed size", ErrorCode.InvalidInput);
+        }
+
+        if (!CompactJwtSplitter.TryFindSeparators(jwt, out var firstDot, out var secondDot))
+        {
+            throw new SdJwtException(
+                "Invalid JWT format: expected 3 parts separated by dots",
+                ErrorCode.InvalidInput);
+        }
+
+        var headerSpan = jwt[..firstDot];
+        var payloadSpan = jwt.Slice(firstDot + 1, secondDot - firstDot - 1);
+        var signatureSpan = jwt[(secondDot + 1)..];
+
+        if (!HasCanonicalBase64UrlEncoding(payloadSpan))
+        {
+            throw new SdJwtException(
+                "JWT payload has invalid base64url encoding",
+                ErrorCode.InvalidInput);
+        }
+
+        var header = ParseAndValidateHeader(headerSpan, extractKeyId: false);
+        var algorithm = ValidateSupportedAlgorithm(header.HasAlgorithm, header.Algorithm);
+        if (!MatchesAlgorithm(algorithm, verificationKey.Algorithm))
+        {
+            return false;
+        }
+
+        return VerifyParsedJwtSignatureWithHandle(jwt, secondDot, signatureSpan, algorithm, verificationKey);
+    }
+
+    /// <summary>
+    /// Verifies a JWT signature span using a zero-allocation <see cref="Primitives.VerificationKeyResolver"/>
+    /// that receives the <c>kid</c> header as a <see cref="ReadOnlySpan{T}"/> without allocating a string.
+    /// </summary>
+    public bool VerifyJwtSignature(
+        ReadOnlySpan<char> jwt,
+        Primitives.VerificationKeyResolver? keyResolver,
+        SdJwtVerificationKey? fallbackKey = null)
+    {
+        if (jwt.Length > Constants.MAX_JWT_SIZE_BYTES)
+        {
+            throw new SdJwtException("JWT exceeds the maximum allowed size", ErrorCode.InvalidInput);
+        }
+
+        if (!CompactJwtSplitter.TryFindSeparators(jwt, out var firstDot, out var secondDot))
+        {
+            throw new SdJwtException(
+                "Invalid JWT format: expected 3 parts separated by dots",
+                ErrorCode.InvalidInput);
+        }
+
+        var headerSpan = jwt[..firstDot];
+        var payloadSpan = jwt.Slice(firstDot + 1, secondDot - firstDot - 1);
+        var signatureSpan = jwt[(secondDot + 1)..];
+
+        if (!HasCanonicalBase64UrlEncoding(payloadSpan))
+        {
+            throw new SdJwtException(
+                "JWT payload has invalid base64url encoding",
+                ErrorCode.InvalidInput);
+        }
+
+        Span<char> kidBuffer = stackalloc char[256];
+        var header = ParseAndValidateHeader(headerSpan, kidBuffer, out var kidLength);
+        var algorithm = ValidateSupportedAlgorithm(header.HasAlgorithm, header.Algorithm);
+
+        SdJwtVerificationKey verificationKey;
+        if (header.HasKeyId)
+        {
+            if (header.KeyIdTooLong)
+            {
+                throw new SdJwtException(
+                    "JWT 'kid' length exceeds maximum allowed length of 256 characters",
+                    ErrorCode.KeyIdTooLong);
+            }
+
+            var kidSpan = kidBuffer[..kidLength];
+            KeyIdGuard.EnsureValid(kidSpan);
+
+            if (keyResolver is null)
+            {
+                throw new SdJwtException(
+                    "JWT contains 'kid' parameter but no key resolver was provided",
+                    ErrorCode.KeyResolverMissing);
+            }
+
+            if (HasImpossibleEncodedSignatureLength(algorithm, signatureSpan.Length))
+            {
+                _ = Base64UrlEncoder.DecodeBytes(signatureSpan);
+                return false;
+            }
+
+            if (!HasCanonicalBase64UrlEncoding(signatureSpan))
+            {
+                throw new SdJwtException(
+                    "JWT signature has invalid base64url encoding",
+                    ErrorCode.InvalidInput);
+            }
+
+            SdJwtVerificationKey? resolvedKey;
+            try
+            {
+                resolvedKey = keyResolver(kidSpan);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                throw new SdJwtException(
+                    "Key resolver failed while resolving a key identifier",
+                    ErrorCode.KeyResolverFailed);
+            }
+
+            if (resolvedKey is null)
+            {
+                var missingKid = kidSpan.ToString();
+                throw new SdJwtException(
+                    $"Key resolver could not find key for kid '{missingKid}'",
+                    ErrorCode.KeyIdNotFound);
+            }
+
+            verificationKey = resolvedKey;
+        }
+        else
+        {
+            verificationKey = fallbackKey
+                ?? throw new SdJwtException(
+                    "JWT has no 'kid' parameter and no fallback key was provided",
+                    ErrorCode.KeyResolverMissing);
+        }
+
+        if (!MatchesAlgorithm(algorithm, verificationKey.Algorithm))
+        {
+            return false;
+        }
+
+        return VerifyParsedJwtSignatureWithHandle(jwt, secondDot, signatureSpan, algorithm, verificationKey);
+    }
+
+    internal static bool VerifyPreValidatedJwtSignatureWithHandle(
+        ReadOnlySpan<char> jwt,
+        int secondDot,
+        ReadOnlySpan<char> signatureSpan,
+        string algorithm,
+        SdJwtVerificationKey verificationKey)
+    {
+        var validatedAlgorithm = ValidateSupportedAlgorithm(hasAlgorithm: true, algorithm);
+        if (!MatchesAlgorithm(validatedAlgorithm, verificationKey.Algorithm))
+        {
+            return false;
+        }
+
+        return VerifyParsedJwtSignatureWithHandle(jwt, secondDot, signatureSpan, validatedAlgorithm, verificationKey);
+    }
+
+    private static bool MatchesAlgorithm(string headerAlgorithm, Primitives.SignatureAlgorithm keyAlgorithm) =>
+        keyAlgorithm switch
+        {
+            Primitives.SignatureAlgorithm.HS256 => headerAlgorithm == "HS256",
+            Primitives.SignatureAlgorithm.HS384 => headerAlgorithm == "HS384",
+            Primitives.SignatureAlgorithm.HS512 => headerAlgorithm == "HS512",
+            Primitives.SignatureAlgorithm.RS256 => headerAlgorithm == "RS256",
+            Primitives.SignatureAlgorithm.PS256 => headerAlgorithm == "PS256",
+            Primitives.SignatureAlgorithm.ES256 => headerAlgorithm == "ES256",
+            Primitives.SignatureAlgorithm.ES384 => headerAlgorithm == "ES384",
+            Primitives.SignatureAlgorithm.ES512 => headerAlgorithm == "ES512",
+            Primitives.SignatureAlgorithm.EdDSA => headerAlgorithm == "EdDSA",
+#if NET10_0_OR_GREATER
+            Primitives.SignatureAlgorithm.MLDSA65 => headerAlgorithm == "MLDSA65",
+            Primitives.SignatureAlgorithm.MLDSA87 => headerAlgorithm == "MLDSA87",
+#endif
+            _ => false
+        };
+
+    private static JoseHeaderReader.ParsedJoseHeader ParseAndValidateHeader(
+        ReadOnlySpan<char> headerSpan,
+        Span<char> keyIdDestination,
+        out int keyIdLength)
+    {
+        const int StackHeaderLimit = 512;
+        Span<byte> headerScratch = stackalloc byte[StackHeaderLimit];
+        JoseHeaderReader.ParsedJoseHeader header;
+        bool parsed;
+
+        if (Base64UrlEncoder.TryDecodeUtf8Bytes(headerSpan, headerScratch, out var headerLen))
+        {
+            parsed = JoseHeaderReader.TryParse(headerScratch[..headerLen], keyIdDestination, out keyIdLength, out header);
+        }
+        else
+        {
+            using var headerLease = Base64UrlEncoder.DecodeUtf8Pooled(headerSpan);
+            parsed = JoseHeaderReader.TryParse(headerLease.Span, keyIdDestination, out keyIdLength, out header);
+        }
+
+        if (!parsed)
+        {
+            throw new SdJwtException("Invalid JWT header JSON", ErrorCode.InvalidInput);
+        }
+
+        if (header.HasInvalidOrUnsupportedParameters)
+        {
+            throw new SdJwtException(
+                "JWT protected header has invalid or unsupported parameters",
+                ErrorCode.InvalidInput);
+        }
+
+        return header;
+    }
+
+    private static bool VerifyParsedJwtSignatureWithHandle(
+        ReadOnlySpan<char> jwt,
+        int secondDot,
+        ReadOnlySpan<char> signatureSpan,
+        string algorithm,
+        SdJwtVerificationKey verificationKey)
+    {
+        const int StackSignatureLimit = 512;
+        byte[]? rentedSignature = null;
+        try
+        {
+            Span<byte> signatureScratch = stackalloc byte[StackSignatureLimit];
+            if (Base64UrlEncoder.TryDecodeBytes(signatureSpan, signatureScratch, out var signatureLength))
+            {
+                return VerifyWithDecodedSignatureHandle(jwt, secondDot, signatureScratch[..signatureLength], algorithm, verificationKey);
+            }
+
+            var maxDecodedLength = Base64UrlEncoder.GetMaxDecodedLength(signatureSpan.Length);
+            rentedSignature = ArrayPool<byte>.Shared.Rent(maxDecodedLength);
+            if (!Base64UrlEncoder.TryDecodeBytes(signatureSpan, rentedSignature.AsSpan(0, maxDecodedLength), out signatureLength))
+            {
+                throw new SdJwtException("Invalid base64url encoding", ErrorCode.InvalidInput);
+            }
+
+            return VerifyWithDecodedSignatureHandle(jwt, secondDot, rentedSignature.AsSpan(0, signatureLength), algorithm, verificationKey);
+        }
+        finally
+        {
+            if (rentedSignature is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rentedSignature);
+            }
+        }
+    }
+
+    private static bool VerifyWithDecodedSignatureHandle(
+        ReadOnlySpan<char> jwt,
+        int secondDot,
+        ReadOnlySpan<byte> signatureBytes,
+        string algorithm,
+        SdJwtVerificationKey verificationKey)
+    {
+        if (HasUnexpectedFixedSignatureLength(algorithm, signatureBytes.Length))
+        {
+            return false;
+        }
+
+        const int StackSigningInputLimit = 1024;
+        var signingInputText = jwt[..secondDot];
+        if (secondDot <= StackSigningInputLimit)
+        {
+            Span<byte> signingInputScratch = stackalloc byte[StackSigningInputLimit * 3];
+            var written = System.Text.Encoding.UTF8.GetBytes(signingInputText, signingInputScratch);
+            return verificationKey.Verify(signingInputScratch[..written], signatureBytes);
+        }
+
+        var byteCount = System.Text.Encoding.UTF8.GetByteCount(signingInputText);
+        var rentedSigningInput = ArrayPool<byte>.Shared.Rent(byteCount);
+        try
+        {
+            var bytesWritten = System.Text.Encoding.UTF8.GetBytes(signingInputText, rentedSigningInput);
+            return verificationKey.Verify(rentedSigningInput.AsSpan(0, bytesWritten), signatureBytes);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rentedSigningInput);
+        }
     }
 
     internal static bool VerifyPreValidatedJwtSignature(

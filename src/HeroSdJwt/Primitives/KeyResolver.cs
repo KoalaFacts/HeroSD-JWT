@@ -60,3 +60,11 @@ namespace HeroSdJwt.Primitives;
 /// </code>
 /// </remarks>
 public delegate byte[]? KeyResolver(string keyId);
+
+/// <summary>
+/// Zero-allocation delegate that resolves a JOSE <c>kid</c> span to a reusable
+/// <see cref="Cryptography.SdJwtVerificationKey"/> without allocating a <see cref="string"/>.
+/// </summary>
+/// <param name="keyId">The key identifier span from the JWT protected header.</param>
+/// <returns>The reusable verification key handle, or <see langword="null"/> if not found.</returns>
+public delegate Cryptography.SdJwtVerificationKey? VerificationKeyResolver(ReadOnlySpan<char> keyId);
