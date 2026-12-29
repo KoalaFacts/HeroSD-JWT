@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- **v3.0.0 Chaos Security Simulation Suite & Discovered Hardening**:
+  - Added deterministic CsCheck and HTTP chaos security suites (`SdJwtChaosSecurityTests` and `AspNetCoreChaosSecurityTests`) covering malformed/truncated/mutated key-handle imports (HMAC, RSA, ECDSA P-256/P-384/P-521, Ed25519, ML-DSA), adversarial JWK/SPKI conversion, wire-format/separator-flood/cross-algorithm inputs across all verifier/signature/KB/path-mapper entrypoints, hostile resolver/cache/revocation fault injection with secret-redaction checks, concurrent handle use-vs-disposal races, 16-way `InMemoryJtiCache` replay storms, monotonic `InMemoryRevocationStore` revoke/cleanup/dispose races, and hostile ASP.NET Core `Authorization`/`Host` headers.
+  - Fixed a real chaos-discovered exception leak in `EcPublicKeyConverter.FromJwk` (`EnsureCoordinateWithinLimit`) where an unpaired UTF-16 surrogate in `x`/`y` leaked `InvalidOperationException` instead of `ArgumentException`, with a dedicated regression test.
+  - Hardened `SdJwtAuthenticationHandler.HandleChallengeAsync` to enforce strict RFC 9110 printable ASCII (`0x20..0x7E`) for emitted `WWW-Authenticate` `realm` values, omitting `realm` when `Host` contains control chars, DEL (`0x7F`), or non-ASCII characters.
+
 - **v3.0.0 Red-Team Security Hardening**:
   - Replaced `KeyBindingValidator` `sd_hash` and `nonce` string equality with zero-allocation `CryptographicOperations.FixedTimeEquals` over UTF-8 bytes (including escaped JSON strings and zeroed overflow pooled buffers), and zeroized pooled `signingInput` / `signature` buffers across `KeyBindingValidator` and `SignatureValidator`.
   - Eliminated the 10 MB allocation DoS path in `EcPublicKeyConverter.FromJwk` when `x`/`y` coordinates exceed 32 bytes (zero-alloc canonical validation + `GetMaxDecodedLength`).

@@ -523,19 +523,19 @@ public class SdJwtAuthenticationHandler : AuthenticationHandler<SdJwtAuthenticat
         // Request.Host can originate from an untrusted header. Encode it as a
         // quoted-string so it cannot add a second authentication parameter.
         var host = Request.Host.Value ?? string.Empty;
-        var hasControlChar = false;
+        var hasUnsafeRealmChar = false;
         for (var i = 0; i < host.Length; i++)
         {
-            if (char.IsControl(host[i]))
+            if (host[i] < 0x20 || host[i] > 0x7E)
             {
-                hasControlChar = true;
+                hasUnsafeRealmChar = true;
                 break;
             }
         }
 
-        if (hasControlChar)
+        if (hasUnsafeRealmChar)
         {
-            // realm is optional; omit it rather than emit an invalid header.
+            // realm is optional; omit it rather than emit an invalid or non-ASCII header.
             Response.Headers.WWWAuthenticate = Options.TokenScheme;
         }
         else

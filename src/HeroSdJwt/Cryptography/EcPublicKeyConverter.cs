@@ -238,6 +238,10 @@ public sealed class EcPublicKeyConverter : IEcPublicKeyConverter
         {
             throw new ArgumentException($"P-256 '{name}' coordinate exceeds maximum allowed length.", nameof(coordinate));
         }
+        catch (InvalidOperationException ex)
+        {
+            throw new ArgumentException($"JWK '{name}' coordinate contains invalid Unicode.", nameof(coordinate), ex);
+        }
         finally
         {
             writerState.Reset();
