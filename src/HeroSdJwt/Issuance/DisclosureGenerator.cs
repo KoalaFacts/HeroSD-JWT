@@ -37,6 +37,7 @@ public sealed class DisclosureGenerator : IDisclosureGenerator
         RandomNumberGenerator.Fill(saltBytes);
 
         var salt = Base64Url.EncodeToString(saltBytes);
+        CryptographicOperations.ZeroMemory(saltBytes);
 
         // Create disclosure and serialize to JSON using AOT-compatible method
         var disclosure = new Disclosure(salt, claimName, claimValue);
@@ -61,6 +62,7 @@ public sealed class DisclosureGenerator : IDisclosureGenerator
         RandomNumberGenerator.Fill(saltBytes);
 
         var salt = Base64Url.EncodeToString(saltBytes);
+        CryptographicOperations.ZeroMemory(saltBytes);
 
         // Create disclosure and serialize to JSON using AOT-compatible method
         var disclosure = new Disclosure(salt, claimValue);

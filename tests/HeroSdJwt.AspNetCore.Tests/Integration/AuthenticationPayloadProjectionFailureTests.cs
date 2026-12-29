@@ -1,4 +1,5 @@
 using HeroSdJwt.AspNetCore.Authentication;
+using HeroSdJwt.Encoding;
 using HeroSdJwt.Models;
 using HeroSdJwt.Primitives;
 using HeroSdJwt.Verification;
@@ -44,6 +45,23 @@ public sealed class AuthenticationPayloadProjectionFailureTests
 
         Assert.True(result.Succeeded);
         Assert.Equal("holder-1", result.Principal?.FindFirst("sub")?.Value);
+    }
+
+    [Theory]
+    [InlineData(/*lang=json,strict*/ """{"sub":"u1","role":"user","role":"admin"}""")]
+    [InlineData(/*lang=json,strict*/ """{"sub":"u1","bad":"\uD800"}""")]
+    public async Task Should_RejectDuplicateOrMalformedUnicodePayload_EvenWhenCustomVerifierReportsSuccess(string payloadJson)
+    {
+        await using var provider = CreateServices();
+        await using var scope = provider.CreateAsyncScope();
+        var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        var encodedPayload = Base64UrlEncoder.Encode(payloadJson);
+        context.Request.Headers.Authorization = $"Bearer header.{encodedPayload}.signature~";
+
+        var result = await context.AuthenticateAsync("SdJwt");
+
+        Assert.False(result.Succeeded);
+        Assert.NotNull(result.Failure);
     }
 
     private static ServiceProvider CreateServices()

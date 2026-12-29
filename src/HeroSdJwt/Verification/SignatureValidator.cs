@@ -300,6 +300,7 @@ public sealed class SignatureValidator : ISignatureValidator
         SdJwtVerificationKey verificationKey)
     {
         const int StackSignatureLimit = 512;
+        var maxDecodedLength = 0;
         byte[]? rentedSignature = null;
         try
         {
@@ -309,7 +310,7 @@ public sealed class SignatureValidator : ISignatureValidator
                 return VerifyWithDecodedSignatureHandle(jwt, secondDot, signatureScratch[..signatureLength], algorithm, verificationKey);
             }
 
-            var maxDecodedLength = Base64UrlEncoder.GetMaxDecodedLength(signatureSpan.Length);
+            maxDecodedLength = Base64UrlEncoder.GetMaxDecodedLength(signatureSpan.Length);
             rentedSignature = ArrayPool<byte>.Shared.Rent(maxDecodedLength);
             if (!Base64UrlEncoder.TryDecodeBytes(signatureSpan, rentedSignature.AsSpan(0, maxDecodedLength), out signatureLength))
             {
@@ -322,6 +323,11 @@ public sealed class SignatureValidator : ISignatureValidator
         {
             if (rentedSignature is not null)
             {
+                if (maxDecodedLength > 0)
+                {
+                    CryptographicOperations.ZeroMemory(rentedSignature.AsSpan(0, maxDecodedLength));
+                }
+
                 ArrayPool<byte>.Shared.Return(rentedSignature);
             }
         }
@@ -349,14 +355,20 @@ public sealed class SignatureValidator : ISignatureValidator
         }
 
         var byteCount = System.Text.Encoding.UTF8.GetByteCount(signingInputText);
+        var bytesWritten = 0;
         var rentedSigningInput = ArrayPool<byte>.Shared.Rent(byteCount);
         try
         {
-            var bytesWritten = System.Text.Encoding.UTF8.GetBytes(signingInputText, rentedSigningInput);
+            bytesWritten = System.Text.Encoding.UTF8.GetBytes(signingInputText, rentedSigningInput);
             return verificationKey.Verify(rentedSigningInput.AsSpan(0, bytesWritten), signatureBytes);
         }
         finally
         {
+            if (bytesWritten > 0)
+            {
+                CryptographicOperations.ZeroMemory(rentedSigningInput.AsSpan(0, bytesWritten));
+            }
+
             ArrayPool<byte>.Shared.Return(rentedSigningInput);
         }
     }
@@ -417,6 +429,7 @@ public sealed class SignatureValidator : ISignatureValidator
         // ES256/384/512, and EdDSA) or pooled storage for larger RSA/ML-DSA
         // signatures, avoiding heap byte[] allocations on every check.
         const int StackSignatureLimit = 132;
+        var maxDecodedLength = 0;
         byte[]? rentedSignature = null;
         try
         {
@@ -427,7 +440,7 @@ public sealed class SignatureValidator : ISignatureValidator
             }
 
             var remainder = signatureSpan.Length % 4;
-            var maxDecodedLength = (signatureSpan.Length / 4) * 3 + (remainder == 2 ? 1 : remainder == 3 ? 2 : 0);
+            maxDecodedLength = (signatureSpan.Length / 4) * 3 + (remainder == 2 ? 1 : remainder == 3 ? 2 : 0);
             rentedSignature = ArrayPool<byte>.Shared.Rent(maxDecodedLength);
             if (!Base64UrlEncoder.TryDecodeBytes(signatureSpan, rentedSignature.AsSpan(0, maxDecodedLength), out signatureLength))
             {
@@ -440,6 +453,11 @@ public sealed class SignatureValidator : ISignatureValidator
         {
             if (rentedSignature is not null)
             {
+                if (maxDecodedLength > 0)
+                {
+                    CryptographicOperations.ZeroMemory(rentedSignature.AsSpan(0, maxDecodedLength));
+                }
+
                 ArrayPool<byte>.Shared.Return(rentedSignature);
             }
         }
@@ -473,14 +491,20 @@ public sealed class SignatureValidator : ISignatureValidator
         }
 
         var byteCount = System.Text.Encoding.UTF8.GetByteCount(signingInputText);
+        var bytesWritten = 0;
         var rentedSigningInput = ArrayPool<byte>.Shared.Rent(byteCount);
         try
         {
-            var bytesWritten = System.Text.Encoding.UTF8.GetBytes(jwt, 0, secondDot, rentedSigningInput, 0);
+            bytesWritten = System.Text.Encoding.UTF8.GetBytes(jwt, 0, secondDot, rentedSigningInput, 0);
             return VerifyWithSpans(rentedSigningInput.AsSpan(0, bytesWritten), signatureBytes, algorithm, publicKey);
         }
         finally
         {
+            if (bytesWritten > 0)
+            {
+                CryptographicOperations.ZeroMemory(rentedSigningInput.AsSpan(0, bytesWritten));
+            }
+
             ArrayPool<byte>.Shared.Return(rentedSigningInput);
         }
     }

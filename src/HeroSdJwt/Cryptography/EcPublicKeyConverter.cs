@@ -1,6 +1,7 @@
 using HeroSdJwt.Encoding;
 using HeroSdJwt.Exceptions;
 using HeroSdJwt.Verification;
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -72,10 +73,26 @@ public sealed class EcPublicKeyConverter : IEcPublicKeyConverter
     /// <exception cref="ArgumentException">If the JWK is invalid or not P-256.</exception>
     public byte[] FromJwk(JsonElement jwk)
     {
-        // JSON member lookup is last-wins. Reject repeated names (including
-        // escaped aliases) instead of converting an ambiguous holder key.
+        // JSON member lookup is last-wins. Reject repeated top-level names first,
+        // bound x/y coordinate lengths before decoding any string (preventing multi-MB
+        // allocations from adversarial JWK coordinates), then validate nested members.
         if (jwk.ValueKind != JsonValueKind.Object ||
-            JsonObjectMemberGuard.HasInvalidOrDuplicateNamesRecursively(jwk))
+            JsonObjectMemberGuard.HasInvalidOrDuplicateNames(jwk))
+        {
+            throw new ArgumentException("JWK must be an object with unique, valid member names", nameof(jwk));
+        }
+
+        if (jwk.TryGetProperty("x", out var xPrecheck) && xPrecheck.ValueKind == JsonValueKind.String)
+        {
+            EnsureCoordinateWithinLimit(xPrecheck, "x");
+        }
+
+        if (jwk.TryGetProperty("y", out var yPrecheck) && yPrecheck.ValueKind == JsonValueKind.String)
+        {
+            EnsureCoordinateWithinLimit(yPrecheck, "y");
+        }
+
+        if (JsonObjectMemberGuard.HasInvalidOrDuplicateNamesRecursively(jwk))
         {
             throw new ArgumentException("JWK must be an object with unique, valid member names", nameof(jwk));
         }
@@ -206,6 +223,78 @@ public sealed class EcPublicKeyConverter : IEcPublicKeyConverter
         return EncodeValidatedP256Coordinates(xStr, yStr);
     }
 
+    private const int MAX_COORDINATE_JSON_BYTES = 512;
+
+    private static void EnsureCoordinateWithinLimit(JsonElement coordinate, string name)
+    {
+        var writerState = BoundedLengthWriter.Acquire();
+        try
+        {
+            using var jsonWriter = new Utf8JsonWriter(writerState);
+            coordinate.WriteTo(jsonWriter);
+            jsonWriter.Flush();
+        }
+        catch (CoordinateTooLargeException)
+        {
+            throw new ArgumentException($"P-256 '{name}' coordinate exceeds maximum allowed length.", nameof(coordinate));
+        }
+        finally
+        {
+            writerState.Reset();
+        }
+    }
+
+    private sealed class CoordinateTooLargeException : Exception;
+
+    private sealed class BoundedLengthWriter : IBufferWriter<byte>
+    {
+        [ThreadStatic]
+        private static BoundedLengthWriter? _cached;
+
+        private readonly byte[] _scratch = new byte[MAX_COORDINATE_JSON_BYTES];
+        private int _totalWritten;
+
+        internal static BoundedLengthWriter Acquire()
+        {
+            var instance = _cached ??= new BoundedLengthWriter();
+            instance._totalWritten = 0;
+            return instance;
+        }
+
+        internal void Reset() => _totalWritten = 0;
+
+        public void Advance(int count)
+        {
+            _totalWritten += count;
+            if (_totalWritten > MAX_COORDINATE_JSON_BYTES)
+            {
+                throw new CoordinateTooLargeException();
+            }
+        }
+
+        public Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            var remaining = MAX_COORDINATE_JSON_BYTES - _totalWritten;
+            if (remaining <= 0 || sizeHint > remaining)
+            {
+                throw new CoordinateTooLargeException();
+            }
+
+            return _scratch.AsMemory(_totalWritten, remaining);
+        }
+
+        public Span<byte> GetSpan(int sizeHint = 0)
+        {
+            var remaining = MAX_COORDINATE_JSON_BYTES - _totalWritten;
+            if (remaining <= 0 || sizeHint > remaining)
+            {
+                throw new CoordinateTooLargeException();
+            }
+
+            return _scratch.AsSpan(_totalWritten, remaining);
+        }
+    }
+
     private static byte[] EncodeValidatedP256Coordinates(string xStr, string yStr)
     {
         Span<byte> x = stackalloc byte[32];
@@ -217,10 +306,16 @@ public sealed class EcPublicKeyConverter : IEcPublicKeyConverter
             if (!Base64UrlEncoder.TryDecodeBytes(xStr.AsSpan(), x, out xLen) ||
                 !Base64UrlEncoder.TryDecodeBytes(yStr.AsSpan(), y, out yLen))
             {
-                // Keep invalid-base64url vs wrong-length error classification exact.
-                var xFallback = Base64UrlEncoder.DecodeBytes(xStr);
-                var yFallback = Base64UrlEncoder.DecodeBytes(yStr);
-                throw new ArgumentException($"P-256 coordinates must be 32 bytes each. Got x={xFallback.Length}, y={yFallback.Length}");
+                // Keep invalid-base64url vs wrong-length error classification exact without allocating large buffers.
+                if (!SignatureValidator.HasCanonicalBase64UrlEncoding(xStr.AsSpan()) ||
+                    !SignatureValidator.HasCanonicalBase64UrlEncoding(yStr.AsSpan()))
+                {
+                    throw new ArgumentException("Invalid base64url encoding in JWK coordinates");
+                }
+
+                var actualXLen = Base64UrlEncoder.GetMaxDecodedLength(xStr.Length);
+                var actualYLen = Base64UrlEncoder.GetMaxDecodedLength(yStr.Length);
+                throw new ArgumentException($"P-256 coordinates must be 32 bytes each. Got x={actualXLen}, y={actualYLen}");
             }
         }
         catch (Exception ex) when (ex is FormatException or SdJwtException)

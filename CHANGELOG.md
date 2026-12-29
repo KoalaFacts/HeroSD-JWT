@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+- **v3.0.0 Red-Team Security Hardening**:
+  - Replaced `KeyBindingValidator` `sd_hash` and `nonce` string equality with zero-allocation `CryptographicOperations.FixedTimeEquals` over UTF-8 bytes (including escaped JSON strings and zeroed overflow pooled buffers), and zeroized pooled `signingInput` / `signature` buffers across `KeyBindingValidator` and `SignatureValidator`.
+  - Eliminated the 10 MB allocation DoS path in `EcPublicKeyConverter.FromJwk` when `x`/`y` coordinates exceed 32 bytes (zero-alloc canonical validation + `GetMaxDecodedLength`).
+  - Expanded RFC 7800/8705/9449 `cnf` exclusivity checks in `SdJwtVerifier` to reject conflicting `kid`, `jkt`, and `x5t#S256` alongside `jwk`.
+  - Upgraded `DistributedRevocationStore` keys to collision-proof, culture-independent length-prefixed `v2` keys matching `DistributedJtiCache`, with `Constants.MAX_JWT_SIZE_BYTES` identifier length bounds.
+  - Added bounded capacity (`DEFAULT_MAX_ENTRIES = 100_000` and `InMemoryRevocationStore(int maxEntries)`), inline expired-JTI eviction before rejecting new entries at capacity, identifier length bounds, and dictionary clearing on `Dispose()`.
+  - Hardened `ExpectedHashAlgorithm` validation to fail closed on undefined enum values in `SdJwtVerificationOptions.Validate()` and `SdJwtVerifier`.
+  - Added recursive `JsonObjectMemberGuard` defense-in-depth validation in `SdJwtAuthenticationHandler.MapAllClaimsToPrincipal`, and zeroed stack-allocated salt buffers in `DisclosureGenerator`.
+
 - **v3.0.0 Consolidation Steps 3 & 4 (Dual-Package AOT Smoke, Release/Security Workflows & Docs Alignment)**:
   - Extended `smoke_native_aot.sh` with `TreatWarningsAsErrors=true`, `WithClaim<T>(..., JsonTypeInfo<T>)`, reusable `SdJwtSigningKey`/`SdJwtVerificationKey` handles, Span `kid` resolver, zeroization APIs, and a full `HeroSD-JWT.AspNetCore` `PublishAot=true` consumer (`WebApplication.CreateSlimBuilder`, DI, auth scheme options, atomic replay & revocation).
   - Updated `smoke_nuget_package.sh` (kept transitively pinned `System.Formats.Asn1` on `netstandard2.0`/`2.1`; added 4-TFM `HeroSD-JWT.AspNetCore` nuspec & install verification), `verify_release_asset_hashes.sh`, and `test_release_asset_integrity.sh` for 4-asset integrity checks.

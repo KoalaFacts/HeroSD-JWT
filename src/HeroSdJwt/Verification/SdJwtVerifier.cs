@@ -1324,11 +1324,13 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                     return new VerificationResult(errors, string.Join("; ", errorDetails));
                 }
 
-                // RFC 7800 Section 3.1: cnf may identify only one holder
-                // proof-of-possession key. Do not silently prefer jwk over
-                // conflicting jwe/jku confirmation methods in a signed token.
+                // RFC 7800 Section 3.1 / RFC 8705 / RFC 9449: cnf may identify only one holder
+                // proof-of-possession key. Do not silently prefer jwk over conflicting confirmation methods.
                 if (cnfElement.TryGetProperty("jwe", out _) ||
-                    cnfElement.TryGetProperty("jku", out _))
+                    cnfElement.TryGetProperty("jku", out _) ||
+                    cnfElement.TryGetProperty("kid", out _) ||
+                    cnfElement.TryGetProperty("jkt", out _) ||
+                    cnfElement.TryGetProperty("x5t#S256", out _))
                 {
                     errors.Add(ErrorCode.InvalidInput);
                     errorDetails.Add("cnf must contain only one holder key confirmation method");
@@ -1591,6 +1593,14 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         }
 
         // Configured policy cannot be overridden by a per-call constraint.
+        if (expectedHashAlgorithm.HasValue &&
+            expectedHashAlgorithm.Value is not (HashAlgorithm.Sha256 or HashAlgorithm.Sha384 or HashAlgorithm.Sha512))
+        {
+            throw new SdJwtException(
+                $"Unsupported expected hash algorithm: {expectedHashAlgorithm.Value}",
+                ErrorCode.UnsupportedAlgorithm);
+        }
+
         if (_options.ExpectedHashAlgorithm.HasValue && algorithm != _options.ExpectedHashAlgorithm.Value)
         {
             throw new SdJwtException(

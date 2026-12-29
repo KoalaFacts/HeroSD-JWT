@@ -26,6 +26,11 @@ namespace HeroSdJwt.Verification.Revocation;
 /// </remarks>
 public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
 {
+    /// <summary>
+    /// Default maximum number of active entries allowed per revocation dimension (JTI, key ID, and user ID).
+    /// </summary>
+    public const int DEFAULT_MAX_ENTRIES = 100_000;
+
     // Storage for revoked JTIs with expiration times
     private readonly ConcurrentDictionary<string, DateTimeOffset> _revokedJtis = new();
 
@@ -34,6 +39,8 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
 
     // Storage for revoked user IDs (no expiration, manual cleanup only)
     private readonly ConcurrentDictionary<string, DateTimeOffset> _revokedUsers = new();
+
+    private readonly int _maxEntries;
 
     // Background cleanup loop for automatic cleanup of expired JTI entries
     private readonly CancellationTokenSource _cleanupCts = new();
@@ -44,11 +51,28 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
     private static readonly TimeSpan _cleanupInterval = TimeSpan.FromMinutes(5);
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="InMemoryRevocationStore"/> class.
+    /// Initializes a new instance of the <see cref="InMemoryRevocationStore"/> class
+    /// with <see cref="DEFAULT_MAX_ENTRIES"/> capacity per revocation dimension.
     /// Starts the background cleanup timer.
     /// </summary>
     public InMemoryRevocationStore()
+        : this(DEFAULT_MAX_ENTRIES)
     {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="InMemoryRevocationStore"/> class
+    /// with a bounded capacity per revocation dimension.
+    /// </summary>
+    /// <param name="maxEntries">Maximum number of active entries per dimension (JTI, key ID, user ID).</param>
+    public InMemoryRevocationStore(int maxEntries)
+    {
+        if (maxEntries <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxEntries), maxEntries, "Maximum entries must be greater than zero.");
+        }
+
+        _maxEntries = maxEntries;
         using (ExecutionContext.SuppressFlow())
         {
             _cleanupTask = RunCleanupLoopAsync(_cleanupCts.Token);
@@ -62,12 +86,7 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
     /// <inheritdoc />
     public Task RevokeJtiAsync(string jti, DateTimeOffset expiresAt, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(jti);
-
-        if (string.IsNullOrWhiteSpace(jti))
-        {
-            throw new ArgumentException("JTI cannot be empty or whitespace", nameof(jti));
-        }
+        ValidateId(jti, nameof(jti));
 
         cancellationToken.ThrowIfCancellationRequested();
         ThrowIfDisposed();
@@ -88,9 +107,20 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
         // A credential past its entire acceptance window cannot be revoked
         // meaningfully. Do not retain its dead identifier until timer cleanup.
         // An earlier live revocation, if any, remains unchanged.
-        if (retentionExpiresAt <= DateTimeOffset.UtcNow)
+        var now = DateTimeOffset.UtcNow;
+        if (retentionExpiresAt <= now)
         {
             return Task.CompletedTask;
+        }
+
+        if (!_revokedJtis.ContainsKey(jti) && _revokedJtis.Count >= _maxEntries)
+        {
+            CleanupExpiredJtisCore(now);
+            if (_revokedJtis.Count >= _maxEntries)
+            {
+                throw new InvalidOperationException(
+                    "In-memory revocation store JTI capacity reached; refusing to evict active revocations.");
+            }
         }
 
         _ = _revokedJtis.AddOrUpdate(jti, retentionExpiresAt,
@@ -123,6 +153,12 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
         KeyIdValidator.Validate(keyId);
         cancellationToken.ThrowIfCancellationRequested();
         ThrowIfDisposed();
+
+        if (!_revokedKeys.ContainsKey(keyId) && _revokedKeys.Count >= _maxEntries)
+        {
+            throw new InvalidOperationException(
+                "In-memory revocation store key capacity reached; refusing to evict active revocations.");
+        }
 
         var revokedAt = DateTimeOffset.UtcNow;
         _ = _revokedKeys.AddOrUpdate(keyId, revokedAt, (_, __) => revokedAt);
@@ -160,15 +196,15 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
     /// <inheritdoc />
     public Task RevokeUserAsync(string userId, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(userId);
-
-        if (string.IsNullOrWhiteSpace(userId))
-        {
-            throw new ArgumentException("User ID cannot be empty or whitespace", nameof(userId));
-        }
-
+        ValidateId(userId, nameof(userId));
         cancellationToken.ThrowIfCancellationRequested();
         ThrowIfDisposed();
+
+        if (!_revokedUsers.ContainsKey(userId) && _revokedUsers.Count >= _maxEntries)
+        {
+            throw new InvalidOperationException(
+                "In-memory revocation store user capacity reached; refusing to evict active revocations.");
+        }
 
         var revokedAt = DateTimeOffset.UtcNow;
         _ = _revokedUsers.AddOrUpdate(userId, revokedAt, (_, __) => revokedAt);
@@ -209,8 +245,12 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         ThrowIfDisposed();
 
-        var now = DateTimeOffset.UtcNow;
+        CleanupExpiredJtisCore(DateTimeOffset.UtcNow);
+        return Task.CompletedTask;
+    }
 
+    private void CleanupExpiredJtisCore(DateTimeOffset now)
+    {
         // ConcurrentDictionary supports removal while it is being enumerated.
         // Avoid snapshotting every expired marker into an O(N) temporary list.
         // Remove the exact observed pair: a concurrently extended revocation
@@ -223,8 +263,6 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
                 _ = conditionalRemover.Remove(entry);
             }
         }
-
-        return Task.CompletedTask;
     }
 
     // A disposed revocation store must not return a potentially stale allow
@@ -243,6 +281,11 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
         if (string.IsNullOrWhiteSpace(value))
         {
             throw new ArgumentException($"{paramName} cannot be empty or whitespace", paramName);
+        }
+
+        if (value.Length > Constants.MAX_JWT_SIZE_BYTES)
+        {
+            throw new ArgumentException($"{paramName} exceeds maximum allowed length of {Constants.MAX_JWT_SIZE_BYTES}", paramName);
         }
     }
 
@@ -273,6 +316,9 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
             // expected during disposal
         }
         _cleanupCts.Dispose();
+        _revokedJtis.Clear();
+        _revokedKeys.Clear();
+        _revokedUsers.Clear();
     }
 
     private async Task RunCleanupLoopAsync(CancellationToken cancellationToken)

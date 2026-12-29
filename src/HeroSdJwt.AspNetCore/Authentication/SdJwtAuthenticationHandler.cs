@@ -341,9 +341,10 @@ public class SdJwtAuthenticationHandler : AuthenticationHandler<SdJwtAuthenticat
         using var payloadLease = Base64UrlEncoder.DecodeUtf8Pooled(jwt[(firstDot + 1)..lastDot]);
         using var payloadDocument = JsonDocument.Parse(payloadLease.Memory);
         var payload = payloadDocument.RootElement;
-        if (payload.ValueKind != JsonValueKind.Object)
+        if (payload.ValueKind != JsonValueKind.Object ||
+            JsonObjectMemberGuard.HasInvalidOrDuplicateNamesRecursively(payload))
         {
-            throw new JsonException("Verified JWT payload must be a JSON object.");
+            throw new JsonException("Verified JWT payload must be a JSON object with unique, valid member names.");
         }
 
         HashSet<string>? payloadArrayClaimNames = null;

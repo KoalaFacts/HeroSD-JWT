@@ -98,7 +98,7 @@ public class DistributedRevocationStoreTests : IDisposable
 
         // Simulate a permanent marker written before the atomic renewal upgrade.
         // It must not become expiring when a second writer revokes the same JTI.
-        backend.Set("sdjwt:revocation:jti:permanent", [1], new DistributedCacheEntryOptions());
+        backend.Set("sdjwt:revocation:v2:16:sdjwt:revocation:jti:9:permanent", [1], new DistributedCacheEntryOptions());
         await store.RevokeJtiAsync("permanent", DateTimeOffset.UtcNow.AddMinutes(1), token);
 
         backend.Advance(TimeSpan.FromMinutes(2));
@@ -145,7 +145,7 @@ public class DistributedRevocationStoreTests : IDisposable
         var token = TestContext.Current.CancellationToken;
 
         await Assert.ThrowsAsync<ArgumentException>(() => store.RevokeKeyAsync(keyId, token));
-        Assert.Null(await _cache.GetAsync($"sdjwt:revocation:kid:{keyId}", token));
+        Assert.Null(await _cache.GetAsync(FormattableString.Invariant($"sdjwt:revocation:v2:16:sdjwt:revocation:kid:{keyId.Length}:{keyId}"), token));
 
         await Assert.ThrowsAsync<ArgumentException>(() => store.IsKeyRevokedAsync(keyId, token));
         await Assert.ThrowsAsync<ArgumentException>(() => store.UnrevokeKeyAsync(keyId, token));

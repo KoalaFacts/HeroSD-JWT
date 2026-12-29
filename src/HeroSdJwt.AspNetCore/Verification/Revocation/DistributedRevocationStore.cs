@@ -154,17 +154,17 @@ public sealed class DistributedRevocationStore(IDistributedCache cache, string k
 
     private string BuildJtiKey(string jti)
     {
-        return $"{_keyPrefix}:jti:{jti}";
+        return FormattableString.Invariant($"sdjwt:revocation:v2:{_keyPrefix.Length}:{_keyPrefix}:jti:{jti.Length}:{jti}");
     }
 
     private string BuildKeyIdKey(string keyId)
     {
-        return $"{_keyPrefix}:kid:{keyId}";
+        return FormattableString.Invariant($"sdjwt:revocation:v2:{_keyPrefix.Length}:{_keyPrefix}:kid:{keyId.Length}:{keyId}");
     }
 
     private string BuildUserIdKey(string userId)
     {
-        return $"{_keyPrefix}:sub:{userId}";
+        return FormattableString.Invariant($"sdjwt:revocation:v2:{_keyPrefix.Length}:{_keyPrefix}:sub:{userId.Length}:{userId}");
     }
 
     private static void ValidateId(string value, string paramName)
@@ -173,6 +173,11 @@ public sealed class DistributedRevocationStore(IDistributedCache cache, string k
         if (string.IsNullOrWhiteSpace(value))
         {
             throw new ArgumentException($"{paramName} cannot be empty or whitespace", paramName);
+        }
+
+        if (value.Length > Constants.MAX_JWT_SIZE_BYTES)
+        {
+            throw new ArgumentException($"{paramName} exceeds maximum allowed length of {Constants.MAX_JWT_SIZE_BYTES}", paramName);
         }
     }
 }

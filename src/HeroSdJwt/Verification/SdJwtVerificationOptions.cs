@@ -124,6 +124,15 @@ public class SdJwtVerificationOptions
                 "Revocation failure mode must be FailClosed or FailOpen.");
         }
 
+        if (ExpectedHashAlgorithm.HasValue &&
+            ExpectedHashAlgorithm.Value is not (HashAlgorithm.Sha256 or HashAlgorithm.Sha384 or HashAlgorithm.Sha512))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(ExpectedHashAlgorithm),
+                ExpectedHashAlgorithm.Value,
+                "Expected hash algorithm must be Sha256, Sha384, or Sha512.");
+        }
+
         if (RequireKeyBinding)
         {
             if (string.IsNullOrWhiteSpace(ExpectedKeyBindingAudience))

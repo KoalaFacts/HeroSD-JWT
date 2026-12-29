@@ -245,6 +245,7 @@ public sealed class KeyBindingValidator(TimeProvider timeProvider) : IKeyBinding
             {
                 if (rentedSigningInput is not null)
                 {
+                    CryptographicOperations.ZeroMemory(rentedSigningInput.AsSpan(0, secondSeparator));
                     ArrayPool<byte>.Shared.Return(rentedSigningInput);
                 }
             }
@@ -373,7 +374,7 @@ public sealed class KeyBindingValidator(TimeProvider timeProvider) : IKeyBinding
             else if (isSdHash)
             {
                 hasSdHash = true;
-                if (!TryEqualsJsonString(ref reader, expectedSdJwtHash, out sdHashMatches))
+                if (!TryFixedTimeEqualsJsonString(ref reader, expectedSdJwtHash, out sdHashMatches))
                 {
                     return false;
                 }
@@ -414,7 +415,7 @@ public sealed class KeyBindingValidator(TimeProvider timeProvider) : IKeyBinding
             else if (isNonce)
             {
                 hasNonce = true;
-                if (!TryEqualsJsonString(ref reader, expectedNonce, out nonceMatches))
+                if (!TryFixedTimeEqualsJsonString(ref reader, expectedNonce, out nonceMatches))
                 {
                     return false;
                 }
@@ -615,6 +616,93 @@ public sealed class KeyBindingValidator(TimeProvider timeProvider) : IKeyBinding
 
     private static bool IsEmptyJsonString(ref Utf8JsonReader reader) =>
         !reader.ValueIsEscaped && reader.ValueSpan.IsEmpty;
+
+    private static bool TryFixedTimeEqualsJsonString(ref Utf8JsonReader reader, ReadOnlySpan<char> expected, out bool matches)
+    {
+        matches = false;
+        if (reader.TokenType != JsonTokenType.String)
+        {
+            return false;
+        }
+
+        if (!reader.ValueIsEscaped)
+        {
+            matches = FixedTimeEqualsUtf8(reader.ValueSpan, expected);
+            return true;
+        }
+
+        string? actual;
+        try
+        {
+            actual = reader.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+
+        if (actual is null)
+        {
+            return false;
+        }
+
+        const int StackCharLimit = 85;
+        if (actual.Length <= StackCharLimit)
+        {
+            Span<byte> actualScratch = stackalloc byte[256];
+            var actualLen = System.Text.Encoding.UTF8.GetBytes(actual.AsSpan(), actualScratch);
+            matches = FixedTimeEqualsUtf8(actualScratch[..actualLen], expected);
+            return true;
+        }
+
+        var actualByteCount = System.Text.Encoding.UTF8.GetByteCount(actual.AsSpan());
+        var actualWritten = 0;
+        var rentedActual = ArrayPool<byte>.Shared.Rent(actualByteCount);
+        try
+        {
+            actualWritten = System.Text.Encoding.UTF8.GetBytes(actual.AsSpan(), rentedActual);
+            matches = FixedTimeEqualsUtf8(rentedActual.AsSpan(0, actualWritten), expected);
+            return true;
+        }
+        finally
+        {
+            if (actualWritten > 0)
+            {
+                CryptographicOperations.ZeroMemory(rentedActual.AsSpan(0, actualWritten));
+            }
+
+            ArrayPool<byte>.Shared.Return(rentedActual);
+        }
+    }
+
+    private static bool FixedTimeEqualsUtf8(ReadOnlySpan<byte> actualUtf8, ReadOnlySpan<char> expected)
+    {
+        const int StackCharLimit = 85;
+        if (expected.Length <= StackCharLimit)
+        {
+            Span<byte> expectedScratch = stackalloc byte[256];
+            var expectedLen = System.Text.Encoding.UTF8.GetBytes(expected, expectedScratch);
+            return CryptographicOperations.FixedTimeEquals(actualUtf8, expectedScratch[..expectedLen]);
+        }
+
+        var expectedByteCount = System.Text.Encoding.UTF8.GetByteCount(expected);
+        var expectedWritten = 0;
+        var rentedExpected = ArrayPool<byte>.Shared.Rent(expectedByteCount);
+        try
+        {
+            expectedWritten = System.Text.Encoding.UTF8.GetBytes(expected, rentedExpected);
+            return CryptographicOperations.FixedTimeEquals(actualUtf8, rentedExpected.AsSpan(0, expectedWritten));
+        }
+        finally
+        {
+            if (expectedWritten > 0)
+            {
+                CryptographicOperations.ZeroMemory(rentedExpected.AsSpan(0, expectedWritten));
+            }
+
+            ArrayPool<byte>.Shared.Return(rentedExpected);
+        }
+    }
 
     private static bool TryEqualsJsonString(ref Utf8JsonReader reader, ReadOnlySpan<char> expected, out bool matches)
     {
