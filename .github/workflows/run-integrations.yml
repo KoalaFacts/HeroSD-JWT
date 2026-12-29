@@ -21,7 +21,7 @@ env:
 jobs:
   setup:
     name: Extract Build Configuration
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     outputs:
       versions: ${{ steps.extract.outputs.versions }}
       frameworks: ${{ steps.extract.outputs.frameworks }}
@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-26.04, windows-2025, macos-26]
         framework: ${{ fromJSON(needs.setup.outputs.frameworks) }}
     timeout-minutes: 30
 
@@ -83,7 +83,7 @@ jobs:
   report:
     name: Generate Test Report
     needs: [comprehensive-tests]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     if: always()
 
     steps:

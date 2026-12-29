@@ -19,7 +19,7 @@ env:
 jobs:
   create-release:
     name: Create Release v${{ inputs.version }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     env:
       RELEASE_VERSION: ${{ inputs.version }}
 
@@ -141,7 +141,7 @@ jobs:
           retention-days: 30
 
       - name: Install Microsoft SBOM tool
-        run: dotnet tool install --global Microsoft.Sbom.DotNetTool
+        run: dotnet tool install --global Microsoft.Sbom.DotNetTool --version 4.1.13
 
       - name: Generate SBOMs
         run: |

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- **CI, Runner Image, SDK, Tool & Dependency Pinning**:
+  - Replaced all floating `*-latest` GitHub-hosted runner labels across all 6 workflows with pinned `ubuntu-26.04`, `windows-2025`, and `macos-26` (including the Codecov upload condition in `ci.yml`).
+  - Aligned `.github/actions/setup-dotnet-sdks/action.yml` to `actions/setup-dotnet` `v6.1.0` SHA (`0f4a354dd5547a28c70b7853dbd95d5b67886e73`), pinned `.NET 6.0` MSDO SDK in `scan-security.yml` to `6.0.428`, and pinned `Microsoft.Sbom.DotNetTool` in `create-release.yml` to `4.1.13`.
+  - Pinned container images, runner labels, SDK versions, and GitHub Actions examples in `docs/operations/deployment.md`, and documented the policy in `.github/workflows/README.md`.
+  - Added automated pinning regression guard `.github/scripts/tests/test_ci_pinning.py` executed in `ci.yml` (`code-quality`).
+
 - **v3.0.0 Chaos Security Simulation Suite & Discovered Hardening**:
   - Added deterministic CsCheck and HTTP chaos security suites (`SdJwtChaosSecurityTests` and `AspNetCoreChaosSecurityTests`) covering malformed/truncated/mutated key-handle imports (HMAC, RSA, ECDSA P-256/P-384/P-521, Ed25519, ML-DSA), adversarial JWK/SPKI conversion, wire-format/separator-flood/cross-algorithm inputs across all verifier/signature/KB/path-mapper entrypoints, hostile resolver/cache/revocation fault injection with secret-redaction checks, concurrent handle use-vs-disposal races, 16-way `InMemoryJtiCache` replay storms, monotonic `InMemoryRevocationStore` revoke/cleanup/dispose races, and hostile ASP.NET Core `Authorization`/`Host` headers.
   - Fixed a real chaos-discovered exception leak in `EcPublicKeyConverter.FromJwk` (`EnsureCoordinateWithinLimit`) where an unpaired UTF-16 surrogate in `x`/`y` leaked `InvalidOperationException` instead of `ArgumentException`, with a dedicated regression test.

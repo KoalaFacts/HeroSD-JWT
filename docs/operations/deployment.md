@@ -122,14 +122,14 @@ app.Run();
 ### Dockerfile
 
 ```dockerfile
-# Use official .NET 8.0 runtime as base
-FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS base
+# Use official pinned .NET 10.0 runtime as base (pin @sha256:<digest> for immutable production builds)
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.13 AS base
 WORKDIR /app
 EXPOSE 8080
 EXPOSE 8081
 
-# Build stage
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+# Build stage (pin @sha256:<digest> for immutable production builds)
+FROM mcr.microsoft.com/dotnet/sdk:10.0.402 AS build
 ARG BUILD_CONFIGURATION=Release
 WORKDIR /src
 
@@ -172,7 +172,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: sdjwt-api:latest
+    image: sdjwt-api:3.0.0
     container_name: sdjwt-api
     ports:
       - "8080:8080"
@@ -195,7 +195,7 @@ services:
 
   # Optional: Redis for distributed caching
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.2-alpine
     container_name: sdjwt-redis
     ports:
       - "6379:6379"
@@ -206,7 +206,7 @@ services:
 
   # Optional: Prometheus for metrics
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:v3.2.1
     container_name: sdjwt-prometheus
     ports:
       - "9090:9090"
@@ -982,18 +982,18 @@ on:
   workflow_dispatch:
 
 env:
-  DOTNET_VERSION: '8.0.x'
+  DOTNET_VERSION: '10.0.402'
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
@@ -1010,22 +1010,23 @@ jobs:
         run: dotnet publish -c Release -o ./publish
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: published-app
           path: ./publish
 
   build-docker:
     needs: build-and-test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Replace the tags below with the verified 40-char commit SHAs in your repository.
       - name: Log in to Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v3 # pin to full 40-char commit SHA
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -1033,7 +1034,7 @@ jobs:
 
       - name: Extract metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v5 # pin to full 40-char commit SHA
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
@@ -1043,7 +1044,7 @@ jobs:
             type=sha
 
       - name: Build and push Docker image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v5 # pin to full 40-char commit SHA
         with:
           context: .
           push: true
@@ -1052,12 +1053,12 @@ jobs:
 
   deploy-kubernetes:
     needs: build-docker
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up kubectl
-        uses: azure/setup-kubectl@v3
+        uses: azure/setup-kubectl@v3 # pin to full 40-char commit SHA
 
       - name: Configure kubectl
         run: |
@@ -1088,11 +1089,11 @@ trigger:
       - main
 
 pool:
-  vmImage: 'ubuntu-latest'
+  vmImage: 'ubuntu-26.04'
 
 variables:
   buildConfiguration: 'Release'
-  dotnetVersion: '8.0.x'
+  dotnetVersion: '10.0.402'
 
 stages:
   - stage: Build

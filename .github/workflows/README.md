@@ -150,6 +150,17 @@ does not alter the benchmark failure gate, jobs, historical data, or 105% thresh
 
 ---
 
+## Version Pinning Policy
+
+All CI, dependency, SDK, tool, and runner-image references are strictly pinned and automatically checked by `.github/scripts/tests/test_ci_pinning.py` in `ci.yml` (`code-quality`):
+
+- **GitHub Actions**: Every external `uses:` is pinned to a full 40-character commit SHA with its release tag comment (including `actions/setup-dotnet` aligned on `v6.1.0`).
+- **Runner Images**: Floating `*-latest` labels are forbidden; workflows pin `ubuntu-26.04`, `windows-2025`, and `macos-26`.
+- **.NET SDKs & Global Tools**: `global.json` pins `11.0.100` (`rollForward: disable`), `Directory.Build.props` pins `8.0.426;9.0.319;10.0.402;11.0.100`, `scan-security.yml` pins `6.0.428` for MSDO, and `create-release.yml` pins `Microsoft.Sbom.DotNetTool` `4.1.13`.
+- **NuGet Dependencies**: `Directory.Packages.props` enforces Central Package Management with transitive pinning and override prohibition, plus `RestorePackagesWithLockFile=true` and `RestoreLockedMode=true` across all projects' `packages.lock.json` files.
+
+---
+
 ## Workflow Dependencies
 
 Current main: CI + Security + local NuGet consumer smoke

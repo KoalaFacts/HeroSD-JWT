@@ -33,7 +33,7 @@ env:
 jobs:
   setup:
     name: Extract Build Configuration
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     outputs:
       versions: ${{ steps.config.outputs.versions }}
       frameworks: ${{ steps.config.outputs.frameworks }}
@@ -49,7 +49,7 @@ jobs:
   nuget-audit:
     name: NuGet Audit (${{ matrix.framework }})
     needs: setup
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
@@ -92,7 +92,7 @@ jobs:
   microsoft-security-devops:
     name: Microsoft Security DevOps (${{ matrix.framework }})
     needs: setup
-    runs-on: windows-latest
+    runs-on: windows-2025
     strategy:
       fail-fast: false
       matrix:
@@ -112,7 +112,7 @@ jobs:
       - name: Setup .NET 6.0 (required by Security DevOps tools)
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: '6.0.x'
+          dotnet-version: '6.0.428'
 
       - name: Restore dependencies (all frameworks, locked mode)
         run: dotnet restore
@@ -146,7 +146,7 @@ jobs:
   # Consolidated security summary
   security-summary:
     name: Security Summary
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     if: ${{ always() }}
     needs: [nuget-audit, microsoft-security-devops]
 

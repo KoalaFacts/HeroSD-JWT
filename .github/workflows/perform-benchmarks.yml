@@ -36,7 +36,7 @@ env:
 jobs:
   setup:
     name: Extract Build Configuration
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     outputs:
       versions: ${{ steps.config.outputs.versions }}
       frameworks: ${{ steps.config.outputs.frameworks }}
@@ -53,7 +53,7 @@ jobs:
   benchmark:
     name: Run Performance Benchmarks
     needs: setup
-    runs-on: ubuntu-latest  # Consistent environment for comparisons
+    runs-on: ubuntu-26.04  # Consistent environment for comparisons
     strategy:
       fail-fast: false
       # Publishing frameworks share one branch. Serialize main publishers rather

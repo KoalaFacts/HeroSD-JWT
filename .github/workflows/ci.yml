@@ -29,7 +29,7 @@ env:
 jobs:
   setup:
     name: Extract Build Configuration
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     outputs:
       versions: ${{ steps.config.outputs.versions }}
       frameworks: ${{ steps.config.outputs.frameworks }}
@@ -48,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-26.04, windows-2025, macos-26]
         framework: ${{ fromJSON(needs.setup.outputs.frameworks) }}
 
     steps:
@@ -120,7 +120,7 @@ jobs:
         retention-days: 30
 
     - name: Upload coverage to Codecov
-      if: matrix.os == 'ubuntu-latest' && matrix.framework == 'net10.0'
+      if: matrix.os == 'ubuntu-26.04' && matrix.framework == 'net10.0'
       uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
       with:
         files: 'TestResults/**/coverage.cobertura.xml'
@@ -131,7 +131,7 @@ jobs:
   code-quality:
     name: Code Quality
     needs: setup
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
 
     steps:
     - name: Checkout code
@@ -157,9 +157,13 @@ jobs:
       shell: bash
       run: bash .github/scripts/tests/test_release_asset_integrity.sh
 
+    - name: Verify CI, runner image, SDK, tool, and dependency version pinning
+      shell: bash
+      run: python3 -m unittest discover -s .github/scripts/tests -p "test_ci_pinning.py"
+
   dependency-review:
     name: Dependency Review
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'
 
     steps:
@@ -182,7 +186,7 @@ jobs:
   package-smoke:
     name: NuGet consumer smoke (${{ matrix.framework }})
     needs: setup
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
@@ -206,7 +210,7 @@ jobs:
   native-aot-smoke:
     name: Native AOT consumer smoke (net11.0)
     needs: setup
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
