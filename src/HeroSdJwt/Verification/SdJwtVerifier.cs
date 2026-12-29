@@ -1214,29 +1214,11 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
 
                     holderPublicKey = _ecPublicKeyConverter.FromJwk(jwkElement);
 
-                    // Validate the public key format and curve
-#if NETSTANDARD
-                    _ = CryptoBackend.ExtractEcdsaP256Coordinates(holderPublicKey);
-#else
-                    using var ecdsa = ECDsa.Create();
-                    ecdsa.ImportSubjectPublicKeyInfo(holderPublicKey, out var bytesRead);
-                    // ASN.1 SPKI import accepts a valid prefix. Do not let trailing
-                    // untrusted bytes reach a custom key binding validator.
-                    if (bytesRead != holderPublicKey.Length)
-                    {
-                        errors.Add(ErrorCode.InvalidInput);
-                        errorDetails.Add("Invalid cnf claim: holder public key contains trailing data");
-                        return new VerificationResult(errors, string.Join("; ", errorDetails));
-                    }
-
-                    // Only P-256 (ES256) is supported
-                    if (!EcCurveGuard.IsP256(ecdsa))
-                    {
-                        errors.Add(ErrorCode.UnsupportedAlgorithm);
-                        errorDetails.Add("Unsupported elliptic curve: ES256 requires the named NIST P-256 curve.");
-                        return new VerificationResult(errors, string.Join("; ", errorDetails));
-                    }
-#endif
+                    // Validate the public key format, trailing bytes, curve OID, and affine P-256 membership
+                    // in a single zero-allocation pass across all target frameworks via HeroCrypt 1.4.0.
+                    Span<byte> holderX = stackalloc byte[32];
+                    Span<byte> holderY = stackalloc byte[32];
+                    CryptoBackend.ExtractEcdsaP256Coordinates(holderPublicKey, holderX, holderY);
                 }
                 catch (FormatException)
                 {

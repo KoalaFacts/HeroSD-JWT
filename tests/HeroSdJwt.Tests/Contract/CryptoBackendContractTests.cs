@@ -193,15 +193,36 @@ public class CryptoBackendContractTests
     [Fact]
     public void Should_RejectOffCurveEcdsaP256Point_When_ExtractingCoordinatesOrConvertingToJwk()
     {
-        var offCurveSpki = CryptoBackend.EncodeEcdsaP256Spki(new byte[32], new byte[32]);
+        var encodeEx = Assert.Throws<HeroCrypt.Operations.KeyFormatException>(() =>
+            CryptoBackend.EncodeEcdsaP256Spki(new byte[32], new byte[32]));
+        Assert.Equal(HeroCrypt.Operations.KeyValidationFailureReason.NonCanonicalPoint, encodeEx.FailureReason);
 
-        var ex = Assert.ThrowsAny<Exception>(() =>
+        byte[] spkiPrefix = Convert.FromHexString("3059301306072a8648ce3d020106082a8648ce3d03010703420004");
+        byte[] offCurveSpki = [.. spkiPrefix, .. new byte[64]];
+
+        var extractEx = Assert.Throws<HeroCrypt.Operations.KeyFormatException>(() =>
             CryptoBackend.ExtractEcdsaP256Coordinates(offCurveSpki));
-        Assert.True(
-            ex is CryptographicException or PlatformNotSupportedException,
-            $"Expected CryptographicException or PlatformNotSupportedException, got {ex.GetType().FullName}: {ex.Message}");
+        Assert.Equal(HeroCrypt.Operations.KeyValidationFailureReason.NonCanonicalPoint, extractEx.FailureReason);
+
+        var spanExtractEx = Assert.Throws<HeroCrypt.Operations.KeyFormatException>(() =>
+        {
+            Span<byte> x = stackalloc byte[32];
+            Span<byte> y = stackalloc byte[32];
+            CryptoBackend.ExtractEcdsaP256Coordinates(offCurveSpki, x, y);
+        });
+        Assert.Equal(HeroCrypt.Operations.KeyValidationFailureReason.NonCanonicalPoint, spanExtractEx.FailureReason);
+
         Assert.Throws<ArgumentException>(() =>
             new EcPublicKeyConverter().ToJwk(offCurveSpki));
+
+        // Verify structured ActualKeySizeBits / ExpectedKeySizeBits metadata on curve mismatch.
+        using var p384 = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+        var p384Spki = p384.ExportSubjectPublicKeyInfo();
+        var mismatchEx = Assert.Throws<HeroCrypt.Operations.KeyFormatException>(() =>
+            CryptoBackend.ExtractEcdsaP256Coordinates(p384Spki));
+        Assert.Equal(HeroCrypt.Operations.KeyValidationFailureReason.CurveMismatch, mismatchEx.FailureReason);
+        Assert.Equal(384, mismatchEx.ActualKeySizeBits);
+        Assert.Equal(256, mismatchEx.ExpectedKeySizeBits);
     }
 
     [Fact]

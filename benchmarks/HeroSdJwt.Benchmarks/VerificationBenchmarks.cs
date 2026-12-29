@@ -129,6 +129,7 @@ public class VerificationBenchmarks
         {
             ExpectedIssuer = "https://issuer.example.com",
             ExpectedAudience = "https://verifier.example.com",
+            ExpectedKeyBindingAudience = "https://verifier.example.com",
             ExpectedNonce = "nonce-123",
             RequireKeyBinding = true
         };

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- **v3.0.0 Wave C (`HeroCrypt 1.4.0` deep integration & CI lockfile/benchmark fix)**:
+  - Upgraded `HeroCrypt` `1.3.0` → `1.4.0` across all 6 core TFMs and refreshed all `packages.lock.json` files (including missing `Microsoft.NET.ILLink.Tasks` entries in `HeroSdJwt.AspNetCore/packages.lock.json` introduced by `<IsAotCompatible>true</IsAotCompatible>`).
+  - Replaced temporary `ECDsa.ImportParameters` on-curve checks in `CryptoBackend` / `EcPublicKeyConverter` and `#if NETSTANDARD` split in `SdJwtVerifier` with unified zero-allocation `CryptoKeyConverter.TryExtractEcdsaPublicKeyCoordinates` / `EncodeEcdsaSubjectPublicKeyInfo` (**0 B/op** coordinate extraction/encoding with native affine NIST P-256 curve validation).
+  - Replaced curve re-probing (`TryDetectEcKeySizeBits`) with `KeyFormatException.ActualKeySizeBits`.
+  - Added `ExpectedKeyBindingAudience` in `VerificationBenchmarks.cs` for `v3.0.0` KB-JWT decoupling.
 - **v3.0.0 Wave A (Security-First & 100% Native AOT)**:
   - **Breaking:** Removed `VerificationKeyType.Either` (only `Symmetric` and `Asymmetric` are valid; `default(0)` fails closed).
   - **Breaking:** Enforced strict RFC 7800 `cnf.jwk` JSON objects (removed legacy Base64 string key format).

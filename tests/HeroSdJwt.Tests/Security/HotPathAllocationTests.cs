@@ -527,6 +527,32 @@ public class HotPathAllocationTests
         Assert.False(validator.ValidateKeyBinding($"{parts[0]}.{parts[1]}.{Base64UrlEncoder.Encode([.. sig, 0x00])}", pub, "hash-1", "https://rp.example", "nonce-1"));
     }
 
+    [Fact]
+    public void Should_AllocateZeroBytes_When_ExtractingAndEncodingEcdsaP256Coordinates()
+    {
+        using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var spki = ecdsa.ExportSubjectPublicKeyInfo();
+        Span<byte> x = stackalloc byte[32];
+        Span<byte> y = stackalloc byte[32];
+        Span<byte> encoded = stackalloc byte[128];
+
+        // Warm up JIT and static initialization.
+        CryptoBackend.ExtractEcdsaP256Coordinates(spki, x, y);
+        Assert.True(CryptoBackend.TryEncodeEcdsaP256Spki(x, y, encoded, out var written));
+        Assert.Equal(spki.Length, written);
+        Assert.True(spki.AsSpan().SequenceEqual(encoded[..written]));
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 64; i++)
+        {
+            CryptoBackend.ExtractEcdsaP256Coordinates(spki, x, y);
+            _ = CryptoBackend.TryEncodeEcdsaP256Spki(x, y, encoded, out _);
+        }
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(0, allocated);
+    }
+
     private static string ToPaddedBase64Url(byte[] bytes) =>
         Convert.ToBase64String(bytes).Replace('+', '-').Replace('/', '_');
 }

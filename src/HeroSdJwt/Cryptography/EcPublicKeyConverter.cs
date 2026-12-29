@@ -22,11 +22,11 @@ public class EcPublicKeyConverter : IEcPublicKeyConverter
     {
         ArgumentNullException.ThrowIfNull(publicKeyBytes);
 
-        byte[] x;
-        byte[] y;
+        Span<byte> x = stackalloc byte[32];
+        Span<byte> y = stackalloc byte[32];
         try
         {
-            (x, y) = CryptoBackend.ExtractEcdsaP256Coordinates(publicKeyBytes);
+            CryptoBackend.ExtractEcdsaP256Coordinates(publicKeyBytes, x, y);
         }
         catch (PlatformNotSupportedException ex)
         {
@@ -35,7 +35,7 @@ public class EcPublicKeyConverter : IEcPublicKeyConverter
         }
         catch (CryptographicException ex) when (CryptoBackend.IsEcCurveMismatch(ex))
         {
-            var keySize = CryptoBackend.TryDetectEcKeySizeBits(publicKeyBytes);
+            var keySize = CryptoBackend.TryGetActualKeySizeBits(ex);
             var message = keySize.HasValue
                 ? $"Only P-256 (256-bit) elliptic curve is supported. Provided key is {keySize.Value}-bit; ES256 requires the named NIST P-256 curve."
                 : "Only P-256 (256-bit) elliptic curve is supported; ES256 requires the named NIST P-256 curve.";
@@ -123,45 +123,8 @@ public class EcPublicKeyConverter : IEcPublicKeyConverter
             throw new ArgumentException("JWK must contain 'y' coordinate");
         }
 
-        // Decode coordinates
-        byte[] x, y;
-        try
-        {
-            x = Base64UrlEncoder.DecodeBytes(xElement.GetString()!);
-            y = Base64UrlEncoder.DecodeBytes(yElement.GetString()!);
-        }
-        catch (Exception ex) when (ex is FormatException or SdJwtException)
-        {
-            throw new ArgumentException("Invalid base64url encoding in JWK coordinates", ex);
-        }
-
-        // Validate coordinate sizes (P-256 uses 32-byte coordinates)
-        if (x.Length != 32 || y.Length != 32)
-        {
-            throw new ArgumentException($"P-256 coordinates must be 32 bytes each. Got x={x.Length}, y={y.Length}");
-        }
-
-        // Create ECParameters and import to get SubjectPublicKeyInfo format
-        using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var parameters = new ECParameters
-        {
-            Curve = ECCurve.NamedCurves.nistP256,
-            Q = new ECPoint
-            {
-                X = x,
-                Y = y
-            }
-        };
-
-        try
-        {
-            ecdsa.ImportParameters(parameters);
-            return CryptoBackend.EncodeEcdsaP256Spki(x, y);
-        }
-        catch (CryptographicException ex)
-        {
-            throw new ArgumentException("Invalid EC public key parameters", ex);
-        }
+        // Decode coordinates on the stack and delegate affine P-256 curve validation to HeroCrypt 1.4.0.
+        return EncodeValidatedP256Coordinates(xElement.GetString()!, yElement.GetString()!);
     }
 
     /// <summary>
@@ -239,39 +202,39 @@ public class EcPublicKeyConverter : IEcPublicKeyConverter
             throw new ArgumentException("JWK must contain 'y' coordinate as a string");
         }
 
-        // Decode coordinates
-        byte[] x, y;
+        // Decode coordinates on the stack and delegate affine P-256 curve validation to HeroCrypt 1.4.0.
+        return EncodeValidatedP256Coordinates(xStr, yStr);
+    }
+
+    private static byte[] EncodeValidatedP256Coordinates(string xStr, string yStr)
+    {
+        Span<byte> x = stackalloc byte[32];
+        Span<byte> y = stackalloc byte[32];
+        int xLen;
+        int yLen;
         try
         {
-            x = Base64UrlEncoder.DecodeBytes(xStr);
-            y = Base64UrlEncoder.DecodeBytes(yStr);
+            if (!Base64UrlEncoder.TryDecodeBytes(xStr.AsSpan(), x, out xLen) ||
+                !Base64UrlEncoder.TryDecodeBytes(yStr.AsSpan(), y, out yLen))
+            {
+                // Keep invalid-base64url vs wrong-length error classification exact.
+                var xFallback = Base64UrlEncoder.DecodeBytes(xStr);
+                var yFallback = Base64UrlEncoder.DecodeBytes(yStr);
+                throw new ArgumentException($"P-256 coordinates must be 32 bytes each. Got x={xFallback.Length}, y={yFallback.Length}");
+            }
         }
         catch (Exception ex) when (ex is FormatException or SdJwtException)
         {
             throw new ArgumentException("Invalid base64url encoding in JWK coordinates", ex);
         }
 
-        // Validate coordinate sizes (P-256 uses 32-byte coordinates)
-        if (x.Length != 32 || y.Length != 32)
+        if (xLen != 32 || yLen != 32)
         {
-            throw new ArgumentException($"P-256 coordinates must be 32 bytes each. Got x={x.Length}, y={y.Length}");
+            throw new ArgumentException($"P-256 coordinates must be 32 bytes each. Got x={xLen}, y={yLen}");
         }
-
-        // Create ECParameters and import to get SubjectPublicKeyInfo format
-        using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var parameters = new ECParameters
-        {
-            Curve = ECCurve.NamedCurves.nistP256,
-            Q = new ECPoint
-            {
-                X = x,
-                Y = y
-            }
-        };
 
         try
         {
-            ecdsa.ImportParameters(parameters);
             return CryptoBackend.EncodeEcdsaP256Spki(x, y);
         }
         catch (CryptographicException ex)

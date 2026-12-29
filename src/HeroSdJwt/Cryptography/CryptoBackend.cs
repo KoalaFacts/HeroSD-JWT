@@ -237,40 +237,36 @@ internal static class CryptoBackend
     }
 #endif
 
-    internal static (byte[] X, byte[] Y) ExtractEcdsaP256Coordinates(ReadOnlySpan<byte> publicKeySpki)
+    internal static (byte[] X, byte[] Y) ExtractEcdsaP256Coordinates(ReadOnlySpan<byte> publicKeySpki) =>
+        CryptoKeyConverter.ExtractEcdsaPublicKeyCoordinates(publicKeySpki, 256);
+
+    internal static void ExtractEcdsaP256Coordinates(
+        ReadOnlySpan<byte> publicKeySpki,
+        Span<byte> xDestination,
+        Span<byte> yDestination)
     {
-        var (x, y) = Crypto.ExtractEcdsaPublicKeyCoordinates(publicKeySpki, 256);
-
-        // Confirm the extracted coordinates lie on the named NIST P-256 curve.
-        using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        ecdsa.ImportParameters(new ECParameters
+        if (!CryptoKeyConverter.TryExtractEcdsaPublicKeyCoordinates(
+                publicKeySpki, 256, xDestination, yDestination, out var coordLength) ||
+            coordLength != 32)
         {
-            Curve = ECCurve.NamedCurves.nistP256,
-            Q = new ECPoint { X = x, Y = y }
-        });
-
-        return (x, y);
+            throw new CryptographicException("ECDSA P-256 coordinate buffers must be at least 32 bytes.");
+        }
     }
 
     internal static byte[] EncodeEcdsaP256Spki(ReadOnlySpan<byte> x, ReadOnlySpan<byte> y) =>
-        Crypto.EncodeEcdsaSubjectPublicKeyInfo(x, y, 256);
+        CryptoKeyConverter.EncodeEcdsaSubjectPublicKeyInfo(x, y, 256);
 
-    internal static int? TryDetectEcKeySizeBits(ReadOnlySpan<byte> publicKeySpki)
-    {
-        foreach (var size in (ReadOnlySpan<int>)[384, 521])
-        {
-            try
-            {
-                _ = Crypto.ExtractEcdsaPublicKeyCoordinates(publicKeySpki, size);
-                return size;
-            }
-            catch (Exception ex) when (ex is CryptographicException or ArgumentException)
-            {
-            }
-        }
+    internal static bool TryEncodeEcdsaP256Spki(
+        ReadOnlySpan<byte> x,
+        ReadOnlySpan<byte> y,
+        Span<byte> destination,
+        out int bytesWritten) =>
+        CryptoKeyConverter.TryEncodeEcdsaSubjectPublicKeyInfo(x, y, 256, destination, out bytesWritten);
 
-        return null;
-    }
+    internal static int? TryGetActualKeySizeBits(Exception ex) =>
+        ex is KeyFormatException keyFormatException
+            ? keyFormatException.ActualKeySizeBits
+            : null;
 
     internal static bool IsEcCurveMismatch(Exception ex) =>
         ex is KeyFormatException { FailureReason: KeyValidationFailureReason.CurveMismatch };
