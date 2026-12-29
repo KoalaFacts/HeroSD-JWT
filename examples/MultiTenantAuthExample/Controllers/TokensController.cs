@@ -206,8 +206,12 @@ public class TokensController(
             // Create tenant-specific key resolver
             var keyResolver = _tenantService.CreateKeyResolver(tenantId);
 
-            // Verify with key rotation support
-            var result = _verifier.TryVerifyPresentation(
+            // Verify with key rotation support (explicitly opt into HS256 symmetric policy)
+            var tenantVerifier = ((ISdJwtVerifierFactory)_verifier).CreateVerifier(new SdJwtVerificationOptions
+            {
+                ExpectedKeyType = VerificationKeyType.Symmetric
+            });
+            var result = tenantVerifier.TryVerifyPresentation(
                 request.Presentation,
                 keyResolver: keyResolver,
                 fallbackKey: _tenantService.GetCurrentSigningKey(tenantId) // For tokens without kid

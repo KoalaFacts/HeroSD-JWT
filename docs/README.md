@@ -14,6 +14,8 @@ For developers using HeroSD-JWT in their applications:
 - **[Examples](users/examples.md)** - Detailed code examples for various scenarios
 - **[API Reference](users/api-reference.md)** - Complete API documentation
 - **[Security Best Practices](users/security.md)** - Important security considerations and recommendations
+- **[Upgrading to v3.0.0](users/upgrading-to-3.0.md)** - Breaking changes and migration guide from v2.x to v3.0.0
+- **[Upgrading to v2.0.0](users/upgrading-to-2.0.md)** - Breaking changes and migration guide from v1.x to v2.0.0
 
 ### 🚀 Operations Documentation (`operations/`)
 
@@ -21,9 +23,8 @@ For DevOps/SRE teams deploying and operating HeroSD-JWT in production:
 
 - **[Deployment Guide](operations/deployment.md)** - Step-by-step deployment instructions for Docker, Kubernetes, Azure, AWS, IIS, and CI/CD integration
 - **[Operations Guide](operations/operations.md)** - Comprehensive production operations manual covering deployment architecture, configuration management, monitoring, performance tuning, security hardening, high availability, and disaster recovery
-- **[Observability](operations/observability.md)** - Complete guide to logging, metrics, distributed tracing, and monitoring with Prometheus, Grafana, Application Insights, and Serilog
 - **[Troubleshooting Guide](operations/troubleshooting.md)** - Detailed problem resolution for verification failures, performance issues, authentication problems, key management, and observability
-- **[Production Readiness](operations/production-readiness.md)** - Comprehensive production readiness assessment and roadmap
+- **[Production Readiness (Historical v1.0.7 Snapshot)](operations/production-readiness.md)** - Archived pre-v2.0 readiness assessment
 
 ### 🛠️ Contributor Documentation (`contributors/`)
 
@@ -62,22 +63,20 @@ For package maintainers managing releases and publishing:
 ### For Production Deployment
 1. Review [Production Readiness](operations/production-readiness.md) to understand requirements
 2. Follow the [Deployment Guide](operations/deployment.md) for your platform
-3. Set up [Observability](operations/observability.md) (logging, metrics, tracing)
-4. Configure monitoring using the [Operations Guide](operations/operations.md)
-5. Keep [Troubleshooting Guide](operations/troubleshooting.md) handy for issue resolution
+3. Set up monitoring using the [Operations Guide](operations/operations.md)
+4. Refer to [Troubleshooting Guide](operations/troubleshooting.md) when issues arise
 
 ### For Developers
 1. Explore detailed [Examples](users/examples.md)
 2. Reference the [API Documentation](users/api-reference.md)
 3. Check [Security Best Practices](users/security.md)
-4. Implement [Observability](operations/observability.md) for production visibility
+4. Review [Upgrading to v3.0.0](users/upgrading-to-3.0.md) when migrating from v2.x
 
 ### For Operations Teams
 1. Start with the [Operations Guide](operations/operations.md) for comprehensive operational procedures
 2. Use the [Deployment Guide](operations/deployment.md) for infrastructure setup
-3. Configure monitoring dashboards from [Observability](operations/observability.md)
-4. Follow runbooks in the [Operations Guide](operations/operations.md)
-5. Refer to [Troubleshooting Guide](operations/troubleshooting.md) when issues arise
+3. Follow runbooks in the [Operations Guide](operations/operations.md)
+4. Refer to [Troubleshooting Guide](operations/troubleshooting.md) when issues arise
 
 ### For Contributors
 1. Read [CONTRIBUTING.md](../CONTRIBUTING.md)

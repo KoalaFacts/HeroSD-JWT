@@ -1,5 +1,7 @@
 # HeroSD-JWT Production Readiness Analysis
 
+> **Historical Archive (v1.0.7 snapshot, 2025-11-06):** This report reflects the pre-v2.0 codebase and is retained for historical context only. Many items listed as gaps (ASP.NET Core integration, distributed replay/revocation, versioning policy, CI/CD, SBOMs, Native AOT compatibility, and RFC 9901 updates) have since been resolved in v2.0.0 and v3.0.0. See [README](../../README.md), [SECURITY](../../SECURITY.md), and [Upgrading to v3.0.0](../users/upgrading-to-3.0.md) for current state.
+
 **Report Generated:** 2025-11-06
 **Version Analyzed:** 1.0.7
 **Current Maturity Level:** 7.5/10

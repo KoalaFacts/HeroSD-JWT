@@ -4,12 +4,13 @@
 
 We actively support the following versions of HeroSD-JWT with security updates:
 
-| Version | Supported          | .NET Targets       |
-| ------- | ------------------ | ------------------ |
-| 1.0.x   | :white_check_mark: | .NET 8.0 & 9.0     |
-| < 1.0   | :x:                | Not supported      |
+| Version | Supported          | .NET Targets                                          |
+| ------- | ------------------ | ----------------------------------------------------- |
+| 3.0.x   | :white_check_mark: | `netstandard2.0`/`2.1` (core), .NET 8.0–11.0 (both)   |
+| 2.0.x   | Security fixes     | `netstandard2.0`/`2.1` (core), .NET 8.0–11.0          |
+| < 2.0   | :x:                | Not supported                                         |
 
-**Note:** As a library with zero dependencies relying solely on .NET BCL, security updates are primarily driven by .NET runtime updates and library-specific vulnerability fixes.
+**Note:** HeroSD-JWT delegates cryptographic primitives to `HeroCrypt` (Apache-2.0) and uses official Microsoft BCL polyfills on `.NET 8.0` and `.NET Standard 2.0/2.1` (`net9.0`–`net11.0` add no other dependencies beyond `HeroCrypt`). Security updates cover both library fixes and pinned dependency updates.
 
 ---
 
@@ -123,7 +124,7 @@ When using HeroSD-JWT in production, please follow these security best practices
 
 6. **Critical Claims Protection**
    - The following claims are **never** selectively disclosable:
-     - `iss`, `iat`, `exp`, `nbf`, `aud`, `cnf`, `_sd_alg`, `_sd`
+     - `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`, `cnf`, `_sd`, `_sd_alg`, `...`
    - This prevents algorithm confusion and cryptographic attacks
 
 ### 🔐 Cryptographic Guarantees
@@ -162,20 +163,20 @@ The following are **explicitly out of scope** for HeroSD-JWT security:
 
 ### Dependency Security
 
-**Zero Third-Party Dependencies:**
-HeroSD-JWT has **zero external dependencies** and relies only on .NET Base Class Library (BCL) cryptographic primitives. This:
+**Minimal, Audited Dependencies:**
+HeroSD-JWT keeps its dependency graph minimal and centrally pinned (`Directory.Packages.props` + locked restore):
+- All 6 core TFMs use **`HeroCrypt`** (Apache-2.0) for cryptographic primitives.
+- `net9.0`, `net10.0`, and `net11.0` have **no other package dependencies**.
+- `net8.0` adds `Microsoft.Bcl.Memory`.
+- `netstandard2.0` / `netstandard2.1` add `Microsoft.Bcl.Memory`, `Microsoft.Bcl.TimeProvider`, `System.Formats.Asn1` (transitively pinned via CPM), and `System.Text.Json`.
 
-- ✅ Eliminates supply chain attack vectors
-- ✅ Reduces attack surface
-- ✅ Simplifies security audits
-- ✅ Ensures compatibility with .NET security updates
-
-The library is automatically covered by:
-- .NET Runtime security patches
+The library is covered by:
+- .NET Runtime and dependency security patches
 - Microsoft Security Response Center (MSRC) advisories
 - CodeQL security scanning (CI/CD)
 - Dependency review (CI/CD)
-- NuGet audit (CI/CD)
+- NuGet vulnerability audit across `netstandard2.0`, `netstandard2.1`, and `.NET 8.0–11.0` (CI/CD)
+- BinSkim and CredScan via Microsoft Security DevOps on both shipped packages
 
 ---
 
@@ -209,46 +210,45 @@ We welcome security researchers to audit the library and report findings respons
 ```csharp
 var options = new SdJwtVerificationOptions
 {
-    // Require key binding for high-security scenarios
-    RequireKeyBinding = true,
+    // Pin the expected key family explicitly (Symmetric or Asymmetric)
+    ExpectedKeyType = VerificationKeyType.Asymmetric,
 
-    // Validate temporal claims
-    ValidateExpirationTime = true,
-    ValidateNotBeforeTime = true,
+    // Require expiration and key binding for high-security scenarios
+    RequireExpiration = true,
+    RequireKeyBinding = true,
 
     // Validate issuer (prevent token misuse)
     ExpectedIssuer = "https://trusted-issuer.example.com",
 
-    // Validate audience (prevent token replay)
+    // Validate audience (issuer JWT) and decoupled KB-JWT audience separately
     ExpectedAudience = "https://your-api.example.com",
+    ExpectedKeyBindingAudience = "https://your-api.example.com",
+    ExpectedNonce = "per-request-nonce",
 
-    // Configure clock skew (default: 5 minutes)
-    ClockSkewSeconds = 300,
-
-    // Use secure key resolution
-    KeyResolver = async (kid) =>
-    {
-        // Fetch from Azure Key Vault, AWS KMS, etc.
-        return await keyVault.GetKeyAsync(kid);
-    }
+    // Configure clock skew (0 to 5 minutes)
+    ClockSkew = TimeSpan.FromMinutes(2)
 };
 ```
 
 ### ASP.NET Core Configuration
 
 ```csharp
-services.AddAuthentication()
+builder.Services.AddSdJwtServices();
+builder.Services.AddAuthentication()
     .AddSdJwt(options =>
     {
-        options.RequireKeyBinding = true;
-        options.ExpectedIssuer = "https://trusted-issuer.example.com";
-        options.ExpectedAudience = "https://api.example.com";
-
-        options.KeyResolver = async (kid, ct) =>
+        options.VerificationOptions = new SdJwtVerificationOptions
         {
-            // Secure key resolution from key vault
-            return await keyVault.GetKeyAsync(kid, ct);
+            ExpectedKeyType = VerificationKeyType.Asymmetric,
+            RequireExpiration = true,
+            RequireKeyBinding = true,
+            ExpectedIssuer = "https://trusted-issuer.example.com",
+            ExpectedAudience = "https://api.example.com",
+            ExpectedKeyBindingAudience = "https://api.example.com",
+            ExpectedNonce = "per-request-nonce"
         };
+
+        options.KeyResolver = keyId => keyCache.TryGetValue(keyId, out var key) ? key : null;
     });
 ```
 
@@ -256,13 +256,14 @@ services.AddAuthentication()
 
 ## Security Changelog
 
-Security-related changes are documented in [CHANGELOG.md](CHANGELOG.md) with `[SECURITY]` prefix.
+Security-related changes are documented in [CHANGELOG.md](CHANGELOG.md).
 
 ### Security Fixes by Version
 
 | Version | Date       | CVE ID | Severity | Description |
 |---------|------------|--------|----------|-------------|
-| 1.0.x   | N/A        | N/A    | N/A      | No known vulnerabilities |
+| 3.0.x   | Current    | N/A    | N/A      | Security-first v3 hardening (`Either` removed, strict RFC 7800 JWK, decoupled KB-JWT `aud`, buffer zeroization) |
+| 2.0.x   | 2026-10    | N/A    | N/A      | Defaulted `ExpectedKeyType` to `Asymmetric`, atomic replay/revocation contracts |
 
 ---
 
@@ -277,7 +278,7 @@ _(No security researchers listed yet)_
 ## Additional Resources
 
 - **Security Best Practices:** [docs/users/security.md](docs/users/security.md)
-- **IETF Specification:** [draft-ietf-oauth-selective-disclosure-jwt](https://datatracker.ietf.org/doc/draft-ietf-oauth-selective-disclosure-jwt/)
+- **IETF Specification:** [RFC 9901: Selective Disclosure for JSON Web Tokens (SD-JWT)](https://www.rfc-editor.org/rfc/rfc9901.html)
 - **.NET Cryptography:** [Microsoft Cryptography Documentation](https://learn.microsoft.com/en-us/dotnet/standard/security/cryptography-model)
 - **OWASP JWT Security:** [OWASP JWT Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_for_Java_Cheat_Sheet.html)
 
@@ -293,5 +294,5 @@ For security-related questions (non-vulnerabilities):
 
 ---
 
-**Last Updated:** 2025-01-07
-**Version:** 1.0
+**Last Updated:** 2026-12-30
+**Version:** 3.0

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- **v3.0.0 Consolidation Steps 3 & 4 (Dual-Package AOT Smoke, Release/Security Workflows & Docs Alignment)**:
+  - Extended `smoke_native_aot.sh` with `TreatWarningsAsErrors=true`, `WithClaim<T>(..., JsonTypeInfo<T>)`, reusable `SdJwtSigningKey`/`SdJwtVerificationKey` handles, Span `kid` resolver, zeroization APIs, and a full `HeroSD-JWT.AspNetCore` `PublishAot=true` consumer (`WebApplication.CreateSlimBuilder`, DI, auth scheme options, atomic replay & revocation).
+  - Updated `smoke_nuget_package.sh` (kept transitively pinned `System.Formats.Asn1` on `netstandard2.0`/`2.1`; added 4-TFM `HeroSD-JWT.AspNetCore` nuspec & install verification), `verify_release_asset_hashes.sh`, and `test_release_asset_integrity.sh` for 4-asset integrity checks.
+  - Updated `ci.yml` (`3.0.0-ci` dual-package smoke + AOT), `create-release.yml` (dual-package pack, Native AOT release gate, 4 SHA-256 digests, 20 SBOMs, v3.0 migration notes), `publish-nuget.yml` (dual-package provenance & publish), and `scan-security.yml` (`netstandard2.0`/`2.1` + `.NET 8.0–11.0` audit and dual-package BinSkim/CredScan).
+  - Fixed `ExpectedKeyType = VerificationKeyType.Symmetric` in `AspNetCoreIntegrationExample` and `MultiTenantAuthExample`; added `docs/users/upgrading-to-3.0.md`; aligned `README.md`, `SECURITY.md`, `CLAUDE.md`, `publishing-guide.md`, `versioning-policy.md`, `.github/workflows/README.md`, and `docs/README.md`; marked `production-readiness.md` and `roadmap.md` as historical archives.
+
 - **v3.0.0 Consolidation Step 2 (Security Boundary Hardening, Zeroization & Deepened Fuzzing)**:
   - Hardened `JoseHeaderReader` with zero-allocation recursive validation for nested duplicate member names and escaped unpaired UTF-16 surrogates, plus UTF-8 char-count `kid` checks so multi-byte non-ASCII `kid` values (`<= 256` chars) report `KeyIdInvalidCharacters` instead of `KeyIdTooLong`.
   - Tightened `KeyBindingValidator` direct-caller validation (`string.IsNullOrWhiteSpace(expectedAudience)`) and fail-fast `ThrowIfDisposed()` checks across `SdJwtVerifier`, `SignatureValidator`, `KeyBindingValidator`, `JwtSigner`, `KeyBindingGenerator`, and `SdJwtIssuerBuilder`.

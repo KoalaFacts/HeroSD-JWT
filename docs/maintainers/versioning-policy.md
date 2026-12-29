@@ -2,7 +2,7 @@
 
 **Purpose:** Define versioning strategy, API stability guarantees, and breaking change management for HeroSD-JWT
 **Audience:** Maintainers, Contributors
-**Last Updated:** 2025-01-07
+**Last Updated:** 2026-12-30
 
 ---
 
@@ -159,7 +159,7 @@ git tag v1.1.0-beta.1
 
 4. **Dependency Changes:**
    - Increasing minimum .NET version requirement
-   - Adding third-party dependencies (breaks zero-dependency guarantee)
+   - Adding new third-party runtime dependencies beyond `HeroCrypt` (Apache-2.0) and official Microsoft BCL polyfills (`net8.0`/`netstandard2.x`)
 
 **NOT breaking changes:**
 
@@ -269,10 +269,11 @@ public void SomeMethod() { ... }
 
 **Aligned with .NET LTS releases:**
 
-| HeroSD-JWT Version | .NET Target | LTS Status | Support End Date |
-|--------------------|-------------|------------|------------------|
-| 1.x | .NET 8.0 (LTS) | ✅ LTS | November 2026 (.NET 8 EOL) |
-| 2.x | .NET 10.0 (LTS) | 🔮 Planned | November 2028 (projected) |
+| HeroSD-JWT Version | .NET Target | Status | Notes |
+|--------------------|-------------|--------|-------|
+| 3.0.x | `netstandard2.0`/`2.1` (core), .NET 8.0–11.0 (both packages) | ✅ Active | Dual-package lockstep release (`HeroSD-JWT` + `HeroSD-JWT.AspNetCore`), 100% Native AOT |
+| 2.0.x | `netstandard2.0`/`2.1` (core), .NET 8.0–11.0 | Security fixes | Previous major line |
+| 1.x | .NET 8.0 & 9.0 | ❌ Retired | Upgrade via `docs/users/upgrading-to-2.0.md` and `docs/users/upgrading-to-3.0.md` |
 
 ### LTS Support Includes
 
@@ -302,17 +303,22 @@ public void SomeMethod() { ... }
 HeroSD-JWT targets multiple .NET versions to maximize compatibility:
 
 ```xml
-<TargetFrameworks>net8.0;net9.0</TargetFrameworks>
+<!-- HeroSD-JWT (core) -->
+<TargetFrameworks>netstandard2.0;netstandard2.1;net8.0;net9.0;net10.0;net11.0</TargetFrameworks>
+<!-- HeroSD-JWT.AspNetCore -->
+<TargetFrameworks>net8.0;net9.0;net10.0;net11.0</TargetFrameworks>
 ```
 
 ### .NET Version Support Policy
 
 | .NET Version | HeroSD-JWT Support | Notes |
 |--------------|-------------------|-------|
-| .NET 9.0 | ✅ Supported | Current release, STS (18 months) |
-| .NET 8.0 | ✅ Supported (LTS) | LTS until November 2026 |
-| .NET 7.0 | ❌ Not Supported | Reached EOL May 2024 |
-| .NET 6.0 | ❌ Not Supported | Reaches EOL November 2024 |
+| .NET 11.0 | ✅ Supported | Current GA SDK (`11.0.100`) |
+| .NET 10.0 | ✅ Supported (LTS) | Current LTS release |
+| .NET 9.0 | ✅ Supported | Kept target (upstream EOL 2026-11-10) |
+| .NET 8.0 | ✅ Supported | Kept target (upstream EOL 2026-11-10); adds `Microsoft.Bcl.Memory` |
+| .NET Standard 2.0 / 2.1 | ✅ Core library | Uses official Microsoft BCL polyfills |
+| .NET 7.0 and older | ❌ Not Supported | End of life |
 
 ### Adding New .NET Versions
 
@@ -399,10 +405,11 @@ Examples:
 
 ### Version Support Matrix
 
-| Version | Released | EOL Date | Status |
-|---------|----------|----------|--------|
-| 1.0.x | 2024-Q4 | 2026-11 | ✅ Supported (LTS) |
-| 2.0.x | 2026-Q1 (planned) | 2028-11 | 🔮 Planned |
+| Version | Released | Status |
+|---------|----------|--------|
+| 3.0.x | Current | ✅ Active (dual-package lockstep) |
+| 2.0.x | 2026-10 | Security fixes |
+| 1.0.x | 2025 | ❌ End of life |
 
 ---
 
@@ -515,6 +522,6 @@ For versioning policy questions:
 
 ---
 
-**Version:** 1.0
+**Version:** 2.0
 **Approved By:** Lead Maintainer
-**Next Review:** 2026-01-07
+**Next Review:** 2027-06-30

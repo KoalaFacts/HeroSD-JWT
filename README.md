@@ -5,7 +5,7 @@
 [![Build Status](https://img.shields.io/github/actions/workflow/status/KoalaFacts/HeroSD-JWT/ci.yml?branch=main&style=flat-square&logo=github&label=Build)](https://github.com/KoalaFacts/HeroSD-JWT/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 [![.NET](https://img.shields.io/badge/.NET-Standard%202.0%2F2.1%20%7C%208.0%20%7C%209.0%20%7C%2010.0%20%7C%2011.0-512BD4?style=flat-square&logo=.net)](https://dotnet.microsoft.com/)
-[![Native AOT requires validation](https://img.shields.io/badge/Native%20AOT-verify%20per%20path-blue?style=flat-square)](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/)
+[![Native AOT 100% compatible](https://img.shields.io/badge/Native%20AOT-100%25%20compatible-brightgreen?style=flat-square)](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/)
 
 A .NET library implementing SD-JWT (Selective Disclosure for JSON Web Tokens) according to the IETF [RFC 9901](https://www.rfc-editor.org/rfc/rfc9901.html) specification.
 
@@ -48,7 +48,9 @@ SD-JWT enables privacy-preserving credential sharing by allowing holders to sele
 - **Decoy digests** - Privacy protection against claim enumeration
 - Holder-controlled claim disclosure
 - Cryptographic verification of signatures and claim integrity
-- Uses .NET BCL APIs plus `Microsoft.Bcl.Memory` on .NET 8; Ed25519 uses vendored source (see [Requirements](#requirements))
+- Powered by [HeroCrypt](https://www.nuget.org/packages/HeroCrypt/) (Apache-2.0) across all 6 core target frameworks; `net9.0`–`net11.0` add no other dependencies, `net8.0` adds `Microsoft.Bcl.Memory`, and `netstandard2.0`/`netstandard2.1` add official Microsoft BCL polyfills (see [Requirements](#requirements))
+- **Reusable zero-allocation key handles & Span APIs** - `SdJwtSigningKey`, `SdJwtVerificationKey`, Span-based `VerificationKeyResolver`, `Base64UrlEncoder.TryEncode`/`TryDecodeBytes`, `Utf8JsonReader` JOSE/KB-JWT parsing, and `ValueTask<VerificationResult>` async APIs
+- **100% Native AOT compatible** - `<IsAotCompatible>true</IsAotCompatible>` on both `HeroSD-JWT` and `HeroSD-JWT.AspNetCore` with zero `IL2026`/`IL3050` suppressions
 - Constant-time comparison for security-critical operations
 - Algorithm confusion prevention (rejects "none" algorithm)
 - Multi-targeting .NET Standard 2.0/2.1 (core library) and .NET 8.0, .NET 9.0, .NET 10.0, and .NET 11.0
@@ -57,14 +59,16 @@ SD-JWT enables privacy-preserving credential sharing by allowing holders to sele
 
 ```bash
 dotnet add package HeroSD-JWT
+dotnet add package HeroSD-JWT.AspNetCore # optional ASP.NET Core integration
 ```
 
 Or via NuGet Package Manager:
 ```powershell
 Install-Package HeroSD-JWT
+Install-Package HeroSD-JWT.AspNetCore
 ```
 
-**Upgrade note (1.x → 2.x):** In `1.1.7`, verification defaults to `ExpectedKeyType = Either`; starting with `2.0.0`, it defaults to `Asymmetric`. Applications that verify HS* signatures **must explicitly configure** `VerificationKeyType.Symmetric`, or previously accepted presentations will fail. RSA/ECDSA verifiers normally use `Asymmetric`. See [the 1.1.7 → 2.0 migration guide](https://github.com/KoalaFacts/HeroSD-JWT/blob/main/docs/users/upgrading-to-2.0.md) for ASP.NET scheme and DI changes. Check the installed NuGet version: repository source may be newer than the latest published package.
+**Upgrade note (2.x → 3.0):** `v3.0.0` removes `VerificationKeyType.Either`, requires `ExpectedKeyBindingAudience` for key binding, removes the reflection JSON fallback (use `WithClaim<T>(name, value, JsonTypeInfo<T>)`), enforces strict RFC 7800 `cnf.jwk` JSON objects and canonical unpadded Base64Url, returns `ValueTask<VerificationResult>` from async verification APIs, and ships both `HeroSD-JWT` and `HeroSD-JWT.AspNetCore` in lockstep. See [the 2.x → 3.0 upgrade guide](docs/users/upgrading-to-3.0.md) (and [1.1.7 → 2.0](docs/users/upgrading-to-2.0.md) if upgrading from 1.x).
 
 ## Quick Start
 
@@ -105,16 +109,16 @@ using HeroSdJwt.KeyBinding;
 using HeroSdJwt.Primitives;
 using HeroSdJwt.Verification;
 
-// Create SD-JWT with nested object claims
+// Create SD-JWT with nested object claims (AOT-safe Dictionary<string, object>)
 var sdJwt = SdJwtIssuerBuilder.Create()
     .WithClaim("sub", "user-456")
-    .WithClaim("address", new
+    .WithClaim("address", new Dictionary<string, object>
     {
-        street = "123 Main Street",
-        city = "Boston",
-        state = "MA",
-        zip = "02101",
-        geo = new { lat = 42.3601, lon = -71.0589 }
+        ["street"] = "123 Main Street",
+        ["city"] = "Boston",
+        ["state"] = "MA",
+        ["zip"] = "02101",
+        ["geo"] = new Dictionary<string, object> { ["lat"] = 42.3601, ["lon"] = -71.0589 }
     })
     .MakeSelective("address.street", "address.city", "address.geo.lat", "address.geo.lon")
     .SignWithHmac(key)
@@ -344,7 +348,7 @@ var sdJwt = issuer.CreateSdJwt(
 ```
 
 - ECDSA signatures (ES256/ES384/ES512) follow the JWS spec and are emitted in JOSE raw `R||S` format (not ASN.1 DER); verifiers accept the JOSE form.
-- **Version compatibility:** `ExpectedKeyType` defaults to `Either` in 1.1.7 and `Asymmetric` from 2.0.0 onward. Configure `Asymmetric` for RSA/ECDSA public keys or `Symmetric` for HS* secrets; use `Either` only when both are deliberately permitted. See the [migration guide](https://github.com/KoalaFacts/HeroSD-JWT/blob/main/docs/users/upgrading-to-2.0.md).
+- **Version compatibility:** `ExpectedKeyType` defaults to `Asymmetric` (and `VerificationKeyType.Either` was removed in `v3.0.0`). Configure `Asymmetric` for RSA/ECDSA/EdDSA/ML-DSA public keys or `Symmetric` for HS* secrets. See the [2.x → 3.0 upgrade guide](docs/users/upgrading-to-3.0.md).
 - `SdJwtVerifierBuilder` exposes `.WithExpectedKeyType(...)` so you can wire the key-type policy when constructing verifiers via DI.
 
 **Array Element Example**:
@@ -485,7 +489,7 @@ The library follows the three-party SD-JWT model:
 
 **Expiration policy:** Issuers add a five-minute `exp` by default. For a trusted application profile that manages credential lifetime separately, `SdJwtIssuerBuilder.WithoutImplicitExpiration()` explicitly suppresses this default; an explicitly supplied `exp` is never removed. Verifiers still require `exp` by default. To accept a missing `exp`, explicitly configure `SdJwtVerificationOptions.RequireExpiration = false` or `SdJwtVerifierBuilder.AllowMissingExpiration()`. A present expired or malformed `exp` remains invalid. The built-in JTI replay protection requires `exp` to retain replay markers safely. Never omit `exp` for ordinary access tokens or without a trusted external lifetime policy.
 
-**Key Binding audience policy:** The holder-signed KB-JWT `aud` identifies the verifier, which can differ from (or be absent in) the issuer-signed JWT's `aud`. For a holder-bound presentation, configure `RequireKeyBinding = true`, `ExpectedKeyBindingAudience = "https://verifier.example"`, and `ExpectedNonce`. Use `ExpectedAudience` or `ExpectedAudiences` separately if the issuer JWT needs an audience policy. The fluent builder exposes `WithExpectedKeyBindingAudience(...)`. When the new setting is omitted, the previous coupled-audience behavior is preserved for compatibility.
+**Key Binding audience policy:** The holder-signed KB-JWT `aud` identifies the verifier, which is strictly decoupled from the issuer-signed JWT's `aud`. Whenever key binding is enabled or validated, you **must** configure `ExpectedKeyBindingAudience = "https://verifier.example"` and `ExpectedNonce` (there is no fallback to `ExpectedAudience` / `ExpectedAudiences` in `v3.0.0`). The fluent builder exposes `WithExpectedKeyBindingAudience(...)`.
 
 This library implements security best practices:
 
@@ -515,30 +519,31 @@ For vulnerability reporting and security best practices, see:
 
 - **Package consumers**: `HeroSD-JWT` targets `netstandard2.0`, `netstandard2.1`, `net8.0`, `net9.0`, `net10.0`, and `net11.0` (.NET 8 and 9 left Microsoft support on 2026-11-10; their targets are kept). `HeroSD-JWT.AspNetCore` targets `net8.0`, `net9.0`, `net10.0`, and `net11.0`.
 - **Building this repository**: install exactly **.NET SDK 11.0.100** (the .NET 11 GA SDK) as pinned by [global.json](global.json), with SDK roll-forward disabled. Install the .NET 8, 9 and 10 runtimes (and ASP.NET Core runtimes) to run tests for all four target frameworks.
-- **Core package dependencies**: `net9.0`/`net10.0`/`net11.0` depend only on `HeroCrypt` (Apache-2.0). `net8.0` adds `Microsoft.Bcl.Memory` for `Base64Url` APIs. `netstandard2.0`/`netstandard2.1` add official Microsoft BCL polyfills (`Microsoft.Bcl.Memory`, `Microsoft.Bcl.TimeProvider`, `System.Formats.Asn1`, and `System.Text.Json`).
+- **Core package dependencies**: `net9.0`/`net10.0`/`net11.0` depend only on `HeroCrypt` (Apache-2.0). `net8.0` adds `Microsoft.Bcl.Memory` for `Base64Url` APIs. `netstandard2.0`/`netstandard2.1` add official Microsoft BCL polyfills (`Microsoft.Bcl.Memory`, `Microsoft.Bcl.TimeProvider`, `System.Formats.Asn1` [transitively pinned via CPM], and `System.Text.Json`).
 
 ## Native AOT and Trimming Compatibility
 
-Native AOT compatibility depends on the **exact library version, target platform and claim shapes used**. Issuance, nested-claim processing, array-element disclosure, presentation, and verification use explicit `Utf8JsonWriter` serialization for built-in claim shapes (`string`, primitives, `decimal`, `Guid`, `DateTime`, `DateTimeOffset`, `Uri`, `JsonElement`, `JsonNode`, dictionaries, and enumerables). The only remaining `IL2026`/`IL3050` fallback is the `default:` branch in `JwtSigner.WriteValue` for arbitrary caller-supplied POCOs/anonymous objects.
+Both `HeroSD-JWT` (`net8.0`–`net11.0`) and `HeroSD-JWT.AspNetCore` (`net8.0`–`net11.0`) declare `<IsAotCompatible>true</IsAotCompatible>` with **zero `IL2026`/`IL3050` suppressions**.
 
-- Cryptographic primitives (HMAC, RSA, ECDSA, Ed25519, and ML-DSA on `.NET 10+`) delegate to `HeroCrypt`.
-- Basic values and pre-parsed JSON can reduce dependence on reflection at the **caller** boundary. Custom object serialization may require source-generated `JsonSerializerContext` and careful preservation of types.
-- Test the actual package version, issuing and verifying your application's real claim shapes in a separately published Native AOT consumer. Check trim/AOT warnings instead of relying on a blanket compatibility claim.
-
-For example, prepare a `JsonElement` without reflectively serializing an anonymous caller object:
+- Issuance, nested-claim processing, array-element disclosure, presentation, key binding, and verification use explicit `Utf8JsonWriter` and `Utf8JsonReader` paths for built-in claim shapes (`string`, primitives, `decimal`, `Guid`, `DateTime`, `DateTimeOffset`, `Uri`, `JsonElement`, `JsonNode`, dictionaries, and enumerables).
+- For strongly typed custom models, pass source-generated metadata via `SdJwtIssuerBuilder.WithClaim<T>(name, value, JsonTypeInfo<T>)` instead of anonymous objects or arbitrary POCOs (the removed reflection fallback now throws `NotSupportedException`).
+- CI publishes and executes real `PublishAot=true` consumers with `TreatWarningsAsErrors=true` for both `HeroSD-JWT` (all 9 algorithms, `WithClaim<T>`, reusable key handles, Span `kid` resolver) and `HeroSD-JWT.AspNetCore` (`WebApplication.CreateSlimBuilder`, DI, auth scheme options, atomic replay & revocation).
 
 ```csharp
-using System.Text.Json;
+using System.Text.Json.Serialization;
 
-using var document = JsonDocument.Parse("""{"name":"Alice","age":30}""");
-var claims = new Dictionary<string, object>
-{
-    ["sub"] = "user-123",
-    ["profile"] = document.RootElement.Clone()
-};
+var sdJwt = SdJwtIssuerBuilder.Create()
+    .WithClaim("sub", "user-123")
+    .WithClaim("profile", new Profile("Alice", 30), AppJsonContext.Default.Profile)
+    .MakeSelective("profile")
+    .SignWith(signingKeyHandle) // reusable SdJwtSigningKey
+    .Build();
+
+internal sealed record Profile(string Name, int Age);
+
+[JsonSerializable(typeof(Profile))]
+internal sealed partial class AppJsonContext : JsonSerializerContext;
 ```
-
-This prepares the input only; **the subsequent issuance and verification paths still require application-specific AOT validation**.
 
 ## Development
 

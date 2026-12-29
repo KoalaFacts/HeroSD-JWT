@@ -35,6 +35,7 @@ builder.Services.AddAuthentication()
         // Configure verification options
         options.VerificationOptions = new SdJwtVerificationOptions
         {
+            ExpectedKeyType = VerificationKeyType.Symmetric,
             ClockSkew = TimeSpan.FromMinutes(5),
             RequireKeyBinding = false,
             ExpectedIssuer = builder.Configuration["SdJwt:Issuer"],

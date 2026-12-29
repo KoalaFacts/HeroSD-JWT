@@ -6,17 +6,17 @@ These sections follow the current workflow files. Maintainer release instruction
 
 ### 1. CI (`ci.yml`)
 
-Runs on pushes/PRs/merge groups. Tests Windows/Linux/macOS × .NET 8/9/10/11; Code Quality validates Release build, formatting and package hash regression; Dependency Review inspects dependency changes. Four local NuGet consumer smoke jobs install the **packed core package**, not a project reference, on .NET 8/9/10/11. These tests do not verify NuGet.org availability.
+Runs on pushes/PRs/merge groups. Tests Windows/Linux/macOS × .NET 8/9/10/11; Code Quality validates Release build, formatting and 4-asset package hash regression; Dependency Review inspects dependency changes. Four local NuGet consumer smoke jobs verify both packed packages (`HeroSD-JWT` 6 TFMs and `HeroSD-JWT.AspNetCore` 4 TFMs) on .NET 8/9/10/11, and `native-aot-smoke` publishes and runs `PublishAot=true` consumers for both packages with `TreatWarningsAsErrors=true`.
 
 ### 2. Create Release (`create-release.yml`)
 
-**Manual dispatch from current `main`**, with an explicit version such as `2.0.0`. Verifies main SHA and that the tag does not exist; restores/builds/tests, packs/smoke-tests the core .nupkg/.snupkg, records source SHA and both SHA-256 digests in the exact-run identity artifact, generates SBOMs and creates a GitHub Release/tag. It does **not** auto-commit the changelog. Pushing a tag alone is not a release trigger. Dotted prerelease suffixes are not accepted by the current regex.
+**Manual dispatch from current `main`**, with an explicit version such as `3.0.0`. Verifies main SHA and that the tag does not exist; restores/builds/tests, packs/smoke-tests both `HeroSD-JWT` and `HeroSD-JWT.AspNetCore` `.nupkg`/`.snupkg`, runs the Native AOT consumer smoke gate, records source SHA and all 4 SHA-256 digests in the exact-run identity artifact, generates 20 SBOMs (Core: 6 TFMs × 2 SPDX; AspNetCore: 4 TFMs × 2 SPDX), and creates a GitHub Release/tag. It does **not** auto-commit the changelog. Dotted prerelease suffixes are not accepted by the current regex.
 
 ### 3. Publish to NuGet (`publish-nuget.yml`)
 
-After successful Create Release on main, automatic `workflow_run` publication reads identity from the **exact triggering run**, validates release tag/source SHA and downloaded package SHA-256 digests, then attests and publishes through `production` using NuGet Trusted Publishing/OIDC. Only the core package is published.
+After successful Create Release on main, automatic `workflow_run` publication reads identity from the **exact triggering run**, validates release tag/source SHA and all 4 downloaded package SHA-256 digests, then attests and publishes both `HeroSD-JWT` and `HeroSD-JWT.AspNetCore` through `production` using NuGet Trusted Publishing/OIDC.
 
-The **manual dispatch** emergency path requires an explicit version and does **not** use triggering-run identity/tag/hash verification; verify that evidence independently before using it.
+The **manual dispatch** emergency path supports `release_run_id` for integrity-verified retry; without `release_run_id`, it does **not** use triggering-run identity/tag/hash verification.
 
 ---
 
@@ -27,8 +27,8 @@ The **manual dispatch** emergency path requires an explicit version and does **n
 **Purpose**: Automated security scanning and vulnerability detection
 
 **Jobs**:
-- `nuget-audit`: Scans NuGet packages for known vulnerabilities (`dotnet list package --vulnerable --include-transitive --framework ...`)
-- `microsoft-security-devops`: Runs Microsoft Security DevOps (BinSkim and CredScan) on Windows
+- `nuget-audit`: Scans NuGet packages for known vulnerabilities across `netstandard2.0`, `netstandard2.1`, and `.NET 8.0–11.0` (`dotnet list package --vulnerable --include-transitive --framework ...`)
+- `microsoft-security-devops`: Runs Microsoft Security DevOps (BinSkim and CredScan) on both shipped packages (`HeroSD-JWT` and `HeroSD-JWT.AspNetCore`) on Windows
 - `security-summary`: Aggregates security scan results
 
 **Key Features**:

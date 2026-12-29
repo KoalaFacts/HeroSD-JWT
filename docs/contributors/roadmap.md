@@ -1,5 +1,7 @@
 # Future Improvements for HeroSD-JWT
 
+> **Historical Archive (pre-v2.0 snapshot):** This document captures architectural notes from the initial key-rotation milestone (`spec 004-jwt-key-rotation`). Most items listed below (such as `ISdJwtIssuer`, DI integration, and multi-targeting) have already been completed. See [README](../../README.md) and [CHANGELOG](../../CHANGELOG.md) for the current state of v3.0.0.
+
 This document tracks architectural improvements identified during the JWT Key Rotation feature implementation (spec 004-jwt-key-rotation).
 
 ## 1. Complete Dependency Injection (DI) Refactoring

@@ -45,7 +45,7 @@ jobs:
         id: config
         uses: ./.github/actions/extract-build-config
 
-  # NuGet package vulnerability scanning
+  # NuGet package vulnerability scanning (all 6 core TFMs + solution TFMs)
   nuget-audit:
     name: NuGet Audit (${{ matrix.framework }})
     needs: setup
@@ -53,7 +53,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        framework: ${{ fromJSON(needs.setup.outputs.frameworks) }}
+        framework: [netstandard2.0, netstandard2.1, net8.0, net9.0, net10.0, net11.0]
 
     steps:
       - name: Checkout code
@@ -67,7 +67,11 @@ jobs:
       - name: Restore and audit dependencies
         run: |
           dotnet restore
-          dotnet list package --vulnerable --include-transitive --framework ${{ matrix.framework }} 2>&1 | tee audit-${{ matrix.framework }}.log
+          if [[ "${{ matrix.framework }}" == netstandard* ]]; then
+            dotnet list src/HeroSdJwt/HeroSdJwt.csproj package --vulnerable --include-transitive --framework ${{ matrix.framework }} 2>&1 | tee audit-${{ matrix.framework }}.log
+          else
+            dotnet list package --vulnerable --include-transitive --framework ${{ matrix.framework }} 2>&1 | tee audit-${{ matrix.framework }}.log
+          fi
 
           if grep -q "has the following vulnerable packages" audit-${{ matrix.framework }}.log; then
             echo "::error::Vulnerable packages detected!"
@@ -113,14 +117,15 @@ jobs:
       - name: Restore dependencies (all frameworks, locked mode)
         run: dotnet restore
 
-      - name: Build main project only
-        run: dotnet build src/HeroSdJwt/HeroSdJwt.csproj --configuration Release --no-restore --framework ${{ matrix.framework }}
+      - name: Build shipped packages
+        run: |
+          dotnet build src/HeroSdJwt/HeroSdJwt.csproj --configuration Release --no-restore --framework ${{ matrix.framework }}
+          dotnet build src/HeroSdJwt.AspNetCore/HeroSdJwt.AspNetCore.csproj --configuration Release --no-restore --framework ${{ matrix.framework }}
 
       - name: Run Microsoft Security DevOps
         uses: microsoft/security-devops-action@cf28f87c67770dbaa208cce3665fafc849f77507 # v1.12.1
         id: msdo
         with:
-          # Available tools: antimalware, binskim, credscan, eslint, templateanalyzer, terrascan, trivy
           tools: 'binskim,credscan'
 
       - name: Upload SARIF to GitHub Security
@@ -165,13 +170,12 @@ jobs:
 
           echo "### Scan Details" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- **NuGet Audit**: Scans for vulnerable NuGet packages across .NET 8.0, 9.0, 10.0, and 11.0" >> $GITHUB_STEP_SUMMARY
-          echo "- **Microsoft Security DevOps**: Runs BinSkim (binary analysis) and CredScan (credential scanning)" >> $GITHUB_STEP_SUMMARY
+          echo "- **NuGet Audit**: Scans for vulnerable NuGet packages across .NET Standard 2.0, 2.1, and .NET 8.0–11.0" >> $GITHUB_STEP_SUMMARY
+          echo "- **Microsoft Security DevOps**: Runs BinSkim (binary analysis) and CredScan (credential scanning) on both shipped packages" >> $GITHUB_STEP_SUMMARY
           echo "- **CodeQL**: Automated code scanning via GitHub default setup" >> $GITHUB_STEP_SUMMARY
           echo "- **Secret Scanning**: Automated credential leak detection via GitHub" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
 
-          # Overall status
           if [ "${{ needs.nuget-audit.result }}" == "success" ] && [ "${{ needs.microsoft-security-devops.result }}" == "success" ]; then
             echo "✅ **All security checks passed!**" >> $GITHUB_STEP_SUMMARY
           else

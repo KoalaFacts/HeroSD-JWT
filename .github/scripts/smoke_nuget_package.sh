@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
-# Consumer verification against a local nupkg, never a ProjectReference.
+# Consumer verification against local nupkgs, never a ProjectReference.
 set -euo pipefail
 version="${1:?Provide a version}"
 framework="${2:?Provide a target framework}"
 case "$framework" in net8.0|net9.0|net10.0|net11.0) ;; *) exit 2;; esac
 package_dir="$(pwd)/src/HeroSdJwt/bin/Release"
+aspnetcore_package_dir="$(pwd)/src/HeroSdJwt.AspNetCore/bin/Release"
 package="$package_dir/HeroSD-JWT.$version.nupkg"
+aspnetcore_package="$aspnetcore_package_dir/HeroSD-JWT.AspNetCore.$version.nupkg"
 test -f "$package" || { echo "Missing: $package" >&2; exit 1; }
-python3 - "$package" <<'PY'
+test -f "$aspnetcore_package" || { echo "Missing: $aspnetcore_package" >&2; exit 1; }
+python3 - "$package" "$aspnetcore_package" "$version" <<'PY'
 import sys, xml.etree.ElementTree as ET, zipfile
 
-pkg = sys.argv[1]
+pkg, aspnet_pkg, version = sys.argv[1], sys.argv[2], sys.argv[3]
 expected_libs = {
     "lib/netstandard2.0/HeroSdJwt.dll",
     "lib/netstandard2.1/HeroSdJwt.dll",
@@ -44,7 +47,37 @@ for group in root.findall(".//n:dependencies/n:group", ns):
 for tfm, deps in expected_deps.items():
     if actual_deps.get(tfm) != deps:
         raise SystemExit(f"Unexpected deps for {tfm}: expected {sorted(deps)}, got {sorted(actual_deps.get(tfm, set()))}")
-print("Verified 6 TFMs and nuspec dependency groups in nupkg.")
+print("Verified 6 TFMs and nuspec dependency groups in HeroSD-JWT nupkg.")
+
+expected_aspnet_libs = {
+    "lib/net8.0/HeroSdJwt.AspNetCore.dll",
+    "lib/net9.0/HeroSdJwt.AspNetCore.dll",
+    "lib/net10.0/HeroSdJwt.AspNetCore.dll",
+    "lib/net11.0/HeroSdJwt.AspNetCore.dll",
+}
+with zipfile.ZipFile(aspnet_pkg) as zf:
+    names = set(zf.namelist())
+    missing = sorted(expected_aspnet_libs - names)
+    if missing:
+        raise SystemExit(f"Missing target assemblies in HeroSD-JWT.AspNetCore nupkg: {missing}")
+    aspnet_nuspec_raw = zf.read("HeroSD-JWT.AspNetCore.nuspec")
+
+aspnet_root = ET.fromstring(aspnet_nuspec_raw)
+actual_aspnet_deps = {}
+for group in aspnet_root.findall(".//n:dependencies/n:group", ns):
+    tfm = group.attrib["targetFramework"]
+    actual_aspnet_deps[tfm] = {d.attrib["id"]: d.attrib["version"] for d in group.findall("n:dependency", ns)}
+expected_aspnet_dep_ids = {
+    "net8.0": {"HeroSD-JWT", "HeroCrypt", "Microsoft.Bcl.Memory"},
+    "net9.0": {"HeroSD-JWT", "HeroCrypt"},
+    "net10.0": {"HeroSD-JWT", "HeroCrypt"},
+    "net11.0": {"HeroSD-JWT", "HeroCrypt"},
+}
+for tfm, expected_ids in expected_aspnet_dep_ids.items():
+    deps = actual_aspnet_deps.get(tfm, {})
+    if set(deps.keys()) != expected_ids or deps.get("HeroSD-JWT") != version:
+        raise SystemExit(f"Unexpected dependencies in AspNetCore nupkg for {tfm}: expected {sorted(expected_ids)} (HeroSD-JWT={version}), got {deps}")
+print("Verified 4 TFMs and lockstep HeroSD-JWT dependency in HeroSD-JWT.AspNetCore nupkg.")
 PY
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -54,7 +87,8 @@ dotnet add "$tmp/consumer/consumer.csproj" package HeroSD-JWT --version "$versio
 cat > "$tmp/NuGet.Config" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <configuration><packageSources><clear />
-<add key="packed-artifact" value="$package_dir" />
+<add key="packed-core" value="$package_dir" />
+<add key="packed-aspnetcore" value="$aspnetcore_package_dir" />
 <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
 </packageSources></configuration>
 EOF
@@ -87,7 +121,29 @@ if (!valid.IsValid ||
     throw new InvalidOperationException("Packaged issue/present/verify roundtrip failed");
 if (verifier.TryVerifyPresentation(encoded, KeyGenerator.Instance.GenerateHmacKey()).IsValid)
     throw new InvalidOperationException("Packaged verifier accepted a wrong key");
-Console.WriteLine("Packed package: valid disclosure and wrong-key rejection confirmed.");
+Console.WriteLine("Packed HeroSD-JWT package: valid disclosure and wrong-key rejection confirmed.");
 EOF
 dotnet restore "$tmp/consumer/consumer.csproj" --configfile "$tmp/NuGet.Config"
 dotnet run --project "$tmp/consumer/consumer.csproj" --configuration Release --no-restore
+
+dotnet new web --framework "$framework" --output "$tmp/aspnet-consumer" --no-restore
+dotnet add "$tmp/aspnet-consumer/aspnet-consumer.csproj" package HeroSD-JWT.AspNetCore --version "$version" --no-restore
+cat > "$tmp/aspnet-consumer/Program.cs" <<'EOF'
+using HeroSdJwt.Primitives;
+using HeroSdJwt.Verification;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddSdJwtServices();
+builder.Services.AddAuthentication().AddSdJwt(options =>
+{
+    options.FallbackKey = new byte[32];
+    options.VerificationOptions = new SdJwtVerificationOptions
+    {
+        ExpectedKeyType = VerificationKeyType.Symmetric
+    };
+});
+using var app = builder.Build();
+Console.WriteLine("Packed HeroSD-JWT.AspNetCore consumer built cleanly.");
+EOF
+dotnet restore "$tmp/aspnet-consumer/aspnet-consumer.csproj" --configfile "$tmp/NuGet.Config"
+dotnet build "$tmp/aspnet-consumer/aspnet-consumer.csproj" --configuration Release --no-restore

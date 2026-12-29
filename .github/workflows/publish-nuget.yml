@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Package version (e.g., 1.0.0)'
+        description: 'Package version (e.g., 3.0.0)'
         required: false
         type: string
       release_run_id:
@@ -45,6 +45,8 @@ jobs:
       source_sha: ${{ steps.version.outputs.SOURCE_SHA }}
       nupkg_sha256: ${{ steps.version.outputs.NUPKG_SHA256 }}
       snupkg_sha256: ${{ steps.version.outputs.SNUPKG_SHA256 }}
+      aspnetcore_nupkg_sha256: ${{ steps.version.outputs.ASPNETCORE_NUPKG_SHA256 }}
+      aspnetcore_snupkg_sha256: ${{ steps.version.outputs.ASPNETCORE_SNUPKG_SHA256 }}
     steps:
       - name: Download identity from the successful triggering workflow
         if: ${{ github.event_name == 'workflow_run' || inputs.release_run_id != '' }}
@@ -68,12 +70,17 @@ jobs:
           SOURCE_SHA=""
           NUPKG_SHA256=""
           SNUPKG_SHA256=""
+          ASPNETCORE_NUPKG_SHA256=""
+          ASPNETCORE_SNUPKG_SHA256=""
           if [[ "$GITHUB_EVENT_NAME" == "workflow_run" || -n "$MANUAL_RUN_ID" ]]; then
             VERSION="$(cat release-identity/release-version.txt)"
             SOURCE_SHA="$(cat release-identity/release-source-sha.txt)"
             NUPKG_SHA256="$(cat release-identity/release-nupkg-sha256.txt)"
             SNUPKG_SHA256="$(cat release-identity/release-snupkg-sha256.txt)"
-            if [[ ! "$NUPKG_SHA256" =~ ^[0-9a-f]{64}$ || ! "$SNUPKG_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            ASPNETCORE_NUPKG_SHA256="$(cat release-identity/release-aspnetcore-nupkg-sha256.txt)"
+            ASPNETCORE_SNUPKG_SHA256="$(cat release-identity/release-aspnetcore-snupkg-sha256.txt)"
+            if [[ ! "$NUPKG_SHA256" =~ ^[0-9a-f]{64}$ || ! "$SNUPKG_SHA256" =~ ^[0-9a-f]{64}$ ||
+                  ! "$ASPNETCORE_NUPKG_SHA256" =~ ^[0-9a-f]{64}$ || ! "$ASPNETCORE_SNUPKG_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
               echo "Release identity artifact has invalid package SHA-256 digests"; exit 1
             fi
             if [[ ! "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
@@ -106,6 +113,8 @@ jobs:
           echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
           echo "NUPKG_SHA256=$NUPKG_SHA256" >> "$GITHUB_OUTPUT"
           echo "SNUPKG_SHA256=$SNUPKG_SHA256" >> "$GITHUB_OUTPUT"
+          echo "ASPNETCORE_NUPKG_SHA256=$ASPNETCORE_NUPKG_SHA256" >> "$GITHUB_OUTPUT"
+          echo "ASPNETCORE_SNUPKG_SHA256=$ASPNETCORE_SNUPKG_SHA256" >> "$GITHUB_OUTPUT"
           echo "Pinned $TAG to triggering Create Release run"
 
 
@@ -132,7 +141,7 @@ jobs:
 
       - name: Record version in summary
         run: |
-          echo "## Publishing NuGet package" >> $GITHUB_STEP_SUMMARY
+          echo "## Publishing NuGet packages" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "- Detected version: ${{ needs.get-version.outputs.version }}" >> $GITHUB_STEP_SUMMARY
           echo "- Tag: ${{ needs.get-version.outputs.tag }}" >> $GITHUB_STEP_SUMMARY
@@ -168,24 +177,21 @@ jobs:
 
           echo "Downloading packages from release $TAG..."
 
-          # Verify release exists
           if ! gh release view "$TAG" > /dev/null 2>&1; then
             echo "Error: Release $TAG not found"
             echo "Please create the release first using the create-release workflow"
             exit 1
           fi
 
-          # Create packages directory
           mkdir -p ./packages
 
-          # Download NuGet packages from the release
-          gh release download "$TAG" \
-            --pattern "HeroSD-JWT.${VERSION}.nupkg" \
-            --dir ./packages
-
-          gh release download "$TAG" \
-            --pattern "HeroSD-JWT.${VERSION}.snupkg" \
-            --dir ./packages
+          for pattern in \
+            "HeroSD-JWT.${VERSION}.nupkg" \
+            "HeroSD-JWT.${VERSION}.snupkg" \
+            "HeroSD-JWT.AspNetCore.${VERSION}.nupkg" \
+            "HeroSD-JWT.AspNetCore.${VERSION}.snupkg"; do
+            gh release download "$TAG" --pattern "$pattern" --dir ./packages
+          done
 
           echo "Downloaded packages:"
           ls -lh ./packages/
@@ -196,16 +202,16 @@ jobs:
         run: |
           VERSION="${{ needs.get-version.outputs.version }}"
 
-          # Verify both packages exist
-          if [ ! -f "./packages/HeroSD-JWT.${VERSION}.nupkg" ]; then
-            echo "Error: Main package not found: HeroSD-JWT.${VERSION}.nupkg"
-            exit 1
-          fi
-
-          if [ ! -f "./packages/HeroSD-JWT.${VERSION}.snupkg" ]; then
-            echo "Error: Symbol package not found: HeroSD-JWT.${VERSION}.snupkg"
-            exit 1
-          fi
+          for pkg in \
+            "./packages/HeroSD-JWT.${VERSION}.nupkg" \
+            "./packages/HeroSD-JWT.${VERSION}.snupkg" \
+            "./packages/HeroSD-JWT.AspNetCore.${VERSION}.nupkg" \
+            "./packages/HeroSD-JWT.AspNetCore.${VERSION}.snupkg"; do
+            if [ ! -f "$pkg" ]; then
+              echo "Error: Package not found: $pkg"
+              exit 1
+            fi
+          done
 
           echo "Package contents:"
           for pkg in ./packages/*.nupkg; do
@@ -222,8 +228,16 @@ jobs:
           RELEASE_VERSION: ${{ needs.get-version.outputs.version }}
           NUPKG_SHA256: ${{ needs.get-version.outputs.nupkg_sha256 }}
           SNUPKG_SHA256: ${{ needs.get-version.outputs.snupkg_sha256 }}
+          ASPNETCORE_NUPKG_SHA256: ${{ needs.get-version.outputs.aspnetcore_nupkg_sha256 }}
+          ASPNETCORE_SNUPKG_SHA256: ${{ needs.get-version.outputs.aspnetcore_snupkg_sha256 }}
         run: |
-          bash .github/scripts/verify_release_asset_hashes.sh "$RELEASE_VERSION" ./packages "$NUPKG_SHA256" "$SNUPKG_SHA256"
+          bash .github/scripts/verify_release_asset_hashes.sh \
+            "$RELEASE_VERSION" \
+            ./packages \
+            "$NUPKG_SHA256" \
+            "$SNUPKG_SHA256" \
+            "$ASPNETCORE_NUPKG_SHA256" \
+            "$ASPNETCORE_SNUPKG_SHA256"
 
       - name: Generate package provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -235,8 +249,6 @@ jobs:
         id: nuget-login
         with:
           user: ${{ secrets.NUGET_USERNAME }}
-          # Uses GitHub Actions OIDC token to get a temporary (1-hour) NuGet API key
-          # No long-lived API keys needed!
 
       - name: Publish to NuGet.org using Trusted Publishing
         run: |
@@ -263,18 +275,19 @@ jobs:
       - name: Create release summary
         if: success()
         run: |
-          echo "## NuGet Package Published" >> $GITHUB_STEP_SUMMARY
+          echo "## NuGet Packages Published" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "- **Version**: ${{ needs.get-version.outputs.version }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Package**: https://www.nuget.org/packages/HeroSD-JWT/${{ needs.get-version.outputs.version }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Core Package**: https://www.nuget.org/packages/HeroSD-JWT/${{ needs.get-version.outputs.version }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **ASP.NET Core Package**: https://www.nuget.org/packages/HeroSD-JWT.AspNetCore/${{ needs.get-version.outputs.version }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Published**: $(date -u '+%Y-%m-%d %H:%M:%S UTC')" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### Installation" >> $GITHUB_STEP_SUMMARY
           echo '```bash' >> $GITHUB_STEP_SUMMARY
           echo "dotnet add package HeroSD-JWT --version ${{ needs.get-version.outputs.version }}" >> $GITHUB_STEP_SUMMARY
+          echo "dotnet add package HeroSD-JWT.AspNetCore --version ${{ needs.get-version.outputs.version }}" >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### Next Steps" >> $GITHUB_STEP_SUMMARY
-          echo "- Package will be available on NuGet.org within 5-10 minutes" >> $GITHUB_STEP_SUMMARY
-          echo "- Verify at: https://www.nuget.org/packages/HeroSD-JWT" >> $GITHUB_STEP_SUMMARY
+          echo "- Packages will be available on NuGet.org within 5-10 minutes" >> $GITHUB_STEP_SUMMARY
 run-name: ${{ github.event_name == 'workflow_dispatch' && format('Publish NuGet v{0}', inputs.version || 'unspecified') || 'Publish NuGet' }}

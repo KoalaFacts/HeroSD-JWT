@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version number (e.g., 1.0.4)'
+        description: 'Version number (e.g., 3.0.0)'
         required: true
         type: string
 
@@ -77,28 +77,42 @@ jobs:
         run: |
           dotnet pack src/HeroSdJwt/HeroSdJwt.csproj \
             --configuration Release \
+            --no-restore \
+            -p:PackageVersion="$RELEASE_VERSION" \
+            -p:Version="$RELEASE_VERSION"
+          dotnet pack src/HeroSdJwt.AspNetCore/HeroSdJwt.AspNetCore.csproj \
+            --configuration Release \
+            --no-restore \
             -p:PackageVersion="$RELEASE_VERSION" \
             -p:Version="$RELEASE_VERSION"
 
       - name: Verify packages were created
         run: |
-          if [ ! -f "src/HeroSdJwt/bin/Release/HeroSD-JWT.$RELEASE_VERSION.nupkg" ]; then
-            echo "Error: Main package not found"
-            exit 1
-          fi
-          if [ ! -f "src/HeroSdJwt/bin/Release/HeroSD-JWT.$RELEASE_VERSION.snupkg" ]; then
-            echo "Error: Symbol package not found"
-            exit 1
-          fi
+          for pkg in \
+            "src/HeroSdJwt/bin/Release/HeroSD-JWT.$RELEASE_VERSION.nupkg" \
+            "src/HeroSdJwt/bin/Release/HeroSD-JWT.$RELEASE_VERSION.snupkg" \
+            "src/HeroSdJwt.AspNetCore/bin/Release/HeroSD-JWT.AspNetCore.$RELEASE_VERSION.nupkg" \
+            "src/HeroSdJwt.AspNetCore/bin/Release/HeroSD-JWT.AspNetCore.$RELEASE_VERSION.snupkg"; do
+            if [ ! -f "$pkg" ]; then
+              echo "Error: Package not found: $pkg"
+              exit 1
+            fi
+          done
           echo "Packages verified:"
-          ls -lh src/HeroSdJwt/bin/Release/HeroSD-JWT.$RELEASE_VERSION.*
+          ls -lh \
+            src/HeroSdJwt/bin/Release/HeroSD-JWT.$RELEASE_VERSION.* \
+            src/HeroSdJwt.AspNetCore/bin/Release/HeroSD-JWT.AspNetCore.$RELEASE_VERSION.*
 
-      - name: Smoke-test installed package on each target framework
+      - name: Smoke-test installed packages on each target framework
         shell: bash
         run: |
           for framework in net8.0 net9.0 net10.0 net11.0; do
             bash .github/scripts/smoke_nuget_package.sh "$RELEASE_VERSION" "$framework"
           done
+
+      - name: Smoke-test Native AOT consumers (net11.0)
+        shell: bash
+        run: bash .github/scripts/smoke_native_aot.sh "$RELEASE_VERSION"
 
       - name: Record exact release identity and packed artifact digests
         shell: bash
@@ -106,9 +120,12 @@ jobs:
           set -euo pipefail
           printf '%s\n' "$RELEASE_VERSION" > release-version.txt
           printf '%s\n' "$GITHUB_SHA" > release-source-sha.txt
-          PACKAGE_DIR="src/HeroSdJwt/bin/Release"
-          sha256sum "$PACKAGE_DIR/HeroSD-JWT.$RELEASE_VERSION.nupkg" | cut -d' ' -f1 > release-nupkg-sha256.txt
-          sha256sum "$PACKAGE_DIR/HeroSD-JWT.$RELEASE_VERSION.snupkg" | cut -d' ' -f1 > release-snupkg-sha256.txt
+          CORE_DIR="src/HeroSdJwt/bin/Release"
+          ASP_DIR="src/HeroSdJwt.AspNetCore/bin/Release"
+          sha256sum "$CORE_DIR/HeroSD-JWT.$RELEASE_VERSION.nupkg" | cut -d' ' -f1 > release-nupkg-sha256.txt
+          sha256sum "$CORE_DIR/HeroSD-JWT.$RELEASE_VERSION.snupkg" | cut -d' ' -f1 > release-snupkg-sha256.txt
+          sha256sum "$ASP_DIR/HeroSD-JWT.AspNetCore.$RELEASE_VERSION.nupkg" | cut -d' ' -f1 > release-aspnetcore-nupkg-sha256.txt
+          sha256sum "$ASP_DIR/HeroSD-JWT.AspNetCore.$RELEASE_VERSION.snupkg" | cut -d' ' -f1 > release-aspnetcore-snupkg-sha256.txt
 
       - name: Upload release identity for downstream NuGet publishing
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -119,6 +136,8 @@ jobs:
             release-source-sha.txt
             release-nupkg-sha256.txt
             release-snupkg-sha256.txt
+            release-aspnetcore-nupkg-sha256.txt
+            release-aspnetcore-snupkg-sha256.txt
           retention-days: 30
 
       - name: Install Microsoft SBOM tool
@@ -128,37 +147,61 @@ jobs:
         run: |
           mkdir -p release-sboms
 
-          # Generate SBOMs for each framework and SPDX version
-          for framework in net8.0 net9.0 net10.0 net11.0; do
+          # Core package: 6 TFMs x 2 SPDX versions = 12 SBOMs
+          for framework in netstandard2.0 netstandard2.1 net8.0 net9.0 net10.0 net11.0; do
             for spdx_version in 2.2 3.0; do
-              echo "Generating SBOM for $framework, SPDX $spdx_version..."
-
-              mkdir -p sbom-output-$framework-$spdx_version
+              echo "Generating SBOM for HeroSD-JWT ($framework, SPDX $spdx_version)..."
+              mkdir -p "sbom-output-core-$framework-$spdx_version"
 
               sbom-tool generate \
-                -b src/HeroSdJwt/bin/Release/$framework \
+                -b "src/HeroSdJwt/bin/Release/$framework" \
                 -bc src/HeroSdJwt \
                 -pn HeroSD-JWT \
-                -pv $RELEASE_VERSION \
+                -pv "$RELEASE_VERSION" \
                 -ps KoalaFacts \
                 -nsb https://github.com/KoalaFacts/HeroSD-JWT \
-                -mi SPDX:$spdx_version \
-                -m sbom-output-$framework-$spdx_version \
+                -mi "SPDX:$spdx_version" \
+                -m "sbom-output-core-$framework-$spdx_version" \
                 -V Verbose
 
-              # Find and copy SBOM file
-              SBOM_FILE=$(find sbom-output-$framework-$spdx_version -type f -name "*.spdx.json" | head -n 1)
+              SBOM_FILE=$(find "sbom-output-core-$framework-$spdx_version" -type f -name "*.spdx.json" | head -n 1)
               if [ -n "$SBOM_FILE" ]; then
-                cp "$SBOM_FILE" release-sboms/HeroSD-JWT.$RELEASE_VERSION.$framework.spdx-$spdx_version.json
-                echo "Created: HeroSD-JWT.$RELEASE_VERSION.$framework.spdx-$spdx_version.json"
+                cp "$SBOM_FILE" "release-sboms/HeroSD-JWT.$RELEASE_VERSION.$framework.spdx-$spdx_version.json"
               else
-                echo "Error: No SBOM file found for $framework SPDX $spdx_version"
+                echo "Error: No SBOM file found for HeroSD-JWT $framework SPDX $spdx_version"
                 exit 1
               fi
             done
           done
 
-          echo "All SBOMs generated:"
+          # AspNetCore package: 4 TFMs x 2 SPDX versions = 8 SBOMs
+          for framework in net8.0 net9.0 net10.0 net11.0; do
+            for spdx_version in 2.2 3.0; do
+              echo "Generating SBOM for HeroSD-JWT.AspNetCore ($framework, SPDX $spdx_version)..."
+              mkdir -p "sbom-output-aspnetcore-$framework-$spdx_version"
+
+              sbom-tool generate \
+                -b "src/HeroSdJwt.AspNetCore/bin/Release/$framework" \
+                -bc src/HeroSdJwt.AspNetCore \
+                -pn HeroSD-JWT.AspNetCore \
+                -pv "$RELEASE_VERSION" \
+                -ps KoalaFacts \
+                -nsb https://github.com/KoalaFacts/HeroSD-JWT \
+                -mi "SPDX:$spdx_version" \
+                -m "sbom-output-aspnetcore-$framework-$spdx_version" \
+                -V Verbose
+
+              SBOM_FILE=$(find "sbom-output-aspnetcore-$framework-$spdx_version" -type f -name "*.spdx.json" | head -n 1)
+              if [ -n "$SBOM_FILE" ]; then
+                cp "$SBOM_FILE" "release-sboms/HeroSD-JWT.AspNetCore.$RELEASE_VERSION.$framework.spdx-$spdx_version.json"
+              else
+                echo "Error: No SBOM file found for HeroSD-JWT.AspNetCore $framework SPDX $spdx_version"
+                exit 1
+              fi
+            done
+          done
+
+          echo "All 20 SBOMs generated:"
           ls -lh release-sboms/
 
       - name: Create release description footer and migration warning
@@ -166,7 +209,6 @@ jobs:
         run: |
           VERSION="$RELEASE_VERSION"
 
-          # Create footer with installation and package info
           cat > release-footer.md <<'EOF'
 
           ---
@@ -174,25 +216,25 @@ jobs:
           ### Installation
           ```bash
           dotnet add package HeroSD-JWT --version __VERSION__
+          dotnet add package HeroSD-JWT.AspNetCore --version __VERSION__
           ```
 
           ### Package Details
-          - **NuGet**: [HeroSD-JWT v__VERSION__](https://www.nuget.org/packages/HeroSD-JWT/__VERSION__)
-          - **Frameworks**: net8.0, net9.0, net10.0, net11.0
-          - **Dependencies**: Microsoft.Bcl.Memory (net8.0 only)
+          - **HeroSD-JWT**: [NuGet](https://www.nuget.org/packages/HeroSD-JWT/__VERSION__) (`netstandard2.0`, `netstandard2.1`, `net8.0`, `net9.0`, `net10.0`, `net11.0`)
+          - **HeroSD-JWT.AspNetCore**: [NuGet](https://www.nuget.org/packages/HeroSD-JWT.AspNetCore/__VERSION__) (`net8.0`, `net9.0`, `net10.0`, `net11.0`)
+          - **Dependencies (Core)**: `HeroCrypt` (Apache-2.0) on all TFMs; `Microsoft.Bcl.Memory` on `net8.0`; `Microsoft.Bcl.Memory`, `Microsoft.Bcl.TimeProvider`, `System.Formats.Asn1`, and `System.Text.Json` on `netstandard2.0`/`netstandard2.1` (with `System.Formats.Asn1` transitively pinned via CPM).
+          - **Native AOT**: Both packages declare `<IsAotCompatible>true</IsAotCompatible>` and pass zero-warning Native AOT consumer smoke verification on `net11.0`.
 
           ### SBOMs (Software Bill of Materials)
-          Per-framework SBOMs included in this release:
-          - SPDX 2.2 format (net8.0, net9.0, net10.0, net11.0)
-          - SPDX 3.0 format (net8.0, net9.0, net10.0, net11.0)
+          20 per-framework SPDX SBOMs included in this release:
+          - `HeroSD-JWT`: 6 TFMs (`netstandard2.0`, `netstandard2.1`, `net8.0`–`net11.0`) × SPDX 2.2 & 3.0 (12 files)
+          - `HeroSD-JWT.AspNetCore`: 4 TFMs (`net8.0`–`net11.0`) × SPDX 2.2 & 3.0 (8 files)
 
           ### Documentation
           - [README](https://github.com/KoalaFacts/HeroSD-JWT/blob/main/README.md)
           - [Full Changelog](https://github.com/KoalaFacts/HeroSD-JWT/blob/main/CHANGELOG.md)
           EOF
           sed -i "s/__VERSION__/$VERSION/g" release-footer.md
-          # 2.x strengthens verification defaults. Put the migration warning
-          # directly in the published notes so HMAC consumers see it.
           if [[ "$VERSION" == 2.* ]]; then
             cat > release-migration.md <<'EOF'
 
@@ -207,6 +249,22 @@ jobs:
           [1.1.7 → 2.0 upgrade guide](https://github.com/KoalaFacts/HeroSD-JWT/blob/v__VERSION__/docs/users/upgrading-to-2.0.md)
           EOF
             sed -i "s/__VERSION__/$VERSION/g" release-migration.md
+          elif [[ "$VERSION" == 3.* ]]; then
+            cat > release-migration.md <<'EOF'
+
+          ### Breaking upgrade changes in 3.0
+
+          v3.0.0 is a Security-First, 100% Native AOT, near-zero-allocation release shipping
+          both `HeroSD-JWT` and `HeroSD-JWT.AspNetCore` in lockstep. Key breaking changes:
+          `VerificationKeyType.Either` removed, strict RFC 7800 `cnf.jwk` JSON object only,
+          decoupled `ExpectedKeyBindingAudience`, canonical unpadded Base64Url only,
+          RFC 8032 32-byte Ed25519 seed key pair generation, reflection JSON fallback removed
+          (use `WithClaim<T>(name, value, JsonTypeInfo<T>)`), unified `Constants.ReservedClaims`,
+          sealed hot-path concrete classes, and `ValueTask<VerificationResult>` on async verifier APIs.
+
+          [2.x → 3.0 upgrade guide](https://github.com/KoalaFacts/HeroSD-JWT/blob/v__VERSION__/docs/users/upgrading-to-3.0.md)
+          EOF
+            sed -i "s/__VERSION__/$VERSION/g" release-migration.md
           else
             : > release-migration.md
           fi
@@ -217,13 +275,11 @@ jobs:
           VERSION="$RELEASE_VERSION"
           TAG="v${VERSION}"
 
-          # Generate GitHub release notes body
           gh api repos/${GITHUB_REPOSITORY}/releases/generate-notes \
             -f tag_name="${TAG}" \
             -f target_commitish="${GITHUB_SHA}" \
             --jq .body > auto-notes.md
 
-          # Put breaking migration guidance before the often-long generated PR list.
           cat release-migration.md auto-notes.md release-footer.md > release-notes.md
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -236,8 +292,10 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "Release v$RELEASE_VERSION" \
             --notes-file release-notes.md \
-            src/HeroSdJwt/bin/Release/HeroSD-JWT.$RELEASE_VERSION.nupkg \
-            src/HeroSdJwt/bin/Release/HeroSD-JWT.$RELEASE_VERSION.snupkg \
+            "src/HeroSdJwt/bin/Release/HeroSD-JWT.$RELEASE_VERSION.nupkg" \
+            "src/HeroSdJwt/bin/Release/HeroSD-JWT.$RELEASE_VERSION.snupkg" \
+            "src/HeroSdJwt.AspNetCore/bin/Release/HeroSD-JWT.AspNetCore.$RELEASE_VERSION.nupkg" \
+            "src/HeroSdJwt.AspNetCore/bin/Release/HeroSD-JWT.AspNetCore.$RELEASE_VERSION.snupkg" \
             release-sboms/*.json
 
           echo "Release created with auto-generated notes and published!"
@@ -262,11 +320,12 @@ jobs:
           echo "**NuGet Packages:**" >> $GITHUB_STEP_SUMMARY
           echo "- HeroSD-JWT.$RELEASE_VERSION.nupkg" >> $GITHUB_STEP_SUMMARY
           echo "- HeroSD-JWT.$RELEASE_VERSION.snupkg (symbols)" >> $GITHUB_STEP_SUMMARY
+          echo "- HeroSD-JWT.AspNetCore.$RELEASE_VERSION.nupkg" >> $GITHUB_STEP_SUMMARY
+          echo "- HeroSD-JWT.AspNetCore.$RELEASE_VERSION.snupkg (symbols)" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "**SBOMs (Software Bill of Materials):**" >> $GITHUB_STEP_SUMMARY
-          echo "- 8 SBOMs total (4 frameworks × 2 SPDX formats)" >> $GITHUB_STEP_SUMMARY
-          echo "- Per-framework dependency tracking" >> $GITHUB_STEP_SUMMARY
+          echo "- 20 SBOMs total (Core: 6 TFMs × 2 SPDX; AspNetCore: 4 TFMs × 2 SPDX)" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### Next Steps" >> $GITHUB_STEP_SUMMARY
-          echo "The publish-nuget workflow will automatically trigger to publish packages to NuGet.org" >> $GITHUB_STEP_SUMMARY
+          echo "The publish-nuget workflow will automatically trigger to publish both packages to NuGet.org" >> $GITHUB_STEP_SUMMARY
 run-name: Create Release v${{ inputs.version }}
