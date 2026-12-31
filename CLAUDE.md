@@ -71,6 +71,7 @@ Everything is built around **constructor-injected interfaces**. Built-in statele
 - **Security-critical comparisons & zeroization**: comparisons use `CryptographicOperations.FixedTimeEquals`; salts/keys use `RandomNumberGenerator`; sensitive `ArrayPool<byte>.Shared` written slices are zeroed with `CryptographicOperations.ZeroMemory` before return; `KeyPair.ZeroPrivateKey()` and `SdJwtIssuerBuilder.ClearSigningKey()` provide explicit clearing. The `"none"` algorithm is rejected (upper and lower case). `ExpectedKeyType` defaults to `Asymmetric` (`Either` was removed in v3.0.0); `ExpectedKeyBindingAudience` is decoupled and required whenever key binding is enabled.
 - **Public APIs require XML doc comments** (`GenerateDocumentationFile=true`); missing docs are build errors in `src/`.
 - **Branch naming**: `feature/…`, `fix/…`, `docs/…`, `refactor/…`, `test/…`. Commits follow Conventional Commits (`feat(scope): …`, `fix(scope): …`).
+- **TypeScript-only shell/CI scripts**: Write repository automation scripts and their tests exclusively in TypeScript (`.ts`) executed via pinned Node.js 24 native type stripping (`node script.ts`, `node --test`) with zero external npm dependencies. Do not keep or add `.py` or `.sh` files anywhere in the repository (and no `.ps1`/`.bat`/`.cmd` under `.github/scripts/`); this is enforced by `.github/scripts/tests/ci_pinning.test.ts`.
 
 ## Tests
 

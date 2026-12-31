@@ -354,10 +354,10 @@ public sealed class SdJwtChaosSecurityTests
         var validJwt = validPresentation.Split('~')[0];
         var validParts = validJwt.Split('.');
 
-        var kbJwtHeader = Base64UrlEncoder.Encode("""{"alg":"ES256","typ":"kb+jwt"}""");
-        var algNoneHeader = Base64UrlEncoder.Encode("""{"alg":"none","typ":"JWT"}""");
-        var algNoNeHeader = Base64UrlEncoder.Encode("""{"alg":"NoNe","typ":"JWT"}""");
-        var algHs256Header = Base64UrlEncoder.Encode("""{"alg":"HS256","typ":"JWT"}""");
+        var kbJwtHeader = Base64UrlEncoder.Encode(/*lang=json,strict*/ """{"alg":"ES256","typ":"kb+jwt"}""");
+        var algNoneHeader = Base64UrlEncoder.Encode(/*lang=json,strict*/ """{"alg":"none","typ":"JWT"}""");
+        var algNoNeHeader = Base64UrlEncoder.Encode(/*lang=json,strict*/ """{"alg":"NoNe","typ":"JWT"}""");
+        var algHs256Header = Base64UrlEncoder.Encode(/*lang=json,strict*/ """{"alg":"HS256","typ":"JWT"}""");
         var hugeSegment = new string('A', Constants.MAX_JWT_SIZE_BYTES + 128);
 
         var chaosGen = Gen.OneOf(

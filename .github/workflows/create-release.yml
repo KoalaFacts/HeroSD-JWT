@@ -49,6 +49,9 @@ jobs:
         with:
           dotnet-version: ${{ steps.config.outputs.versions }}
 
+      - name: Setup Node.js
+        uses: ./.github/actions/setup-node
+
       - name: Restore dependencies
         run: dotnet restore
 
@@ -107,12 +110,12 @@ jobs:
         shell: bash
         run: |
           for framework in net8.0 net9.0 net10.0 net11.0; do
-            bash .github/scripts/smoke_nuget_package.sh "$RELEASE_VERSION" "$framework"
+            node .github/scripts/smoke_nuget_package.ts "$RELEASE_VERSION" "$framework"
           done
 
       - name: Smoke-test Native AOT consumers (net11.0)
         shell: bash
-        run: bash .github/scripts/smoke_native_aot.sh "$RELEASE_VERSION"
+        run: node .github/scripts/smoke_native_aot.ts "$RELEASE_VERSION"
 
       - name: Record exact release identity and packed artifact digests
         shell: bash

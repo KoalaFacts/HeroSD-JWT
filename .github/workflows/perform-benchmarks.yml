@@ -77,8 +77,11 @@ jobs:
       with:
         dotnet-version: ${{ needs.setup.outputs.versions }}
 
+    - name: Setup Node.js
+      uses: ./.github/actions/setup-node
+
     - name: Test benchmark evidence validation
-      run: python3 -m unittest discover -s .github/scripts/tests
+      run: node --test .github/scripts/tests/*.test.ts
 
     - name: Restore dependencies (all frameworks, locked mode)
       run: dotnet restore
@@ -104,7 +107,7 @@ jobs:
         FRAMEWORK: ${{ matrix.framework }}
       run: |
         REPORT_DIR=benchmarks/HeroSdJwt.Benchmarks/BenchmarkDotNet.Artifacts/results
-        python3 .github/scripts/collect_benchmark_reports.py \
+        node .github/scripts/collect_benchmark_reports.ts \
           "$REPORT_DIR" "$FRAMEWORK" "$(git rev-parse HEAD)" "$(git rev-parse HEAD^{tree})"
 
     # Missing or unusable historical data makes comparison INCONCLUSIVE, not
@@ -118,7 +121,7 @@ jobs:
       run: |
         git fetch --no-tags origin gh-pages
         git show FETCH_HEAD:dev/bench/data.js > "$RUNNER_TEMP/benchmark-baseline.js"
-        python3 .github/scripts/validate_benchmark_baseline.py \
+        node .github/scripts/validate_benchmark_baseline.ts \
           "$RUNNER_TEMP/benchmark-baseline.js" "$FRAMEWORK" "$CURRENT_COMMIT" >> "$GITHUB_OUTPUT"
 
     - name: Report unavailable historical comparison
@@ -141,7 +144,7 @@ jobs:
         CURRENT_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
       run: |
         REPORT_DIR=benchmarks/HeroSdJwt.Benchmarks/BenchmarkDotNet.Artifacts/results
-        python3 .github/scripts/prepare_benchmark_comparison.py \
+        node .github/scripts/prepare_benchmark_comparison.ts \
           "$RUNNER_TEMP/benchmark-baseline.js" "$FRAMEWORK" \
           "$REPORT_DIR/combined-report-$FRAMEWORK.json" \
           "$REPORT_DIR/comparison-report-$FRAMEWORK.json" "$CURRENT_COMMIT" \
@@ -179,7 +182,7 @@ jobs:
         # The store action refetches gh-pages. A concurrent update must not bypass
         # the exact baseline whose job identities were validated for this run.
         REPORT_DIR=benchmarks/HeroSdJwt.Benchmarks/BenchmarkDotNet.Artifacts/results
-        python3 .github/scripts/prepare_benchmark_comparison.py \
+        node .github/scripts/prepare_benchmark_comparison.ts \
           "$RUNNER_TEMP/benchmark-baseline.js" "$FRAMEWORK" \
           "$REPORT_DIR/combined-report-$FRAMEWORK.json" \
           "$REPORT_DIR/comparison-report-$FRAMEWORK.json" "$CURRENT_COMMIT" \
@@ -193,7 +196,7 @@ jobs:
         CURRENT_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
       run: |
         REPORT_DIR=benchmarks/HeroSdJwt.Benchmarks/BenchmarkDotNet.Artifacts/results
-        python3 .github/scripts/validate_benchmark_publication.py \
+        node .github/scripts/validate_benchmark_publication.ts \
           "$RUNNER_TEMP/benchmark-baseline.js" "$FRAMEWORK" \
           "$REPORT_DIR/combined-report-$FRAMEWORK.json" "$CURRENT_COMMIT" \
           "$BENCHMARK_ALERT_THRESHOLD" >> "$GITHUB_OUTPUT"

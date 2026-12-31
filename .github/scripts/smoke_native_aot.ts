@@ -1,32 +1,62 @@
-#!/usr/bin/env bash
-# Native AOT consumer smoke verification against local HeroSD-JWT and HeroSD-JWT.AspNetCore nupkgs.
-set -euo pipefail
-version="${1:?Provide a version}"
-package_dir="$(pwd)/src/HeroSdJwt/bin/Release"
-aspnetcore_package_dir="$(pwd)/src/HeroSdJwt.AspNetCore/bin/Release"
-package="$package_dir/HeroSD-JWT.$version.nupkg"
-aspnetcore_package="$aspnetcore_package_dir/HeroSD-JWT.AspNetCore.$version.nupkg"
-test -f "$package" || { echo "Missing: $package" >&2; exit 1; }
-test -f "$aspnetcore_package" || { echo "Missing: $aspnetcore_package" >&2; exit 1; }
+// Native AOT consumer smoke verification against local HeroSD-JWT and HeroSD-JWT.AspNetCore nupkgs.
+// Usage: node smoke_native_aot.ts VERSION
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+function runDotnet(args: string[]): void {
+  execFileSync("dotnet", args, { stdio: "inherit" });
+}
 
-cat > "$tmp/NuGet.Config" <<EOF
-<?xml version="1.0" encoding="utf-8"?>
+const [version] = process.argv.slice(2);
+if (!version) {
+  console.error("Provide a version");
+  process.exit(1);
+}
+
+const cwd = process.cwd();
+const packageDir = path.join(cwd, "src", "HeroSdJwt", "bin", "Release");
+const aspNetCorePackageDir = path.join(cwd, "src", "HeroSdJwt.AspNetCore", "bin", "Release");
+const corePackage = path.join(packageDir, `HeroSD-JWT.${version}.nupkg`);
+const aspNetCorePackage = path.join(aspNetCorePackageDir, `HeroSD-JWT.AspNetCore.${version}.nupkg`);
+
+if (!existsSync(corePackage)) {
+  console.error(`Missing: ${corePackage}`);
+  process.exit(1);
+}
+if (!existsSync(aspNetCorePackage)) {
+  console.error(`Missing: ${aspNetCorePackage}`);
+  process.exit(1);
+}
+
+const exeSuffix = process.platform === "win32" ? ".exe" : "";
+const tmp = mkdtempSync(path.join(tmpdir(), "herosdjwt-aot-smoke-"));
+
+try {
+  const nugetConfig = path.join(tmp, "NuGet.Config");
+  writeFileSync(
+    nugetConfig,
+    `<?xml version="1.0" encoding="utf-8"?>
 <configuration><packageSources><clear />
-<add key="packed-core" value="$package_dir" />
-<add key="packed-aspnetcore" value="$aspnetcore_package_dir" />
+<add key="packed-core" value="${packageDir}" />
+<add key="packed-aspnetcore" value="${aspNetCorePackageDir}" />
 <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
 </packageSources></configuration>
-EOF
+`,
+    "utf8",
+  );
 
-# ---------------------------------------------------------------------------
-# Consumer 1: HeroSD-JWT core (all 9 algorithms, WithClaim<T>, handles, Span kid)
-# ---------------------------------------------------------------------------
-dotnet new console --framework net11.0 --output "$tmp/aot-consumer" --no-restore
-cat > "$tmp/aot-consumer/aot-consumer.csproj" <<EOF
-<Project Sdk="Microsoft.NET.Sdk">
+  // ---------------------------------------------------------------------------
+  // Consumer 1: HeroSD-JWT core (all 9 algorithms, WithClaim<T>, handles, Span kid)
+  // ---------------------------------------------------------------------------
+  const coreDir = path.join(tmp, "aot-consumer");
+  const coreCsproj = path.join(coreDir, "aot-consumer.csproj");
+  const coreOut = path.join(tmp, "out");
+  runDotnet(["new", "console", "--framework", "net11.0", "--output", coreDir, "--no-restore"]);
+  writeFileSync(
+    coreCsproj,
+    `<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
@@ -38,13 +68,16 @@ cat > "$tmp/aot-consumer/aot-consumer.csproj" <<EOF
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="HeroSD-JWT" Version="$version" />
+    <PackageReference Include="HeroSD-JWT" Version="${version}" />
   </ItemGroup>
 </Project>
-EOF
+`,
+    "utf8",
+  );
 
-cat > "$tmp/aot-consumer/Program.cs" <<'EOF'
-using HeroSdJwt.Cryptography;
+  writeFileSync(
+    path.join(coreDir, "Program.cs"),
+    `using HeroSdJwt.Cryptography;
 using HeroSdJwt.Extensions;
 using HeroSdJwt.Issuance;
 using HeroSdJwt.KeyBinding;
@@ -229,18 +262,24 @@ internal sealed record AotProfile(string Tier, int Level);
 
 [JsonSerializable(typeof(AotProfile))]
 internal sealed partial class AotJsonContext : JsonSerializerContext;
-EOF
+`,
+    "utf8",
+  );
 
-dotnet restore "$tmp/aot-consumer/aot-consumer.csproj" --configfile "$tmp/NuGet.Config"
-dotnet publish "$tmp/aot-consumer/aot-consumer.csproj" --configuration Release --no-restore --output "$tmp/out"
-"$tmp/out/aot-consumer"
+  runDotnet(["restore", coreCsproj, "--configfile", nugetConfig]);
+  runDotnet(["publish", coreCsproj, "--configuration", "Release", "--no-restore", "--output", coreOut]);
+  execFileSync(path.join(coreOut, `aot-consumer${exeSuffix}`), [], { stdio: "inherit" });
 
-# ---------------------------------------------------------------------------
-# Consumer 2: HeroSD-JWT.AspNetCore (DI, auth options, atomic replay & revocation)
-# ---------------------------------------------------------------------------
-dotnet new web --framework net11.0 --output "$tmp/aot-aspnetcore-consumer" --no-restore
-cat > "$tmp/aot-aspnetcore-consumer/aot-aspnetcore-consumer.csproj" <<EOF
-<Project Sdk="Microsoft.NET.Sdk.Web">
+  // ---------------------------------------------------------------------------
+  // Consumer 2: HeroSD-JWT.AspNetCore (DI, auth options, atomic replay & revocation)
+  // ---------------------------------------------------------------------------
+  const aspNetDir = path.join(tmp, "aot-aspnetcore-consumer");
+  const aspNetCsproj = path.join(aspNetDir, "aot-aspnetcore-consumer.csproj");
+  const aspNetOut = path.join(tmp, "out-aspnetcore");
+  runDotnet(["new", "web", "--framework", "net11.0", "--output", aspNetDir, "--no-restore"]);
+  writeFileSync(
+    aspNetCsproj,
+    `<Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
@@ -252,14 +291,17 @@ cat > "$tmp/aot-aspnetcore-consumer/aot-aspnetcore-consumer.csproj" <<EOF
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="HeroSD-JWT" Version="$version" />
-    <PackageReference Include="HeroSD-JWT.AspNetCore" Version="$version" />
+    <PackageReference Include="HeroSD-JWT" Version="${version}" />
+    <PackageReference Include="HeroSD-JWT.AspNetCore" Version="${version}" />
   </ItemGroup>
 </Project>
-EOF
+`,
+    "utf8",
+  );
 
-cat > "$tmp/aot-aspnetcore-consumer/Program.cs" <<'EOF'
-using HeroSdJwt.AspNetCore.Authentication;
+  writeFileSync(
+    path.join(aspNetDir, "Program.cs"),
+    `using HeroSdJwt.AspNetCore.Authentication;
 using HeroSdJwt.AspNetCore.Verification.ReplayProtection;
 using HeroSdJwt.AspNetCore.Verification.Revocation;
 using HeroSdJwt.Cryptography;
@@ -270,6 +312,7 @@ using HeroSdJwt.Presentation;
 using HeroSdJwt.Primitives;
 using HeroSdJwt.Verification;
 using HeroSdJwt.Verification.Revocation;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Options;
 using System.Collections.Concurrent;
@@ -403,8 +446,13 @@ internal sealed class InMemoryAtomicCache : IAtomicDistributedCache, IAtomicRevo
         return Task.CompletedTask;
     }
 }
-EOF
+`,
+    "utf8",
+  );
 
-dotnet restore "$tmp/aot-aspnetcore-consumer/aot-aspnetcore-consumer.csproj" --configfile "$tmp/NuGet.Config"
-dotnet publish "$tmp/aot-aspnetcore-consumer/aot-aspnetcore-consumer.csproj" --configuration Release --no-restore --output "$tmp/out-aspnetcore"
-"$tmp/out-aspnetcore/aot-aspnetcore-consumer"
+  runDotnet(["restore", aspNetCsproj, "--configfile", nugetConfig]);
+  runDotnet(["publish", aspNetCsproj, "--configuration", "Release", "--no-restore", "--output", aspNetOut]);
+  execFileSync(path.join(aspNetOut, `aot-aspnetcore-consumer${exeSuffix}`), [], { stdio: "inherit" });
+} finally {
+  rmSync(tmp, { recursive: true, force: true });
+}

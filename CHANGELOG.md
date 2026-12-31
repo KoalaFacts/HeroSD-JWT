@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- **TypeScript-Only CI Scripts & Cross-Platform CI Green Fixes**:
+  - Standardized all repository automation scripts and tests under `.github/scripts/` on zero-dependency Node.js `24.22.1` native TypeScript (`.ts`, `node --test`), pinned via `.github/actions/setup-node/action.yml` (`actions/setup-node` `v7.2.0` SHA), enforced by `ci_pinning.test.ts`, and documented in `CLAUDE.md` and `.github/workflows/README.md`.
+  - Migrated all 7 scripts (`verify_release_asset_hashes`, `smoke_nuget_package`, `smoke_native_aot`, `validate_benchmark_baseline`, `prepare_benchmark_comparison`, `collect_benchmark_reports`, `validate_benchmark_publication`) and all 9 test suites from `.sh`/`.py` to `.ts`, removing all legacy shell and Python scripts.
+  - Fixed missing `using Microsoft.AspNetCore.Authentication;` in both `smoke_nuget_package.ts` and `smoke_native_aot.ts` ASP.NET Core consumer smoke tests, added `/*lang=json,strict*/` annotations in `SdJwtChaosSecurityTests.cs` (`JSON002` / `dotnet format`), and scoped OS/runtime-specific handle allocation budgets in `V3KeyHandlesAndZeroAllocTests.cs` and `V3RedTeamSecurityHardeningTests.cs` (retaining strict `0 B/call` for HMAC/Ed25519 everywhere and `0 B` RSA / `<= 256 B` ECDSA on Windows `.NET 9+`).
+
 - **CI, Runner Image, SDK, Tool & Dependency Pinning**:
   - Replaced all floating `*-latest` GitHub-hosted runner labels across all 6 workflows with pinned `ubuntu-26.04`, `windows-2025`, and `macos-26` (including the Codecov upload condition in `ci.yml`).
   - Aligned `.github/actions/setup-dotnet-sdks/action.yml` to `actions/setup-dotnet` `v6.1.0` SHA (`0f4a354dd5547a28c70b7853dbd95d5b67886e73`), pinned `.NET 6.0` MSDO SDK in `scan-security.yml` to `6.0.428`, and pinned `Microsoft.Sbom.DotNetTool` in `create-release.yml` to `4.1.13`.

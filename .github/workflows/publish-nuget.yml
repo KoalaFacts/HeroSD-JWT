@@ -139,6 +139,9 @@ jobs:
           dotnet-version: ${{ steps.config.outputs.versions }}
           cache: 'false'
 
+      - name: Setup Node.js
+        uses: ./.github/actions/setup-node
+
       - name: Record version in summary
         run: |
           echo "## Publishing NuGet packages" >> $GITHUB_STEP_SUMMARY
@@ -231,7 +234,7 @@ jobs:
           ASPNETCORE_NUPKG_SHA256: ${{ needs.get-version.outputs.aspnetcore_nupkg_sha256 }}
           ASPNETCORE_SNUPKG_SHA256: ${{ needs.get-version.outputs.aspnetcore_snupkg_sha256 }}
         run: |
-          bash .github/scripts/verify_release_asset_hashes.sh \
+          node .github/scripts/verify_release_asset_hashes.ts \
             "$RELEASE_VERSION" \
             ./packages \
             "$NUPKG_SHA256" \

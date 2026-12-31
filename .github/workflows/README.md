@@ -57,10 +57,10 @@ unrecoverable historical ambiguity does not prevent fresh diagnostic evidence. K
 Run the preflight regression tests with:
 
 ```bash
-python3 -m unittest discover -s .github/scripts/tests
+node --test .github/scripts/tests/*.test.ts
 ```
 
-`collect_benchmark_reports.py` replaces the lossy wildcard `jq` combination. It
+`collect_benchmark_reports.ts` replaces the lossy wildcard `jq` combination. It
 requires exactly one full report for each of the three benchmark classes, the
 16 expected names and both configured jobs for every name (32 rows total).
 Each file must use the pinned BenchmarkDotNet 0.15.8 nanosecond JSON schema,
@@ -105,7 +105,7 @@ names explicitly. Historical rows are not assigned a job from array order, dropp
 or reset. Until verified job provenance is available, this is an infrastructure
 ambiguity failure, not a cleared performance gate.
 
-For future attributable histories, `prepare_benchmark_comparison.py` writes a
+For future attributable histories, `prepare_benchmark_comparison.ts` writes a
 separate `comparison-report-netX.0.json`, adding the configured iteration, launch,
 and warmup counts to each `FullName`. Random generated job IDs and retained sample
 counts are not identities. Original full reports, combined JSON, measurement
@@ -117,7 +117,7 @@ The upstream action has `auto-push: false`: it may refetch history and prepare a
 local gh-pages commit, but must finish its own alerts before any remote write.
 The retained snapshot is also checked afterward, even if preparation fails.
 
-`validate_benchmark_publication.py` resolves the prepared commit once and checks
+`validate_benchmark_publication.ts` resolves the prepared commit once and checks
 both the retained snapshot and that commit's actual parent using the same
 historical identity and 105% gates. It requires preservation of all history and
 other framework suites, exactly one appended result matching the original raw
@@ -152,10 +152,11 @@ does not alter the benchmark failure gate, jobs, historical data, or 105% thresh
 
 ## Version Pinning Policy
 
-All CI, dependency, SDK, tool, and runner-image references are strictly pinned and automatically checked by `.github/scripts/tests/test_ci_pinning.py` in `ci.yml` (`code-quality`):
+All CI, dependency, SDK, tool, script, and runner-image references are strictly pinned and automatically checked by `.github/scripts/tests/ci_pinning.test.ts` via `node --test .github/scripts/tests/*.test.ts` in `ci.yml` (`code-quality`):
 
-- **GitHub Actions**: Every external `uses:` is pinned to a full 40-character commit SHA with its release tag comment (including `actions/setup-dotnet` aligned on `v6.1.0`).
+- **GitHub Actions**: Every external `uses:` is pinned to a full 40-character commit SHA with its release tag comment (including `actions/setup-dotnet` aligned on `v6.1.0` and `actions/setup-node` on `v7.2.0`).
 - **Runner Images**: Floating `*-latest` labels are forbidden; workflows pin `ubuntu-26.04`, `windows-2025`, and `macos-26`.
+- **TypeScript-Only Scripts & Runtime**: All scripts and tests under `.github/scripts/` are zero-dependency TypeScript (`.ts`) executed natively by pinned Node.js `24.22.1` (`.github/actions/setup-node/action.yml`). No `.sh`/`.py`/`.ps1` scripts are permitted.
 - **.NET SDKs & Global Tools**: `global.json` pins `11.0.100` (`rollForward: disable`), `Directory.Build.props` pins `8.0.426;9.0.319;10.0.402;11.0.100`, `scan-security.yml` pins `6.0.428` for MSDO, and `create-release.yml` pins `Microsoft.Sbom.DotNetTool` `4.1.13`.
 - **NuGet Dependencies**: `Directory.Packages.props` enforces Central Package Management with transitive pinning and override prohibition, plus `RestorePackagesWithLockFile=true` and `RestoreLockedMode=true` across all projects' `packages.lock.json` files.
 

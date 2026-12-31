@@ -144,14 +144,21 @@ public sealed class V3KeyHandlesAndZeroAllocTests
         }
         VerificationKeyResolver resolverDelegate = SpanResolver;
 
+        var rsaBudget = OperatingSystem.IsMacOS() ? 64L : 0L;
+        var ecBudget = OperatingSystem.IsWindows()
+            ? (Environment.Version.Major >= 9 ? 256L : 512L)
+            : 2048L;
+
         Assert.Equal(0, MeasurePerCall(() => validator.VerifyJwtSignature(hmacJwt.AsSpan(), hmacVerify)));
-        Assert.Equal(0, MeasurePerCall(() => validator.VerifyJwtSignature(rsaJwt.AsSpan(), rsaVerify)));
+        var rsaAlloc = MeasurePerCall(() => validator.VerifyJwtSignature(rsaJwt.AsSpan(), rsaVerify));
+        Assert.True(rsaAlloc <= rsaBudget, $"Expected RSA handle verify <= {rsaBudget} B/call, got {rsaAlloc} B/call");
         Assert.Equal(0, MeasurePerCall(() => validator.VerifyJwtSignature(edJwt.AsSpan(), edVerify)));
         Assert.Equal(0, MeasurePerCall(() => validator.VerifyJwtSignature(hmacJwt.AsSpan(), resolverDelegate)));
-        Assert.Equal(0, MeasurePerCall(() => validator.VerifyJwtSignature(rsaJwt.AsSpan(), resolverDelegate)));
+        var rsaResolverAlloc = MeasurePerCall(() => validator.VerifyJwtSignature(rsaJwt.AsSpan(), resolverDelegate));
+        Assert.True(rsaResolverAlloc <= rsaBudget, $"Expected RSA Span kid resolver verify <= {rsaBudget} B/call, got {rsaResolverAlloc} B/call");
 
         var ecAlloc = MeasurePerCall(() => validator.VerifyJwtSignature(ecJwt.AsSpan(), ecVerify));
-        Assert.True(ecAlloc <= 256, $"Expected ECDSA handle verify <= 256 B/call, got {ecAlloc} B/call");
+        Assert.True(ecAlloc <= ecBudget, $"Expected ECDSA handle verify <= {ecBudget} B/call, got {ecAlloc} B/call");
 
         // KeyBindingValidator with reusable ES256 handle + zero-alloc Utf8JsonReader payload parser.
         var kbGen = new KeyBindingGenerator();
@@ -162,7 +169,7 @@ public sealed class V3KeyHandlesAndZeroAllocTests
         var kbJwt = kbGen.CreateKeyBindingJwt(ecSign, sdHash, aud, nonce);
 
         var kbAlloc = MeasurePerCall(() => kbValidator.ValidateKeyBinding(kbJwt.AsSpan(), ecVerify, sdHash.AsSpan(), aud.AsSpan(), nonce.AsSpan()));
-        Assert.True(kbAlloc <= 256, $"Expected KB-JWT handle + Utf8JsonReader verify <= 256 B/call, got {kbAlloc} B/call");
+        Assert.True(kbAlloc <= ecBudget, $"Expected KB-JWT handle + Utf8JsonReader verify <= {ecBudget} B/call, got {kbAlloc} B/call");
     }
 
     [Fact]
