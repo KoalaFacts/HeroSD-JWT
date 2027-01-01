@@ -19,6 +19,7 @@ namespace HeroSdJwt.Presentation;
 public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator, IDisclosureParser disclosureParser) : IDisclosureClaimPathMapper
 {
     private const int MAX_NESTING_DEPTH = 64;
+    internal static readonly DisclosureClaimPathMapper Shared = new();
     private readonly IDigestCalculator _digestCalculator = digestCalculator ?? throw new ArgumentNullException(nameof(digestCalculator));
     private readonly IDisclosureParser _disclosureParser = disclosureParser ?? throw new ArgumentNullException(nameof(disclosureParser));
 
@@ -66,7 +67,8 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
     {
         ArgumentNullException.ThrowIfNull(sdJwt);
 
-        var mapping = new Dictionary<string, int>();
+        var disclosureCount = sdJwt.Disclosures.Count;
+        var mapping = new Dictionary<string, int>(disclosureCount, StringComparer.Ordinal);
 
         // Avoid allocating a component per separator. Mapping also runs during
         // issuance, so it must not impose the verifier's token-size policy.
@@ -130,25 +132,28 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
                 "The root _sd_alg does not match the SD-JWT hash algorithm.");
         }
 
-        // Build digest-to-disclosure-index map
-        var digestToIndex = new Dictionary<string, int>();
-        for (int i = 0; i < sdJwt.Disclosures.Count; i++)
+        // Build digest-to-disclosure-index map (skip allocation when no disclosures exist)
+        Dictionary<string, int>? digestToIndex = null;
+        if (disclosureCount > 0)
         {
-            var digest = _digestCalculator.ComputeDigest(sdJwt.Disclosures[i], sdJwt.HashAlgorithm);
-            if (digestToIndex.ContainsKey(digest))
+            digestToIndex = new Dictionary<string, int>(disclosureCount, StringComparer.Ordinal);
+            for (int i = 0; i < disclosureCount; i++)
             {
-                throw new MalformedDisclosureException("Duplicate disclosure detected in SD-JWT.");
+                var digest = _digestCalculator.ComputeDigest(sdJwt.Disclosures[i], sdJwt.HashAlgorithm);
+                if (!digestToIndex.TryAdd(digest, i))
+                {
+                    throw new MalformedDisclosureException("Duplicate disclosure detected in SD-JWT.");
+                }
             }
-
-            digestToIndex.Add(digest, i);
         }
 
         // RFC 9901 forbids reusing any digest, including decoys and array slots.
         // Digest equality compares decoded bytes, so padded aliases cannot evade this check.
-        var seenDigests = new HashSet<Digest>();
+        // Allocate lazily only if the payload actually contains _sd or array placeholders.
+        HashSet<Digest>? seenDigests = null;
 
         // Recursively process payload to find all _sd arrays and map them
-        ProcessElement(payload, "", digestToIndex, sdJwt.Disclosures, mapping, nestedPaths, structuralNestedPaths, structuralArrayElementPaths, seenDigests, sdJwt.HashAlgorithm);
+        ProcessElement(payload, "", digestToIndex, sdJwt.Disclosures, mapping, nestedPaths, structuralNestedPaths, structuralArrayElementPaths, ref seenDigests, sdJwt.HashAlgorithm);
 
         return mapping;
     }
@@ -159,13 +164,13 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
     private void ProcessElement(
         JsonElement element,
         string currentPath,
-        Dictionary<string, int> digestToIndex,
+        Dictionary<string, int>? digestToIndex,
         IReadOnlyList<string> disclosures,
         Dictionary<string, int> mapping,
         Dictionary<string, int>? nestedPaths,
         HashSet<string>? structuralNestedPaths,
         HashSet<string>? structuralArrayElementPaths,
-        HashSet<Digest> seenDigests,
+        ref HashSet<Digest>? seenDigests,
         HashAlgorithm algorithm,
         int depth = 0)
     {
@@ -177,11 +182,11 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
 
         if (element.ValueKind == JsonValueKind.Object)
         {
-            ProcessObject(element, currentPath, digestToIndex, disclosures, mapping, nestedPaths, structuralNestedPaths, structuralArrayElementPaths, seenDigests, algorithm, depth);
+            ProcessObject(element, currentPath, digestToIndex, disclosures, mapping, nestedPaths, structuralNestedPaths, structuralArrayElementPaths, ref seenDigests, algorithm, depth);
         }
         else if (element.ValueKind == JsonValueKind.Array)
         {
-            ProcessArray(element, currentPath, digestToIndex, disclosures, mapping, nestedPaths, structuralNestedPaths, structuralArrayElementPaths, seenDigests, algorithm, depth);
+            ProcessArray(element, currentPath, digestToIndex, disclosures, mapping, nestedPaths, structuralNestedPaths, structuralArrayElementPaths, ref seenDigests, algorithm, depth);
         }
     }
 
@@ -191,13 +196,13 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
     private void ProcessObject(
         JsonElement obj,
         string currentPath,
-        Dictionary<string, int> digestToIndex,
+        Dictionary<string, int>? digestToIndex,
         IReadOnlyList<string> disclosures,
         Dictionary<string, int> mapping,
         Dictionary<string, int>? nestedPaths,
         HashSet<string>? structuralNestedPaths,
         HashSet<string>? structuralArrayElementPaths,
-        HashSet<Digest> seenDigests,
+        ref HashSet<Digest>? seenDigests,
         HashAlgorithm algorithm,
         int depth)
     {
@@ -268,7 +273,7 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
                 var newPath = depth == 0
                     ? property.Name
                     : $"{currentPath}.{property.Name}";
-                ProcessElement(property.Value, newPath, digestToIndex, disclosures, mapping, nestedPaths, structuralNestedPaths, structuralArrayElementPaths, seenDigests, algorithm, depth + 1);
+                ProcessElement(property.Value, newPath, digestToIndex, disclosures, mapping, nestedPaths, structuralNestedPaths, structuralArrayElementPaths, ref seenDigests, algorithm, depth + 1);
             }
         }
 
@@ -277,8 +282,8 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
         {
             foreach (var digest in sdDigests)
             {
-                RejectRepeatedDigestReference(seenDigests, digest, algorithm);
-                if (digestToIndex.TryGetValue(digest, out var disclosureIndex))
+                RejectRepeatedDigestReference(ref seenDigests, digest, algorithm, disclosures.Count);
+                if (digestToIndex is not null && digestToIndex.TryGetValue(digest, out var disclosureIndex))
                 {
                     // Parse the disclosure to get the claim name and value
                     var disclosure = _disclosureParser.Parse(disclosures[disclosureIndex]);
@@ -332,7 +337,7 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
 
                         // Recursively process the disclosure value if it's an object or array
                         // This handles nested _sd arrays within selectively disclosable claims
-                        ProcessElement(disclosure.ClaimValue, fullPath, digestToIndex, disclosures, mapping, nestedPaths, structuralNestedPaths, structuralArrayElementPaths, seenDigests, algorithm, depth + 1);
+                        ProcessElement(disclosure.ClaimValue, fullPath, digestToIndex, disclosures, mapping, nestedPaths, structuralNestedPaths, structuralArrayElementPaths, ref seenDigests, algorithm, depth + 1);
                     }
                 }
             }
@@ -376,13 +381,13 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
     private void ProcessArray(
         JsonElement array,
         string currentPath,
-        Dictionary<string, int> digestToIndex,
+        Dictionary<string, int>? digestToIndex,
         IReadOnlyList<string> disclosures,
         Dictionary<string, int> mapping,
         Dictionary<string, int>? nestedPaths,
         HashSet<string>? structuralNestedPaths,
         HashSet<string>? structuralArrayElementPaths,
-        HashSet<Digest> seenDigests,
+        ref HashSet<Digest>? seenDigests,
         HashAlgorithm algorithm,
         int depth)
     {
@@ -396,8 +401,8 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
             {
                 // This is an array element placeholder
                 var digest = ReadDigestString(digestProp);
-                RejectRepeatedDigestReference(seenDigests, digest, algorithm);
-                if (digestToIndex.TryGetValue(digest, out var disclosureIndex))
+                RejectRepeatedDigestReference(ref seenDigests, digest, algorithm, disclosures.Count);
+                if (digestToIndex is not null && digestToIndex.TryGetValue(digest, out var disclosureIndex))
                 {
                     // Array element path: "claimName[index]"
                     var arrayPath = $"{currentPath}[{index}]";
@@ -418,14 +423,14 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
                             "An array digest must reference a two-element Disclosure.");
                     }
 
-                    ProcessElement(disclosure.ClaimValue, arrayPath, digestToIndex, disclosures, mapping, nestedPaths, structuralNestedPaths, structuralArrayElementPaths, seenDigests, algorithm, depth + 1);
+                    ProcessElement(disclosure.ClaimValue, arrayPath, digestToIndex, disclosures, mapping, nestedPaths, structuralNestedPaths, structuralArrayElementPaths, ref seenDigests, algorithm, depth + 1);
                 }
             }
             else
             {
                 // Recursively process nested elements
                 var newPath = $"{currentPath}[{index}]";
-                ProcessElement(item, newPath, digestToIndex, disclosures, mapping, nestedPaths, structuralNestedPaths, structuralArrayElementPaths, seenDigests, algorithm, depth + 1);
+                ProcessElement(item, newPath, digestToIndex, disclosures, mapping, nestedPaths, structuralNestedPaths, structuralArrayElementPaths, ref seenDigests, algorithm, depth + 1);
             }
 
             index++;
@@ -446,7 +451,7 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
     }
 
     private static void RejectRepeatedDigestReference(
-        HashSet<Digest> seenDigests, string digest, HashAlgorithm algorithm)
+        ref HashSet<Digest>? seenDigests, string digest, HashAlgorithm algorithm, int disclosureCount)
     {
         if (!SdJwtVerifier.HasCanonicalDigestEncoding(digest, algorithm))
         {
@@ -454,6 +459,11 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
                 "An SD-JWT digest value has invalid or non-canonical base64url encoding.");
         }
 
+#if NETSTANDARD2_0
+        seenDigests ??= [];
+#else
+        seenDigests ??= [with(Math.Max(4, disclosureCount))];
+#endif
         if (!seenDigests.Add(new Digest(digest, algorithm)))
         {
             throw new MalformedDisclosureException(

@@ -405,7 +405,9 @@ public class NetStandardInteropTests
             null)!;
 
         var verifyMethod = verifier.GetType().GetMethods()
-            .Single(m => m.Name == "VerifyPresentation" && m.GetParameters()[1].ParameterType == typeof(byte[]));
+            .Single(m => m.Name == "VerifyPresentation" &&
+                         m.GetParameters()[0].ParameterType == typeof(string) &&
+                         m.GetParameters()[1].ParameterType == typeof(byte[]));
         var result = verifyMethod.Invoke(verifier, [encoded, verifyKey, null])!;
         Assert.True((bool)result.GetType().GetProperty("IsValid")!.GetValue(result)!);
 

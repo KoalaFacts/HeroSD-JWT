@@ -218,6 +218,84 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
     }
 
     /// <summary>
+    /// Verifies an SD-JWT presentation span using a reusable, algorithm-pinned <see cref="SdJwtVerificationKey"/> handle.
+    /// Rejects oversized inputs before allocating a string.
+    /// </summary>
+    public VerificationResult VerifyPresentation(
+        ReadOnlySpan<char> presentation,
+        SdJwtVerificationKey verificationKey,
+        HashAlgorithm? expectedHashAlgorithm = null)
+    {
+        ArgumentNullException.ThrowIfNull(verificationKey);
+        verificationKey.ThrowIfDisposed();
+
+        if (presentation.Length > Constants.MAX_JWT_SIZE_BYTES)
+        {
+            throw new SdJwtException("SD-JWT verification failed", ErrorCode.InvalidInput);
+        }
+
+        return VerifyPresentation(presentation.ToString(), verificationKey, expectedHashAlgorithm);
+    }
+
+    /// <summary>
+    /// Attempts to verify an SD-JWT presentation span using a reusable <see cref="SdJwtVerificationKey"/> handle.
+    /// Rejects oversized inputs before allocating a string.
+    /// </summary>
+    public VerificationResult TryVerifyPresentation(
+        ReadOnlySpan<char> presentation,
+        SdJwtVerificationKey verificationKey,
+        HashAlgorithm? expectedHashAlgorithm = null)
+    {
+        ArgumentNullException.ThrowIfNull(verificationKey);
+        verificationKey.ThrowIfDisposed();
+
+        if (presentation.Length > Constants.MAX_JWT_SIZE_BYTES)
+        {
+            return new VerificationResult(ErrorCode.InvalidInput, "Presentation exceeds maximum allowed size");
+        }
+
+        return TryVerifyPresentation(presentation.ToString(), verificationKey, expectedHashAlgorithm);
+    }
+
+    /// <summary>
+    /// Verifies an SD-JWT presentation span using raw key bytes.
+    /// Rejects oversized inputs before allocating a string.
+    /// </summary>
+    public VerificationResult VerifyPresentation(
+        ReadOnlySpan<char> presentation,
+        byte[] publicKey,
+        HashAlgorithm? expectedHashAlgorithm = null)
+    {
+        ArgumentNullException.ThrowIfNull(publicKey);
+
+        if (presentation.Length > Constants.MAX_JWT_SIZE_BYTES)
+        {
+            throw new SdJwtException("SD-JWT verification failed", ErrorCode.InvalidInput);
+        }
+
+        return VerifyPresentation(presentation.ToString(), publicKey, expectedHashAlgorithm);
+    }
+
+    /// <summary>
+    /// Attempts to verify an SD-JWT presentation span using raw key bytes.
+    /// Rejects oversized inputs before allocating a string.
+    /// </summary>
+    public VerificationResult TryVerifyPresentation(
+        ReadOnlySpan<char> presentation,
+        byte[] publicKey,
+        HashAlgorithm? expectedHashAlgorithm = null)
+    {
+        ArgumentNullException.ThrowIfNull(publicKey);
+
+        if (presentation.Length > Constants.MAX_JWT_SIZE_BYTES)
+        {
+            return new VerificationResult(ErrorCode.InvalidInput, "Presentation exceeds maximum allowed size");
+        }
+
+        return TryVerifyPresentation(presentation.ToString(), publicKey, expectedHashAlgorithm);
+    }
+
+    /// <summary>
     /// Verifies an SD-JWT presentation using a reusable, algorithm-pinned <see cref="SdJwtVerificationKey"/> handle.
     /// Throws <see cref="SdJwtException"/> on failure.
     /// </summary>
@@ -1698,9 +1776,8 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         {
             // Build claim path mapping with structural provenance
             var sdJwt = new SdJwt(jwt, disclosures, algorithm);
-            var mapper = new DisclosureClaimPathMapper();
             var (claimPathToIndex, mappedNestedPaths, mappedArrayPaths) =
-                mapper.BuildClaimPathMappingWithProvenance(sdJwt);
+                DisclosureClaimPathMapper.Shared.BuildClaimPathMappingWithProvenance(sdJwt);
 
             structuralNestedPaths = mappedNestedPaths;
             structuralArrayElementPaths = mappedArrayPaths;

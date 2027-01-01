@@ -110,7 +110,7 @@ jobs:
         cd benchmarks/HeroSdJwt.Benchmarks
         dotnet run -c Release \
           --framework "$FRAMEWORK" \
-          --filter "*" \
+          --filter "HeroSdJwt.Benchmarks.IssuanceBenchmarks.*" "HeroSdJwt.Benchmarks.PresentationBenchmarks.*" "HeroSdJwt.Benchmarks.VerificationBenchmarks.*" \
           --job short \
           --exporters json
 

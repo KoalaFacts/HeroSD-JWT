@@ -330,16 +330,61 @@ public sealed class SdJwtPresenter(IDisclosureClaimPathMapper claimPathMapper) :
     /// <exception cref="ArgumentException">The presentation exceeds the verifier's limits or contains invalid wire components.</exception>
     public string FormatPresentation(SdJwtPresentation presentation)
     {
+        var totalLength = ValidateAndComputeFormattedLength(presentation, out var jwt, out var disclosures, out var keyBinding);
+
+        // Build string using string.Create for zero intermediate allocations.
+        return string.Create(totalLength, (jwt, disclosures, keyBinding), static (span, state) =>
+            WritePresentationCore(span, state.jwt, state.disclosures, state.keyBinding));
+    }
+
+    /// <summary>
+    /// Validates <paramref name="presentation"/> and returns the exact UTF-16 character length
+    /// required by <see cref="TryFormatPresentation"/>.
+    /// </summary>
+    /// <param name="presentation">The presentation to measure.</param>
+    /// <returns>The exact formatted presentation length in characters.</returns>
+    public int GetFormattedPresentationLength(SdJwtPresentation presentation) =>
+        ValidateAndComputeFormattedLength(presentation, out _, out _, out _);
+
+    /// <summary>
+    /// Formats a presentation into a caller-provided <see cref="Span{T}"/> without allocating a string.
+    /// </summary>
+    /// <param name="presentation">The presentation to format.</param>
+    /// <param name="destination">The destination character buffer.</param>
+    /// <param name="charsWritten">The number of characters written, or 0 if <paramref name="destination"/> is too small.</param>
+    /// <returns><see langword="true"/> if formatted successfully; <see langword="false"/> if <paramref name="destination"/> is too small.</returns>
+    public bool TryFormatPresentation(
+        SdJwtPresentation presentation,
+        Span<char> destination,
+        out int charsWritten)
+    {
+        var totalLength = ValidateAndComputeFormattedLength(presentation, out var jwt, out var disclosures, out var keyBinding);
+        if (destination.Length < totalLength)
+        {
+            charsWritten = 0;
+            return false;
+        }
+
+        WritePresentationCore(destination, jwt, disclosures, keyBinding);
+        charsWritten = totalLength;
+        return true;
+    }
+
+    private static int ValidateAndComputeFormattedLength(
+        SdJwtPresentation presentation,
+        out string jwt,
+        out IReadOnlyList<string> disclosures,
+        out string keyBinding)
+    {
         ArgumentNullException.ThrowIfNull(presentation);
 
         // Build the combined format: JWT~disclosure1~disclosure2~...~keyBinding
-        // Calculate total length to pre-allocate and avoid List<string> allocation
         const char separator = Constants.COMBINED_FORMAT_SEPARATOR;
-        var jwt = presentation.Jwt;
-        var disclosures = presentation.SelectedDisclosures;
-        var keyBinding = presentation.KeyBindingJwt ?? string.Empty;
+        jwt = presentation.Jwt;
+        disclosures = presentation.SelectedDisclosures;
+        keyBinding = presentation.KeyBindingJwt ?? string.Empty;
 
-        // Match the verifier's existing admission policy before allocating the
+        // Match the verifier's existing admission policy before allocating or writing the
         // combined output. It counts both empty slots and disclosed values.
         if (disclosures.Count > Constants.MAX_DISCLOSURES)
         {
@@ -414,27 +459,33 @@ public sealed class SdJwtPresenter(IDisclosureClaimPathMapper claimPathMapper) :
             }
         }
 
-        // Build string using string.Create for zero intermediate allocations.
-        return string.Create((int)totalLength, (jwt, disclosures, keyBinding), (span, state) =>
+        return (int)totalLength;
+    }
+
+    private static void WritePresentationCore(
+        Span<char> span,
+        string jwt,
+        IReadOnlyList<string> disclosures,
+        string keyBinding)
+    {
+        const char separator = Constants.COMBINED_FORMAT_SEPARATOR;
+        int pos = 0;
+
+        // Write JWT
+        jwt.AsSpan().CopyTo(span[pos..]);
+        pos += jwt.Length;
+        span[pos++] = separator;
+
+        // Write disclosures
+        foreach (var disclosure in disclosures)
         {
-            int pos = 0;
-
-            // Write JWT
-            state.jwt.AsSpan().CopyTo(span[pos..]);
-            pos += state.jwt.Length;
+            disclosure.AsSpan().CopyTo(span[pos..]);
+            pos += disclosure.Length;
             span[pos++] = separator;
+        }
 
-            // Write disclosures
-            foreach (var disclosure in state.disclosures)
-            {
-                disclosure.AsSpan().CopyTo(span[pos..]);
-                pos += disclosure.Length;
-                span[pos++] = separator;
-            }
-
-            // Write key binding
-            state.keyBinding.AsSpan().CopyTo(span[pos..]);
-        });
+        // Write key binding
+        keyBinding.AsSpan().CopyTo(span[pos..]);
     }
     // Check only structural SD-JWT digest references, never arbitrary claim text.
     // The parsed document is disposed before returning; no JsonElement escapes.
