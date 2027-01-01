@@ -450,11 +450,11 @@ public class InMemoryRevocationStoreTests
         }
     }
 
-    private static ConcurrentDictionary<string, DateTimeOffset> GetStoredJtiEntries(InMemoryRevocationStore store)
+    private static Dictionary<string, DateTimeOffset> GetStoredJtiEntries(InMemoryRevocationStore store)
     {
         var field = typeof(InMemoryRevocationStore).GetField(
             "_revokedJtis", BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.NotNull(field);
-        return Assert.IsType<ConcurrentDictionary<string, DateTimeOffset>>(field.GetValue(store));
+        return Assert.IsType<Dictionary<string, DateTimeOffset>>(field.GetValue(store));
     }
 }

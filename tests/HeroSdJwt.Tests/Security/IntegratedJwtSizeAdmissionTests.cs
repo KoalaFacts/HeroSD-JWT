@@ -29,7 +29,7 @@ public class IntegratedJwtSizeAdmissionTests
 
         Assert.Equal(exceedsHalfLimit, jwt.Length > Constants.MAX_JWT_SIZE_BYTES / 2);
         Assert.True(presentation.Length <= Constants.MAX_JWT_SIZE_BYTES);
-        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, _signingKey));
+        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, _signingKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
 
         var verifier = SdJwtVerifierBuilder.Create()
             .WithExpectedKeyType(VerificationKeyType.Symmetric)

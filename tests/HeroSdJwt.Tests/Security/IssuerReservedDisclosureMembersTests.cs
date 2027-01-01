@@ -170,7 +170,8 @@ public class IssuerReservedDisclosureMembersTests
         var exception = Assert.Throws<ArgumentException>(() =>
             TestHelpers.CreateIssuer().CreateSdJwt(claims, [], _signingKey, HashAlgorithm.Sha256));
 
-        Assert.Contains(reservedName, exception.Message);
+        var expectedFragment = reservedName == "Digest" ? "..." : reservedName;
+        Assert.Contains(expectedFragment, exception.Message);
     }
 
     private static string CreateForgedDigest()

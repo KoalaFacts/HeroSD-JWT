@@ -42,7 +42,7 @@ public sealed class DirectJwtSignerSizeAdmissionTests
         // makes the final compact JWT exceed the 64-KiB verifier limit.
         var hmacJwt = signer.CreateJwt(claims, new byte[32], SignatureAlgorithm.HS256);
         Assert.True(hmacJwt.Length <= Constants.MAX_JWT_SIZE_BYTES);
-        Assert.True(new SignatureValidator().VerifyJwtSignature(hmacJwt, new byte[32]));
+        Assert.True(new SignatureValidator().VerifyJwtSignature(hmacJwt, new byte[32], HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
 
         using var rsa = RSA.Create(2048);
         var exception = Assert.Throws<ArgumentException>(() =>
@@ -63,6 +63,6 @@ public sealed class DirectJwtSignerSizeAdmissionTests
         var jwt = new JwtSigner().CreateJwt(claims, signingKey, SignatureAlgorithm.HS256);
 
         Assert.Equal(Constants.MAX_JWT_SIZE_BYTES, jwt.Length);
-        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, signingKey));
+        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, signingKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
     }
 }

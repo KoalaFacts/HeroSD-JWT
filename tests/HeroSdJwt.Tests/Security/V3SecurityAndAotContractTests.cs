@@ -51,6 +51,7 @@ public sealed class V3SecurityAndAotContractTests
         var verifier = TestHelpers.CreateVerifier(new SdJwtVerificationOptions
         {
             ExpectedKeyType = VerificationKeyType.Asymmetric,
+            RequireKeyBinding = true,
             ExpectedKeyBindingAudience = "https://rp.example",
             ExpectedNonce = "n1"
         });
@@ -76,16 +77,22 @@ public sealed class V3SecurityAndAotContractTests
         var kbJwt = new KeyBindingGenerator().CreateKeyBindingJwt(holderPriv, sdHash, "https://api.example", "n1");
 
         // Even when issuer ExpectedAudience matches, omitting ExpectedKeyBindingAudience must fail closed.
-        var verifier = TestHelpers.CreateVerifier(new SdJwtVerificationOptions
+        Assert.Throws<ArgumentException>(() => new SdJwtVerificationOptions
         {
             ExpectedKeyType = VerificationKeyType.Asymmetric,
             ExpectedAudience = "https://api.example",
             ExpectedNonce = "n1"
-        });
+        }.Validate());
 
-        var result = verifier.TryVerifyPresentation(basePres + kbJwt, ecPub);
-        Assert.False(result.IsValid);
-        Assert.Contains(ErrorCode.InvalidSignature, result.Errors);
+        Assert.Throws<ArgumentException>(() => new SdJwtVerificationOptions
+        {
+            ExpectedKeyType = VerificationKeyType.Asymmetric,
+            RequireKeyBinding = true,
+            ExpectedAudience = "https://api.example",
+            ExpectedNonce = "n1"
+        }.Validate());
+        _ = ecPub;
+        _ = kbJwt;
     }
 
     [Fact]

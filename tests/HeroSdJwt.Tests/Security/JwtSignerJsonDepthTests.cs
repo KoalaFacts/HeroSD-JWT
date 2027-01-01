@@ -53,7 +53,7 @@ public sealed class JwtSignerJsonDepthTests
 
         var jwt = new JwtSigner().CreateJwt(payload, _signingKey, SignatureAlgorithm.HS256);
 
-        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, _signingKey));
+        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, _signingKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         using var decoded = JsonDocument.Parse(Base64UrlEncoder.DecodeString(jwt.Split('.')[1]));
         Assert.Equal(JsonValueKind.Array, decoded.RootElement.GetProperty("nested").ValueKind);
     }

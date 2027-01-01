@@ -62,7 +62,7 @@ public class JwtCriticalHeaderTests
 
         var signatureValidator = new SignatureValidator();
         var directException = Assert.Throws<SdJwtException>(() =>
-            signatureValidator.VerifyJwtSignature(jwt, _signingKey));
+            signatureValidator.VerifyJwtSignature(jwt, _signingKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         Assert.Equal(ErrorCode.InvalidInput, directException.ErrorCode);
 
         static byte[]? Resolver(string kid)
@@ -70,7 +70,7 @@ public class JwtCriticalHeaderTests
             return kid == "key-1" ? _signingKey : null;
         }
         var resolverException = Assert.Throws<SdJwtException>(() =>
-            signatureValidator.VerifyJwtSignature(jwt, Resolver));
+            signatureValidator.VerifyJwtSignature(jwt, Resolver, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         Assert.Equal(ErrorCode.InvalidInput, resolverException.ErrorCode);
 
         var verifier = CreateVerifier();
@@ -113,10 +113,10 @@ public class JwtCriticalHeaderTests
 
         var signatureValidator = new SignatureValidator();
         var directException = Assert.Throws<SdJwtException>(() =>
-            signatureValidator.VerifyJwtSignature(jwt, _signingKey));
+            signatureValidator.VerifyJwtSignature(jwt, _signingKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         Assert.Equal(ErrorCode.InvalidInput, directException.ErrorCode);
         var resolvedException = Assert.Throws<SdJwtException>(() =>
-            signatureValidator.VerifyJwtSignature(jwt, Resolver, _signingKey));
+            signatureValidator.VerifyJwtSignature(jwt, Resolver, _signingKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         Assert.Equal(ErrorCode.InvalidInput, resolvedException.ErrorCode);
 
         var verifier = CreateVerifier();
@@ -176,10 +176,10 @@ public class JwtCriticalHeaderTests
 
         var signatureValidator = new SignatureValidator();
         var directException = Assert.Throws<SdJwtException>(() =>
-            signatureValidator.VerifyJwtSignature(jwt, _signingKey));
+            signatureValidator.VerifyJwtSignature(jwt, _signingKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         Assert.Equal(ErrorCode.InvalidInput, directException.ErrorCode);
         var resolvedException = Assert.Throws<SdJwtException>(() =>
-            signatureValidator.VerifyJwtSignature(jwt, Resolver));
+            signatureValidator.VerifyJwtSignature(jwt, Resolver, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         Assert.Equal(ErrorCode.InvalidInput, resolvedException.ErrorCode);
 
         var verifier = CreateVerifier();
@@ -216,7 +216,7 @@ public class JwtCriticalHeaderTests
         }
 
         var signatureValidator = new SignatureValidator();
-        Assert.True(signatureValidator.VerifyJwtSignature(jwt, Resolver, _signingKey));
+        Assert.True(signatureValidator.VerifyJwtSignature(jwt, Resolver, _signingKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
 
         var verifier = CreateVerifier();
         var result = verifier.TryVerifyPresentation(jwt + "~", Resolver, fallbackKey: _signingKey);
@@ -233,13 +233,13 @@ public class JwtCriticalHeaderTests
         var jwt = Sign(header);
 
         var signatureValidator = new SignatureValidator();
-        Assert.True(signatureValidator.VerifyJwtSignature(jwt, _signingKey));
+        Assert.True(signatureValidator.VerifyJwtSignature(jwt, _signingKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
 
         static byte[]? Resolver(string kid)
         {
             return kid == "key-1" ? _signingKey : null;
         }
-        Assert.True(signatureValidator.VerifyJwtSignature(jwt, Resolver));
+        Assert.True(signatureValidator.VerifyJwtSignature(jwt, Resolver, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
 
         var verifier = CreateVerifier();
         var direct = verifier.TryVerifyPresentation(jwt + "~", _signingKey);

@@ -22,7 +22,7 @@ public class SignatureValidatorTests
         var jwt = CreateSignedJwt("HS256", key, new { sub = "user123" });
 
         // Act
-        var result = new SignatureValidator().VerifyJwtSignature(jwt, key);
+        var result = new SignatureValidator().VerifyJwtSignature(jwt, key, VerificationKeyType.Symmetric);
 
         // Assert
         Assert.True(result, "Valid HS256 signature should verify successfully");
@@ -37,7 +37,7 @@ public class SignatureValidatorTests
         var jwt = CreateSignedJwt("HS256", key, new { sub = "user123" });
 
         // Act
-        var result = new SignatureValidator().VerifyJwtSignature(jwt, wrongKey);
+        var result = new SignatureValidator().VerifyJwtSignature(jwt, wrongKey, VerificationKeyType.Symmetric);
 
         // Assert
         Assert.False(result, "Invalid HS256 signature should fail verification");
@@ -262,7 +262,7 @@ public class SignatureValidatorTests
         var tamperedJwt = $"{parts[0]}.{tamperedPayload}.{parts[2]}";
 
         // Act
-        var result = new SignatureValidator().VerifyJwtSignature(tamperedJwt, key);
+        var result = new SignatureValidator().VerifyJwtSignature(tamperedJwt, key, VerificationKeyType.Symmetric);
 
         // Assert
         Assert.False(result, "Tampered payload should fail signature verification");
@@ -281,7 +281,7 @@ public class SignatureValidatorTests
         var tamperedJwt = $"{tamperedHeader}.{parts[1]}.{parts[2]}";
 
         // Act
-        var result = new SignatureValidator().VerifyJwtSignature(tamperedJwt, key);
+        var result = new SignatureValidator().VerifyJwtSignature(tamperedJwt, key, VerificationKeyType.Symmetric);
 
         // Assert
         Assert.False(result, "Tampered header should fail signature verification");

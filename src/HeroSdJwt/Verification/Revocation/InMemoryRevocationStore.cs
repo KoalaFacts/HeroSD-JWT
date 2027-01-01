@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using HeroSdJwt.Primitives;
 namespace HeroSdJwt.Verification.Revocation;
 
@@ -32,20 +31,25 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
     public const int DEFAULT_MAX_ENTRIES = 100_000;
 
     // Storage for revoked JTIs with expiration times
-    private readonly ConcurrentDictionary<string, DateTimeOffset> _revokedJtis = new();
+    private readonly Dictionary<string, DateTimeOffset> _revokedJtis = [];
 
     // Storage for revoked key IDs (no expiration, manual cleanup only)
-    private readonly ConcurrentDictionary<string, DateTimeOffset> _revokedKeys = new();
+    private readonly Dictionary<string, DateTimeOffset> _revokedKeys = [];
 
     // Storage for revoked user IDs (no expiration, manual cleanup only)
-    private readonly ConcurrentDictionary<string, DateTimeOffset> _revokedUsers = new();
+    private readonly Dictionary<string, DateTimeOffset> _revokedUsers = [];
 
+#if NET9_0_OR_GREATER
+    private readonly Lock _sync = new();
+#else
+    private readonly object _sync = new();
+#endif
     private readonly int _maxEntries;
 
     // Background cleanup loop for automatic cleanup of expired JTI entries
     private readonly CancellationTokenSource _cleanupCts = new();
     private readonly Task _cleanupTask;
-    private int _disposed;
+    private bool _disposed;
 
     // Cleanup interval (default: 5 minutes)
     private static readonly TimeSpan _cleanupInterval = TimeSpan.FromMinutes(5);
@@ -89,7 +93,6 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
         ValidateId(jti, nameof(jti));
 
         cancellationToken.ThrowIfCancellationRequested();
-        ThrowIfDisposed();
 
         // A repeated revocation must never shorten an existing live marker.
         // Otherwise an earlier expiry supplied by a concurrent caller could
@@ -104,27 +107,38 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
             ? DateTimeOffset.MaxValue
             : utcExpiration + maximumSkew;
 
-        // A credential past its entire acceptance window cannot be revoked
-        // meaningfully. Do not retain its dead identifier until timer cleanup.
-        // An earlier live revocation, if any, remains unchanged.
         var now = DateTimeOffset.UtcNow;
-        if (retentionExpiresAt <= now)
+        lock (_sync)
         {
-            return Task.CompletedTask;
-        }
+            ThrowIfDisposed();
 
-        if (!_revokedJtis.ContainsKey(jti) && _revokedJtis.Count >= _maxEntries)
-        {
-            CleanupExpiredJtisCore(now);
+            if (retentionExpiresAt <= now)
+            {
+                return Task.CompletedTask;
+            }
+
+            if (_revokedJtis.TryGetValue(jti, out var previousExpiry))
+            {
+                if (retentionExpiresAt > previousExpiry)
+                {
+                    _revokedJtis[jti] = retentionExpiresAt;
+                }
+
+                return Task.CompletedTask;
+            }
+
             if (_revokedJtis.Count >= _maxEntries)
             {
-                throw new InvalidOperationException(
-                    "In-memory revocation store JTI capacity reached; refusing to evict active revocations.");
+                CleanupExpiredJtisLocked(now);
+                if (_revokedJtis.Count >= _maxEntries)
+                {
+                    throw new InvalidOperationException(
+                        "In-memory revocation store JTI capacity reached; refusing to evict active revocations.");
+                }
             }
-        }
 
-        _ = _revokedJtis.AddOrUpdate(jti, retentionExpiresAt,
-            (_, previousExpiry) => previousExpiry >= retentionExpiresAt ? previousExpiry : retentionExpiresAt);
+            _revokedJtis[jti] = retentionExpiresAt;
+        }
 
         return Task.CompletedTask;
     }
@@ -134,13 +148,16 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
     {
         ValidateId(jti, nameof(jti));
         cancellationToken.ThrowIfCancellationRequested();
-        ThrowIfDisposed();
 
         // Expiration is effective at read time, not only when the five-minute
         // background cleanup removes the dictionary entry. Match the semantics
         // of distributed stores that expire revocation markers on read.
         var now = DateTimeOffset.UtcNow;
-        return Task.FromResult(_revokedJtis.TryGetValue(jti, out var expiresAt) && expiresAt > now);
+        lock (_sync)
+        {
+            ThrowIfDisposed();
+            return Task.FromResult(_revokedJtis.TryGetValue(jti, out var expiresAt) && expiresAt > now);
+        }
     }
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -152,16 +169,20 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
     {
         KeyIdValidator.Validate(keyId);
         cancellationToken.ThrowIfCancellationRequested();
-        ThrowIfDisposed();
-
-        if (!_revokedKeys.ContainsKey(keyId) && _revokedKeys.Count >= _maxEntries)
-        {
-            throw new InvalidOperationException(
-                "In-memory revocation store key capacity reached; refusing to evict active revocations.");
-        }
 
         var revokedAt = DateTimeOffset.UtcNow;
-        _ = _revokedKeys.AddOrUpdate(keyId, revokedAt, (_, __) => revokedAt);
+        lock (_sync)
+        {
+            ThrowIfDisposed();
+
+            if (!_revokedKeys.ContainsKey(keyId) && _revokedKeys.Count >= _maxEntries)
+            {
+                throw new InvalidOperationException(
+                    "In-memory revocation store key capacity reached; refusing to evict active revocations.");
+            }
+
+            _revokedKeys[keyId] = revokedAt;
+        }
 
         return Task.CompletedTask;
     }
@@ -171,9 +192,12 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
     {
         KeyIdValidator.Validate(keyId);
         cancellationToken.ThrowIfCancellationRequested();
-        ThrowIfDisposed();
 
-        return Task.FromResult(_revokedKeys.ContainsKey(keyId));
+        lock (_sync)
+        {
+            ThrowIfDisposed();
+            return Task.FromResult(_revokedKeys.ContainsKey(keyId));
+        }
     }
 
     /// <inheritdoc />
@@ -181,10 +205,12 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
     {
         KeyIdValidator.Validate(keyId);
         cancellationToken.ThrowIfCancellationRequested();
-        ThrowIfDisposed();
 
-        // Idempotent: TryRemove returns false if key doesn't exist, which is fine
-        _ = _revokedKeys.TryRemove(keyId, out _);
+        lock (_sync)
+        {
+            ThrowIfDisposed();
+            _ = _revokedKeys.Remove(keyId);
+        }
 
         return Task.CompletedTask;
     }
@@ -198,16 +224,20 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
     {
         ValidateId(userId, nameof(userId));
         cancellationToken.ThrowIfCancellationRequested();
-        ThrowIfDisposed();
-
-        if (!_revokedUsers.ContainsKey(userId) && _revokedUsers.Count >= _maxEntries)
-        {
-            throw new InvalidOperationException(
-                "In-memory revocation store user capacity reached; refusing to evict active revocations.");
-        }
 
         var revokedAt = DateTimeOffset.UtcNow;
-        _ = _revokedUsers.AddOrUpdate(userId, revokedAt, (_, __) => revokedAt);
+        lock (_sync)
+        {
+            ThrowIfDisposed();
+
+            if (!_revokedUsers.ContainsKey(userId) && _revokedUsers.Count >= _maxEntries)
+            {
+                throw new InvalidOperationException(
+                    "In-memory revocation store user capacity reached; refusing to evict active revocations.");
+            }
+
+            _revokedUsers[userId] = revokedAt;
+        }
 
         return Task.CompletedTask;
     }
@@ -217,9 +247,12 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
     {
         ValidateId(userId, nameof(userId));
         cancellationToken.ThrowIfCancellationRequested();
-        ThrowIfDisposed();
 
-        return Task.FromResult(_revokedUsers.ContainsKey(userId));
+        lock (_sync)
+        {
+            ThrowIfDisposed();
+            return Task.FromResult(_revokedUsers.ContainsKey(userId));
+        }
     }
 
     /// <inheritdoc />
@@ -227,10 +260,12 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
     {
         ValidateId(userId, nameof(userId));
         cancellationToken.ThrowIfCancellationRequested();
-        ThrowIfDisposed();
 
-        // Idempotent: TryRemove returns false if user doesn't exist, which is fine
-        _ = _revokedUsers.TryRemove(userId, out _);
+        lock (_sync)
+        {
+            ThrowIfDisposed();
+            _ = _revokedUsers.Remove(userId);
+        }
 
         return Task.CompletedTask;
     }
@@ -243,33 +278,53 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
     public Task CleanupExpiredEntriesAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        ThrowIfDisposed();
 
-        CleanupExpiredJtisCore(DateTimeOffset.UtcNow);
+        lock (_sync)
+        {
+            ThrowIfDisposed();
+            CleanupExpiredJtisLocked(DateTimeOffset.UtcNow);
+        }
+
         return Task.CompletedTask;
     }
 
-    private void CleanupExpiredJtisCore(DateTimeOffset now)
+    private void CleanupExpiredJtisLocked(DateTimeOffset now)
     {
-        // ConcurrentDictionary supports removal while it is being enumerated.
-        // Avoid snapshotting every expired marker into an O(N) temporary list.
-        // Remove the exact observed pair: a concurrently extended revocation
-        // must not be erased by cleanup of its stale expiry.
-        var conditionalRemover = (ICollection<KeyValuePair<string, DateTimeOffset>>)_revokedJtis;
+#if NETSTANDARD
+        List<string>? expired = null;
         foreach (var entry in _revokedJtis)
         {
             if (entry.Value <= now)
             {
-                _ = conditionalRemover.Remove(entry);
+                expired ??= [];
+                expired.Add(entry.Key);
             }
         }
+
+        if (expired is not null)
+        {
+            foreach (var key in expired)
+            {
+                _ = _revokedJtis.Remove(key);
+            }
+        }
+#else
+        foreach (var entry in _revokedJtis)
+        {
+            if (entry.Value <= now)
+            {
+                _ = _revokedJtis.Remove(entry.Key);
+            }
+        }
+#endif
     }
 
+    // Called only while holding _sync.
     // A disposed revocation store must not return a potentially stale allow
     // decision or accept writes after its background maintenance has stopped.
     private void ThrowIfDisposed()
     {
-        if (Volatile.Read(ref _disposed) != 0)
+        if (_disposed)
         {
             throw new ObjectDisposedException(nameof(InMemoryRevocationStore));
         }
@@ -298,11 +353,17 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
     /// </summary>
     public void Dispose()
     {
-        // A service container and an owning caller may both dispose the same
-        // instance. Only one caller may cancel and dispose the shared CTS.
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        lock (_sync)
         {
-            return;
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            _revokedJtis.Clear();
+            _revokedKeys.Clear();
+            _revokedUsers.Clear();
         }
 
         _cleanupCts.Cancel();
@@ -316,9 +377,6 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
             // expected during disposal
         }
         _cleanupCts.Dispose();
-        _revokedJtis.Clear();
-        _revokedKeys.Clear();
-        _revokedUsers.Clear();
     }
 
     private async Task RunCleanupLoopAsync(CancellationToken cancellationToken)
@@ -335,7 +393,7 @@ public sealed class InMemoryRevocationStore : IRevocationStore, IDisposable
         {
             // graceful shutdown
         }
-        catch (ObjectDisposedException) when (Volatile.Read(ref _disposed) != 0)
+        catch (ObjectDisposedException)
         {
             // Disposal can race a timer tick between its cancellation check
             // and the public cleanup guard. Do not let Dispose fault.

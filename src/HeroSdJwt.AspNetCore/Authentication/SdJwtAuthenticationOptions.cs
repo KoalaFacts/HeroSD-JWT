@@ -96,13 +96,6 @@ public class SdJwtAuthenticationOptions : AuthenticationSchemeOptions
             throw new InvalidOperationException("TokenScheme must be a valid HTTP authentication token.");
         }
 
-        if (VerificationOptions.RequireKeyBinding &&
-            string.IsNullOrWhiteSpace(VerificationOptions.ExpectedKeyBindingAudience))
-        {
-            throw new InvalidOperationException(
-                "ExpectedKeyBindingAudience must be configured when key binding is required to prevent token replay across audiences.");
-        }
-
         // Validate key configuration
         if (KeyResolver == null && FallbackKey == null)
         {

@@ -44,6 +44,6 @@ public sealed class DirectJwtSignerDuplicatePayloadMemberTests
 
         var jwt = new JwtSigner().CreateJwt(payload, signingKey, SignatureAlgorithm.HS256);
 
-        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, signingKey));
+        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, signingKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
     }
 }

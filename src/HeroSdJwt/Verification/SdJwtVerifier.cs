@@ -1,6 +1,7 @@
 using HeroSdJwt.Cryptography;
 using HeroSdJwt.Encoding;
 using HeroSdJwt.Exceptions;
+using HeroSdJwt.Internal;
 using HeroSdJwt.KeyBinding;
 using HeroSdJwt.Models;
 using HeroSdJwt.Presentation;
@@ -269,6 +270,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         catch (ReplayAttackException ex) { return new VerificationResult(ErrorCode.ReplayAttack, ex.Message); }
         catch (AlgorithmConfusionException ex) { return new VerificationResult(ErrorCode.AlgorithmConfusion, ex.Message); }
         catch (AlgorithmNotSupportedException ex) { return new VerificationResult(ErrorCode.UnsupportedAlgorithm, ex.Message); }
+        catch (ObjectDisposedException) { throw; }
         catch (SdJwtException ex) { return new VerificationResult(ex.ErrorCode, $"Verification failed: {ex.Message}"); }
         catch (Exception) { return new VerificationResult(ErrorCode.InvalidInput, "Verification failed"); }
     }
@@ -320,6 +322,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         catch (ReplayAttackException ex) { return new VerificationResult(ErrorCode.ReplayAttack, ex.Message); }
         catch (AlgorithmConfusionException ex) { return new VerificationResult(ErrorCode.AlgorithmConfusion, ex.Message); }
         catch (AlgorithmNotSupportedException ex) { return new VerificationResult(ErrorCode.UnsupportedAlgorithm, ex.Message); }
+        catch (ObjectDisposedException) { throw; }
         catch (SdJwtException ex) { return new VerificationResult(ex.ErrorCode, $"Verification failed: {ex.Message}"); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -374,6 +377,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         catch (ReplayAttackException ex) { return new VerificationResult(ErrorCode.ReplayAttack, ex.Message); }
         catch (AlgorithmConfusionException ex) { return new VerificationResult(ErrorCode.AlgorithmConfusion, ex.Message); }
         catch (AlgorithmNotSupportedException ex) { return new VerificationResult(ErrorCode.UnsupportedAlgorithm, ex.Message); }
+        catch (ObjectDisposedException) { throw; }
         catch (SdJwtException ex) { return new VerificationResult(ex.ErrorCode, $"Verification failed: {ex.Message}"); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -514,6 +518,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         catch (ReplayAttackException ex) { return new VerificationResult(ErrorCode.ReplayAttack, ex.Message); }
         catch (AlgorithmConfusionException ex) { return new VerificationResult(ErrorCode.AlgorithmConfusion, ex.Message); }
         catch (AlgorithmNotSupportedException ex) { return new VerificationResult(ErrorCode.UnsupportedAlgorithm, ex.Message); }
+        catch (ObjectDisposedException) { throw; }
         catch (SdJwtException ex) { return new VerificationResult(ex.ErrorCode, $"Verification failed: {ex.Message}"); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -581,6 +586,14 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         {
             errors.Add(ErrorCode.InvalidInput);
             errorDetails.Add("Invalid presentation format: empty Disclosure or whitespace-only component");
+            return new VerificationResult(errors, string.Join("; ", errorDetails));
+        }
+
+        // RFC 9901 Section 4: reject repeated disclosures before remote key resolution.
+        if (HasDuplicateDisclosures(parts))
+        {
+            errors.Add(ErrorCode.InvalidInput);
+            errorDetails.Add("The same Disclosure must not appear more than once");
             return new VerificationResult(errors, string.Join("; ", errorDetails));
         }
 
@@ -741,7 +754,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
 
                 verificationKey = resolvedKey
                     ?? throw new SdJwtException(
-                        $"Key resolver could not find key for kid '{resolvedKeyId}'",
+                        "Key resolver could not find key for the requested kid",
                         ErrorCode.KeyIdNotFound);
             }
             else
@@ -796,6 +809,34 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
 
         return presentation.Length > Constants.MAX_JWT_SIZE_BYTES / 3 &&
             System.Text.Encoding.UTF8.GetByteCount(presentation) > Constants.MAX_JWT_SIZE_BYTES;
+    }
+
+    private static bool HasDuplicateDisclosures(string[] parts)
+    {
+        HashSet<string>? seen = null;
+        string? first = null;
+        for (int i = 1; i < parts.Length - 1; i++)
+        {
+            var part = parts[i];
+            if (string.IsNullOrWhiteSpace(part))
+            {
+                continue;
+            }
+
+            if (first is null)
+            {
+                first = part;
+                continue;
+            }
+
+            seen ??= new HashSet<string>([first], StringComparer.Ordinal);
+            if (!seen.Add(part))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool HasMalformedPresentationComponents(string[] parts)
@@ -935,12 +976,12 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 bool coreHeaderParsed;
                 if (Base64UrlEncoder.TryDecodeUtf8Bytes(jwt.AsSpan(0, firstDot), coreHeaderScratch, out var coreHeaderLen))
                 {
-                    coreHeaderParsed = JoseHeaderReader.TryParse(coreHeaderScratch[..coreHeaderLen], extractKeyId: _revocationStore is not null, out header);
+                    coreHeaderParsed = JoseHeaderReader.TryParse(coreHeaderScratch[..coreHeaderLen], extractKeyId: true, out header);
                 }
                 else
                 {
                     using var headerLease = Base64UrlEncoder.DecodeUtf8Pooled(jwt.AsSpan(0, firstDot));
-                    coreHeaderParsed = JoseHeaderReader.TryParse(headerLease.Span, extractKeyId: _revocationStore is not null, out header);
+                    coreHeaderParsed = JoseHeaderReader.TryParse(headerLease.Span, extractKeyId: true, out header);
                 }
 
                 if (!coreHeaderParsed)
@@ -985,6 +1026,10 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             try
             {
                 ValidateAlgorithmAgainstKeyType(alg, _options.ExpectedKeyType);
+            }
+            catch (AlgorithmConfusionException)
+            {
+                throw;
             }
             catch (SdJwtException ex)
             {
@@ -1449,12 +1494,21 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 {
                     try
                     {
-                        keyBindingValid = _keyBindingValidator.ValidateKeyBinding(
-                            keyBindingJwt,
-                            holderPublicKey,
-                            sdJwtHash,
-                            [kbAudience],
-                            _options.ExpectedNonce);
+                        keyBindingValid = _keyBindingValidator is KeyBindingValidator builtInKbValidator &&
+                            _keyBindingValidator.GetType() == typeof(KeyBindingValidator)
+                            ? builtInKbValidator.ValidateKeyBinding(
+                                keyBindingJwt,
+                                holderPublicKey,
+                                sdJwtHash,
+                                [kbAudience],
+                                _options.ExpectedNonce,
+                                _options.ClockSkew)
+                            : _keyBindingValidator.ValidateKeyBinding(
+                                keyBindingJwt,
+                                holderPublicKey,
+                                sdJwtHash,
+                                [kbAudience],
+                                _options.ExpectedNonce);
                     }
                     catch (OperationCanceledException)
                     {
@@ -1488,7 +1542,8 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
             }
 
             // Reconstruction must also succeed before the stateful replay admission.
-            var disclosedClaims = ExtractDisclosedClaims(jwt, disclosures, algorithm);
+            var (disclosedClaims, structuralNestedPaths, structuralArrayElementPaths) =
+                ExtractDisclosedClaimsWithProvenance(jwt, disclosures, algorithm);
             cancellationToken.ThrowIfCancellationRequested();
 
             // Revocation can be a remote read. Do not contact the store for
@@ -1541,7 +1596,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 }
             }
 
-            return new VerificationResult(disclosedClaims);
+            return new VerificationResult(disclosedClaims, structuralNestedPaths, structuralArrayElementPaths);
         }
         finally
         {
@@ -1587,7 +1642,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 "sha-384" => HashAlgorithm.Sha384,
                 "sha-512" => HashAlgorithm.Sha512,
                 _ => throw new SdJwtException(
-                    $"Unsupported hash algorithm: {algString}. Supported: sha-256, sha-384, sha-512",
+                    "Unsupported _sd_alg hash algorithm. Supported: sha-256, sha-384, sha-512",
                     ErrorCode.UnsupportedAlgorithm)
             };
         }
@@ -1624,27 +1679,34 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
     /// Uses DisclosureClaimPathMapper to determine full paths by analyzing JWT structure.
     /// Supports both object property disclosures (3-element) and array element disclosures (2-element).
     /// </summary>
-    private Dictionary<string, JsonElement> ExtractDisclosedClaims(
-        string jwt,
-        List<string> disclosures,
-        HashAlgorithm algorithm)
+    private (Dictionary<string, JsonElement> Claims, HashSet<string> StructuralNestedPaths, HashSet<string> StructuralArrayElementPaths)
+        ExtractDisclosedClaimsWithProvenance(
+            string jwt,
+            List<string> disclosures,
+            HashAlgorithm algorithm)
     {
-        var claims = new Dictionary<string, JsonElement>();
+        var claims = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        var structuralNestedPaths = new HashSet<string>(StringComparer.Ordinal);
+        var structuralArrayElementPaths = new HashSet<string>(StringComparer.Ordinal);
 
         if (disclosures.Count == 0)
         {
-            return claims;
+            return (claims, structuralNestedPaths, structuralArrayElementPaths);
         }
 
         try
         {
-            // Build claim path mapping using the mapper
+            // Build claim path mapping with structural provenance
             var sdJwt = new SdJwt(jwt, disclosures, algorithm);
             var mapper = new DisclosureClaimPathMapper();
-            var claimPathToIndex = mapper.BuildClaimPathMapping(sdJwt);
+            var (claimPathToIndex, mappedNestedPaths, mappedArrayPaths) =
+                mapper.BuildClaimPathMappingWithProvenance(sdJwt);
 
-            // Extract claim values using full paths
-            // Skip intermediate objects that contain _sd arrays (they're reconstruction helpers, not actual claims)
+            structuralNestedPaths = mappedNestedPaths;
+            structuralArrayElementPaths = mappedArrayPaths;
+
+            // Extract claim values using full paths, stripping SD-JWT protocol controls
+            // (_sd, _sd_alg, and unmatched {"...": ...} array placeholders) per RFC 9901 §7.3.
             foreach (var (fullPath, disclosureIndex) in claimPathToIndex)
             {
                 var disclosure = disclosures[disclosureIndex];
@@ -1663,34 +1725,183 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                 {
                     // Object property disclosure: [salt, claim_name, claim_value]
                     var claimValue = array[2];
-
-                    // Skip intermediate nested objects (those containing _sd arrays)
-                    // These are needed for presentation but not for final disclosed claims
                     bool isIntermediateObject = claimValue.ValueKind == JsonValueKind.Object &&
                                                claimValue.TryGetProperty("_sd", out _);
 
-                    if (!isIntermediateObject)
+                    if (isIntermediateObject)
                     {
-                        // Retain only the value, not the entire parsed Disclosure document.
-                        claims[fullPath] = claimValue.Clone();
+                        var childPrefix = fullPath + ".";
+                        var hasDisclosedChild = false;
+                        foreach (var mappedKey in claimPathToIndex.Keys)
+                        {
+                            if (mappedKey.StartsWith(childPrefix, StringComparison.Ordinal))
+                            {
+                                hasDisclosedChild = true;
+                                break;
+                            }
+                        }
+
+                        if (hasDisclosedChild)
+                        {
+                            // Emit plaintext sibling properties at nested paths so they are
+                            // preserved without causing an ancestor/descendant collision.
+                            foreach (var prop in claimValue.EnumerateObject())
+                            {
+                                if (prop.Name is "_sd" or "_sd_alg")
+                                {
+                                    continue;
+                                }
+
+                                var siblingPath = $"{childPrefix}{prop.Name}";
+                                claims[siblingPath] = StripSdControls(prop.Value);
+                                _ = structuralNestedPaths.Add(siblingPath);
+                            }
+                        }
+                        else
+                        {
+                            // No child disclosures were presented; keep object and plaintext siblings with _sd stripped.
+                            claims[fullPath] = StripSdControls(claimValue);
+                        }
+                    }
+                    else
+                    {
+                        claims[fullPath] = StripSdControls(claimValue);
                     }
                 }
                 else if (arrayLength == 2)
                 {
                     // Array element disclosure: [salt, claim_value]
-                    var claimValue = array[1];
-
-                    // Retain only the value, not the entire parsed Disclosure document.
-                    claims[fullPath] = claimValue.Clone();
+                    claims[fullPath] = StripSdControls(array[1]);
                 }
             }
         }
-        catch (Exception ex)
+        catch (MalformedDisclosureException)
         {
-            throw new SdJwtException("Disclosure reconstruction failed", ErrorCode.MalformedDisclosure, ex);
+            throw new SdJwtException("Disclosure reconstruction failed", ErrorCode.MalformedDisclosure);
+        }
+        catch (SdJwtException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            throw new SdJwtException("Disclosure reconstruction failed", ErrorCode.MalformedDisclosure);
         }
 
-        return claims;
+        return (claims, structuralNestedPaths, structuralArrayElementPaths);
+    }
+
+    private static JsonElement StripSdControls(JsonElement value)
+    {
+        if (!ContainsAnySdControl(value, depth: 0))
+        {
+            return value.Clone();
+        }
+
+        using var buffer = PooledByteBufferWriter.Rent(256);
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            WriteWithoutSdControls(writer, value, depth: 0);
+        }
+
+        using var doc = JsonDocument.Parse(buffer.WrittenMemory);
+        return doc.RootElement.Clone();
+    }
+
+    private static bool ContainsAnySdControl(JsonElement value, int depth)
+    {
+        if (depth > 64)
+        {
+            throw new SdJwtException("Disclosure value exceeds maximum nesting depth", ErrorCode.MalformedDisclosure);
+        }
+
+        if (value.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in value.EnumerateObject())
+            {
+                if (prop.Name is "_sd" or "_sd_alg" || ContainsAnySdControl(prop.Value, depth + 1))
+                {
+                    return true;
+                }
+            }
+        }
+        else if (value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in value.EnumerateArray())
+            {
+                if (IsArrayPlaceholderElement(item) || ContainsAnySdControl(item, depth + 1))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsArrayPlaceholderElement(JsonElement item)
+    {
+        if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("...", out _))
+        {
+            return false;
+        }
+
+        var count = 0;
+        foreach (var _ in item.EnumerateObject())
+        {
+            count++;
+            if (count > 1)
+            {
+                return false;
+            }
+        }
+
+        return count == 1;
+    }
+
+    private static void WriteWithoutSdControls(Utf8JsonWriter writer, JsonElement value, int depth)
+    {
+        if (depth > 64)
+        {
+            throw new SdJwtException("Disclosure value exceeds maximum nesting depth", ErrorCode.MalformedDisclosure);
+        }
+
+        if (value.ValueKind == JsonValueKind.Object)
+        {
+            writer.WriteStartObject();
+            foreach (var prop in value.EnumerateObject())
+            {
+                if (prop.Name is "_sd" or "_sd_alg")
+                {
+                    continue;
+                }
+
+                writer.WritePropertyName(prop.Name);
+                WriteWithoutSdControls(writer, prop.Value, depth + 1);
+            }
+
+            writer.WriteEndObject();
+            return;
+        }
+
+        if (value.ValueKind == JsonValueKind.Array)
+        {
+            writer.WriteStartArray();
+            foreach (var item in value.EnumerateArray())
+            {
+                if (IsArrayPlaceholderElement(item))
+                {
+                    continue;
+                }
+
+                WriteWithoutSdControls(writer, item, depth + 1);
+            }
+
+            writer.WriteEndArray();
+            return;
+        }
+
+        value.WriteTo(writer);
     }
 
     /// <summary>
@@ -2019,39 +2230,6 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         }
     }
 
-    private static IReadOnlyList<string> ExtractAudiences(JsonElement payload)
-    {
-        if (!payload.TryGetProperty("aud", out var audElement))
-        {
-            return [];
-        }
-
-        if (audElement.ValueKind == JsonValueKind.String)
-        {
-            var value = audElement.GetString();
-            return value is null || string.IsNullOrWhiteSpace(value)
-                ? []
-                : [value];
-        }
-
-        if (audElement.ValueKind == JsonValueKind.Array)
-        {
-            var audiences = new List<string>();
-            foreach (var item in audElement.EnumerateArray())
-            {
-                if (item.ValueKind == JsonValueKind.String &&
-                    item.GetString() is { Length: > 0 } value)
-                {
-                    audiences.Add(value);
-                }
-            }
-
-            return audiences;
-        }
-
-        return [];
-    }
-
     /// <summary>
     /// Scan at most the permitted number of presentation separators before
     /// allocating any component strings. Count-limited string.Split still
@@ -2096,32 +2274,5 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
     /// Ensures the JWT 'alg' header value aligns with the expected verification key type to prevent alg/key confusion.
     /// </summary>
     private static void ValidateAlgorithmAgainstKeyType(string alg, VerificationKeyType expectedKeyType)
-    {
-        if (string.IsNullOrWhiteSpace(alg))
-        {
-            throw new SdJwtException("JWT 'alg' claim cannot be empty", ErrorCode.InvalidInput);
-        }
-
-        bool isHmac = alg.StartsWith("HS", StringComparison.OrdinalIgnoreCase);
-        bool isAsymmetric =
-            alg.StartsWith("RS", StringComparison.OrdinalIgnoreCase) ||
-            alg.StartsWith("PS", StringComparison.OrdinalIgnoreCase) ||
-            alg.StartsWith("ES", StringComparison.OrdinalIgnoreCase) ||
-            alg.Equals("EdDSA", StringComparison.OrdinalIgnoreCase) ||
-            alg.StartsWith("MLDSA", StringComparison.OrdinalIgnoreCase);
-
-        if (expectedKeyType == VerificationKeyType.Asymmetric && isHmac)
-        {
-            throw new SdJwtException(
-                "HMAC-based algorithms (HS*) are not allowed when using asymmetric verification keys.",
-                ErrorCode.AlgorithmConfusion);
-        }
-
-        if (expectedKeyType == VerificationKeyType.Symmetric && isAsymmetric)
-        {
-            throw new SdJwtException(
-                "Asymmetric algorithms (RS/PS/ES/EdDSA/MLDSA) are not allowed when using symmetric verification keys.",
-                ErrorCode.AlgorithmConfusion);
-        }
-    }
+        => SignatureValidator.ValidateAlgorithmMatchesKeyType(alg, expectedKeyType);
 }

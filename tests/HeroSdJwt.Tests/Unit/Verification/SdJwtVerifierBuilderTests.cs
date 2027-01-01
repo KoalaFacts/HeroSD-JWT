@@ -193,6 +193,8 @@ public class SdJwtVerifierBuilderTests
 
         // Act
         var verifier = SdJwtVerifierBuilder.Create()
+            .RequireKeyBinding()
+            .WithExpectedKeyBindingAudience("https://rp.example.com")
             .WithExpectedNonce(nonce)
             .Build();
 

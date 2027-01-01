@@ -130,7 +130,9 @@ public class NestedSelectivePathAdmissionTests
 
         var presentation = new SdJwtPresenter().CreatePresentation(sdJwt, ["profile.contact.email"]);
 
-        Assert.Equal(2, sdJwt.Disclosures.Count);
-        Assert.Equal(2, presentation.SelectedDisclosures.Count);
+        // RFC 9901 §6.2: only 'profile.contact.email' was requested, so 'contact' stays
+        // inline in 'profile' with its non-selective sibling 'phone' visible.
+        _ = Assert.Single(sdJwt.Disclosures);
+        _ = Assert.Single(presentation.SelectedDisclosures);
     }
 }

@@ -58,9 +58,9 @@ public class StrictJoseBase64UrlTests
         var aliasSignature = signature[..^1] + alphabet[lastValue + 1];
         var validator = new SignatureValidator();
 
-        Assert.True(validator.VerifyJwtSignature(input + "." + signature, key));
+        Assert.True(validator.VerifyJwtSignature(input + "." + signature, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         var exception = Assert.Throws<SdJwtException>(() =>
-            validator.VerifyJwtSignature(input + "." + aliasSignature, key));
+            validator.VerifyJwtSignature(input + "." + aliasSignature, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         Assert.Equal(ErrorCode.InvalidInput, exception.ErrorCode);
     }
 
@@ -89,7 +89,7 @@ public class StrictJoseBase64UrlTests
 
         // A correct MAC does not make a malformed compact JWS payload valid.
         var exception = Assert.Throws<SdJwtException>(() =>
-            new SignatureValidator().VerifyJwtSignature(input + "." + signature, key));
+            new SignatureValidator().VerifyJwtSignature(input + "." + signature, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         Assert.Equal(ErrorCode.InvalidInput, exception.ErrorCode);
     }
 
@@ -102,7 +102,7 @@ public class StrictJoseBase64UrlTests
         var signature = Base64UrlEncoder.Encode(
             HMACSHA256.HashData(key, System.Text.Encoding.ASCII.GetBytes(input)));
 
-        Assert.True(new SignatureValidator().VerifyJwtSignature(input + "." + signature, key));
+        Assert.True(new SignatureValidator().VerifyJwtSignature(input + "." + signature, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
     }
 
 

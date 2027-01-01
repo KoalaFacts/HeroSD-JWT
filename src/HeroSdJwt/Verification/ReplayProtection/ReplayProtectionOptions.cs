@@ -7,9 +7,9 @@ public class ReplayProtectionOptions
 {
     /// <summary>
     /// Gets or sets whether replay protection is enabled.
-    /// Default: <c>false</c> (opt-in feature).
+    /// Default: <c>true</c> (fail-closed when a <see cref="JtiValidator"/> is wired into verification).
     /// </summary>
-    public bool Enabled { get; set; } = false;
+    public bool Enabled { get; set; } = true;
 
     /// <summary>
     /// Gets or sets behavior for transient cache transport failures and timeouts.

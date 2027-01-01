@@ -177,6 +177,13 @@ public sealed class SdJwtSigningKey : IDisposable
             _ => throw new ArgumentException($"Algorithm '{algorithm}' is not an ML-DSA algorithm.", nameof(algorithm))
         };
 
+        // Require ASN.1 DER SEQUENCE framing so raw 32-byte secrets (e.g. HMAC/Ed25519 keys)
+        // cannot be silently accepted as FIPS 204 seeds.
+        if (pkcs8PrivateKey.IsEmpty || pkcs8PrivateKey[0] != 0x30)
+        {
+            throw new ArgumentException($"Invalid {algorithm} private key format: expected PKCS#8 DER SEQUENCE.", nameof(pkcs8PrivateKey));
+        }
+
         try
         {
             var handle = MLDsaKeyHandle.ImportPrivateKey(pkcs8PrivateKey, level);
@@ -189,11 +196,32 @@ public sealed class SdJwtSigningKey : IDisposable
     }
 #endif
 
+#if NETSTANDARD
+    private readonly object _cryptoSync = new();
+#endif
+
     internal bool TrySign(ReadOnlySpan<byte> data, Span<byte> destination, out int bytesWritten)
     {
         EnterUse();
         try
         {
+#if NETSTANDARD
+            if (Algorithm is SignatureAlgorithm.RS256 or SignatureAlgorithm.PS256 or SignatureAlgorithm.ES256 or SignatureAlgorithm.ES384 or SignatureAlgorithm.ES512)
+            {
+                lock (_cryptoSync)
+                {
+                    return Algorithm switch
+                    {
+                        SignatureAlgorithm.RS256 => _rsaHandle!.TrySign(data, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1, destination, out bytesWritten),
+                        SignatureAlgorithm.PS256 => _rsaHandle!.TrySign(data, HashAlgorithmName.SHA256, RSASignaturePadding.Pss, destination, out bytesWritten),
+                        SignatureAlgorithm.ES256 => _ecdsaHandle!.TrySign(data, HashAlgorithmName.SHA256, destination, out bytesWritten),
+                        SignatureAlgorithm.ES384 => _ecdsaHandle!.TrySign(data, HashAlgorithmName.SHA384, destination, out bytesWritten),
+                        SignatureAlgorithm.ES512 => _ecdsaHandle!.TrySign(data, HashAlgorithmName.SHA512, destination, out bytesWritten),
+                        _ => throw new NotSupportedException($"Algorithm '{Algorithm}' is not supported.")
+                    };
+                }
+            }
+#endif
             return Algorithm switch
             {
                 SignatureAlgorithm.HS256 => CryptoSignatures.TryComputeHmacSha256(GetRawKeyOrThrow(), data, destination, out bytesWritten),
@@ -231,6 +259,11 @@ public sealed class SdJwtSigningKey : IDisposable
             if ((current & DISPOSED_FLAG) != 0)
             {
                 throw new ObjectDisposedException(nameof(SdJwtSigningKey));
+            }
+
+            if (current == int.MaxValue)
+            {
+                throw new InvalidOperationException("Key handle reference count overflow.");
             }
 
             if (Interlocked.CompareExchange(ref _state, current + 1, current) == current)

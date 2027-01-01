@@ -66,6 +66,12 @@ internal readonly struct ClaimPath
     }
 
     /// <summary>
+    /// Maximum nesting depth permitted for dotted claim path expressions.
+    /// Prevents quadratic memory amplification and stack overflow during reconstruction.
+    /// </summary>
+    public const int MAX_PATH_DEPTH = 32;
+
+    /// <summary>
     /// Parses a claim specification into a ClaimPath.
     /// Supports formats:
     /// - Simple: "claimName"
@@ -118,6 +124,11 @@ internal readonly struct ClaimPath
                 }
 
                 var pathComponents = claimSpec.Split('.');
+
+                if (pathComponents.Length > MAX_PATH_DEPTH)
+                {
+                    throw new ArgumentException($"Invalid claim specification '{claimSpec}': exceeds maximum path depth of {MAX_PATH_DEPTH}", nameof(claimSpec));
+                }
 
                 // Validate each component is non-empty
                 foreach (var component in pathComponents)

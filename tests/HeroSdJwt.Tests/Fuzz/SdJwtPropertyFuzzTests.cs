@@ -322,7 +322,7 @@ public class SdJwtPropertyFuzzTests
                 var jwt = jwtInput + "." + Base64UrlEncoder.Encode(HMACSHA256.HashData(_hmacKey, System.Text.Encoding.UTF8.GetBytes(jwtInput)));
 
                 var resolverCalls = 0;
-                Assert.Equal(ErrorCode.InvalidInput, Assert.Throws<SdJwtException>(() => sigValidator.VerifyJwtSignature(jwt, _hmacKey)).ErrorCode);
+                Assert.Equal(ErrorCode.InvalidInput, Assert.Throws<SdJwtException>(() => sigValidator.VerifyJwtSignature(jwt, _hmacKey, VerificationKeyType.Symmetric)).ErrorCode);
                 Assert.Equal(ErrorCode.InvalidInput, Assert.Throws<SdJwtException>(() => sigValidator.VerifyJwtSignature(jwt.AsSpan(), hmacHandle)).ErrorCode);
                 Assert.Equal(ErrorCode.InvalidInput, Assert.Throws<SdJwtException>(() => sigValidator.VerifyJwtSignature(jwt.AsSpan(), _ =>
                 {

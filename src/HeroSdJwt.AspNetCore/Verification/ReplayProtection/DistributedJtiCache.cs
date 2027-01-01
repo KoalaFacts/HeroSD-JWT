@@ -1,3 +1,4 @@
+using HeroSdJwt.Primitives;
 using HeroSdJwt.Verification.ReplayProtection;
 using Microsoft.Extensions.Caching.Distributed;
 
@@ -113,6 +114,16 @@ public sealed class DistributedJtiCache : IJtiCache
         if (string.IsNullOrWhiteSpace(jti))
         {
             throw new ArgumentException("JTI cannot be empty or whitespace", nameof(jti));
+        }
+
+        if (issuer.Length > Constants.MAX_JWT_SIZE_BYTES)
+        {
+            throw new ArgumentException($"Issuer exceeds maximum allowed length of {Constants.MAX_JWT_SIZE_BYTES}", nameof(issuer));
+        }
+
+        if (jti.Length > Constants.MAX_JWT_SIZE_BYTES)
+        {
+            throw new ArgumentException($"JTI exceeds maximum allowed length of {Constants.MAX_JWT_SIZE_BYTES}", nameof(jti));
         }
     }
 }

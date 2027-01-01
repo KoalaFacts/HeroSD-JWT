@@ -2,6 +2,7 @@ using HeroSdJwt.Cryptography;
 using HeroSdJwt.Models;
 using HeroSdJwt.Presentation;
 using HeroSdJwt.Verification;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Constants = HeroSdJwt.Primitives.Constants;
@@ -143,15 +144,48 @@ public sealed class SdJwtIssuer(
     {
         ArgumentNullException.ThrowIfNull(claims);
         ArgumentNullException.ThrowIfNull(selectivelyDisclosableClaims);
+        if (hashAlgorithm is not (HashAlgorithm.Sha256 or HashAlgorithm.Sha384 or HashAlgorithm.Sha512))
+        {
+            throw new ArgumentOutOfRangeException(nameof(hashAlgorithm), hashAlgorithm, "Hash algorithm must be Sha256, Sha384, or Sha512.");
+        }
         ArgumentOutOfRangeException.ThrowIfNegative(decoyDigestCount, nameof(decoyDigestCount));
         ArgumentOutOfRangeException.ThrowIfGreaterThan(
             decoyDigestCount, DecoyDigestGenerator.MAXIMUM_DECOY_DIGESTS, nameof(decoyDigestCount));
 
-        // Normalize to case-sensitive JSON names even if the caller supplied
-        // a dictionary with a case-insensitive comparer. Registered JWT claim
-        // names (including exp) must be matched with ordinal case sensitivity.
-        // An owned copy also prevents subsequent changes to caller-owned data.
-        var modifiedClaims = new Dictionary<string, object>(claims, StringComparer.Ordinal);
+        // Normalize to case-sensitive JSON names and snapshot non-scalar values once
+        // to eliminate double-enumeration TOCTOU and unbounded lazy IEnumerable DoS.
+        var modifiedClaims = new Dictionary<string, object>(claims.Count, StringComparer.Ordinal);
+        foreach (var kvp in claims)
+        {
+            if (kvp.Value is null or string or bool or int or long or double or decimal or float or short or byte or sbyte or ushort or uint or ulong or Guid or DateTime or DateTimeOffset or Uri)
+            {
+                modifiedClaims[kvp.Key] = kvp.Value!;
+            }
+            else if (kvp.Value is JsonElement je)
+            {
+                if (je.ValueKind == JsonValueKind.Undefined)
+                {
+                    throw new ArgumentException("Claim value cannot be an undefined JsonElement.", nameof(claims));
+                }
+
+                modifiedClaims[kvp.Key] = je.Clone();
+            }
+            else
+            {
+                try
+                {
+                    using var snapshotDoc = JwtSigner.SerializeClaimValueDocument(kvp.Value);
+                    modifiedClaims[kvp.Key] = snapshotDoc.RootElement.Clone();
+                }
+                catch (InvalidOperationException ex)
+                {
+                    throw new ArgumentException(
+                        $"Claim '{kvp.Key}' exceeds maximum nesting depth or contains a circular reference.",
+                        nameof(claims),
+                        ex);
+                }
+            }
+        }
 
         // Default to short-lived credentials without mutating the caller's
         // dictionary. RFC 9901 permits application profiles to manage lifetime
@@ -164,9 +198,19 @@ public sealed class SdJwtIssuer(
 
         if (hasExplicitExpiration)
         {
-            if (expClaim is int or long)
+            if (expClaim is int)
             {
-                // Integer Unix timestamps are always representable numeric dates.
+                // Every Int32 Unix timestamp is in the supported NumericDate range.
+            }
+            else if (expClaim is long expSeconds)
+            {
+                if (expSeconds < DateTimeOffset.MinValue.ToUnixTimeSeconds() ||
+                    expSeconds > DateTimeOffset.MaxValue.ToUnixTimeSeconds())
+                {
+                    throw new ArgumentException(
+                        "The 'exp' claim must be a representable numeric Unix timestamp (seconds since epoch).",
+                        nameof(claims));
+                }
             }
             else
             {
@@ -463,15 +507,21 @@ public sealed class SdJwtIssuer(
                 }
             }
 
-            // Add decoy digests for privacy protection if requested
-            // Per SD-JWT spec section 4.2.5: "The use of decoy digests is RECOMMENDED when the
-            // number of claims (or the existence of particular claims) can be a side-channel
-            // disclosing information about the End-User."
+            // Add decoy digests for privacy protection if requested, and always
+            // CSPRNG-shuffle _sd digests per RFC 9901 §4.2.5 / §9.8 to avoid leaking schema order.
             if (decoyDigestCount > 0)
             {
                 var _decoyGenerator = new DecoyDigestGenerator(_digestCalculator);
                 var decoyDigests = _decoyGenerator.GenerateDecoyDigests(decoyDigestCount, hashAlgorithm);
                 digests = _decoyGenerator.InterleaveDecoys(digests, decoyDigests);
+            }
+            else if (digests.Count > 1)
+            {
+                for (var i = digests.Count - 1; i > 0; i--)
+                {
+                    var j = RandomNumberGenerator.GetInt32(i + 1);
+                    (digests[i], digests[j]) = (digests[j], digests[i]);
+                }
             }
 
             // Step 3: Build JWT payload
@@ -504,11 +554,18 @@ public sealed class SdJwtIssuer(
             // Per RFC 7800 and SD-JWT spec section 4.3, use proper JWK format
             if (holderPublicKey != null)
             {
+                if (modifiedClaims.ContainsKey("cnf"))
+                {
+                    throw new ArgumentException(
+                        "Cannot specify both a 'cnf' claim and a holder public key.",
+                        nameof(claims));
+                }
+
                 var jwk = _ecPublicKeyConverter.ToJwk(holderPublicKey);
                 payload["cnf"] = new Dictionary<string, object>
-            {
-                { "jwk", jwk }
-            };
+                {
+                    { "jwk", jwk }
+                };
             }
 
             // Step 3: Create JWT using reusable handle or raw key bytes
@@ -542,6 +599,45 @@ public sealed class SdJwtIssuer(
     /// </summary>
     private static void ValidateRegisteredClaimRepresentation(string claimName, object? claimValue)
     {
+        if (claimName == "cnf")
+        {
+            using var cnfDoc = JwtSigner.SerializeClaimValueDocument(claimValue);
+            var cnf = cnfDoc.RootElement;
+            if (cnf.ValueKind != JsonValueKind.Object)
+            {
+                throw new ArgumentException("The 'cnf' claim must be a JSON object.", "claims");
+            }
+
+            if (cnf.TryGetProperty("_sd", out _))
+            {
+                throw new ArgumentException("The 'cnf' claim must not contain an '_sd' array.", "claims");
+            }
+
+            if (cnf.TryGetProperty("jwk", out var jwkElement))
+            {
+                if (cnf.TryGetProperty("jwe", out _) ||
+                    cnf.TryGetProperty("jku", out _) ||
+                    cnf.TryGetProperty("kid", out _) ||
+                    cnf.TryGetProperty("jkt", out _) ||
+                    cnf.TryGetProperty("x5t#S256", out _))
+                {
+                    throw new ArgumentException("The 'cnf' claim must contain only one holder key confirmation method.", "claims");
+                }
+
+                if (jwkElement.ValueKind != JsonValueKind.Object)
+                {
+                    throw new ArgumentException("The 'cnf.jwk' member must be a JSON object per RFC 7800.", "claims");
+                }
+
+                if (jwkElement.TryGetProperty("d", out _) || jwkElement.TryGetProperty("k", out _))
+                {
+                    throw new ArgumentException("The 'cnf.jwk' member must not contain private or symmetric key material.", "claims");
+                }
+            }
+
+            return;
+        }
+
         if (claimName is not ("iss" or "sub" or "jti" or "aud" or "nbf" or "iat"))
         {
             return;

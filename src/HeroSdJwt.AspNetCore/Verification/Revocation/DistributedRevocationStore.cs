@@ -7,12 +7,26 @@ namespace HeroSdJwt.AspNetCore.Verification.Revocation;
 /// <summary>
 /// Distributed <see cref="IRevocationStore"/> backed by <see cref="IDistributedCache"/> for multi-node deployments.
 /// </summary>
-public sealed class DistributedRevocationStore(IDistributedCache cache, string keyPrefix = "sdjwt:revocation") : IRevocationStore
+public sealed class DistributedRevocationStore : IRevocationStore
 {
     private static readonly byte[] _markerBytes = [(byte)'1'];
 
-    private readonly IDistributedCache _cache = cache ?? throw new ArgumentNullException(nameof(cache));
-    private readonly string _keyPrefix = string.IsNullOrWhiteSpace(keyPrefix) ? "sdjwt:revocation" : keyPrefix.Trim();
+    private readonly IAtomicRevocationCache _atomicCache;
+    private readonly string _keyPrefix;
+
+    /// <summary>
+    /// Creates a distributed revocation store backed by an <see cref="IAtomicRevocationCache"/>.
+    /// Ordinary <see cref="IDistributedCache"/> instances are rejected fail-closed at construction time.
+    /// </summary>
+    public DistributedRevocationStore(IDistributedCache cache, string keyPrefix = "sdjwt:revocation")
+    {
+        ArgumentNullException.ThrowIfNull(cache);
+        _atomicCache = cache as IAtomicRevocationCache
+            ?? throw new NotSupportedException(
+                "Distributed revocation requires IAtomicRevocationCache with backend-atomic " +
+                "create-or-extend expiration and permanent marker storage. Register a compliant provider or an IRevocationStore implementation.");
+        _keyPrefix = string.IsNullOrWhiteSpace(keyPrefix) ? "sdjwt:revocation" : keyPrefix.Trim();
+    }
 
     /// <inheritdoc />
     public async Task RevokeJtiAsync(string jti, DateTimeOffset expiresAt, CancellationToken cancellationToken = default)
@@ -36,19 +50,8 @@ public sealed class DistributedRevocationStore(IDistributedCache cache, string k
             return;
         }
 
-        // A generic IDistributedCache.SetAsync overwrites the expiration of a
-        // previous revocation. Concurrent callers with shorter expirations can
-        // therefore re-admit an otherwise revoked, still-valid credential.
-        // Only a backend-atomic monotonic expiration update is safe.
-        if (_cache is not IAtomicRevocationCache atomicCache)
-        {
-            throw new NotSupportedException(
-                "Distributed JTI revocation requires IAtomicRevocationCache with backend-atomic " +
-                "create-or-extend expiration. Register a compliant provider or an IRevocationStore implementation.");
-        }
-
         var key = BuildJtiKey(jti);
-        await atomicCache.SetOrExtendAsync(
+        await _atomicCache.SetOrExtendAsync(
             key, _markerBytes, retentionExpiresAt, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
     }
@@ -60,7 +63,7 @@ public sealed class DistributedRevocationStore(IDistributedCache cache, string k
         cancellationToken.ThrowIfCancellationRequested();
 
         var key = BuildJtiKey(jti);
-        var value = await _cache.GetAsync(key, cancellationToken).ConfigureAwait(false);
+        var value = await _atomicCache.GetAsync(key, cancellationToken).ConfigureAwait(false);
         // A backend can return normally after the caller canceled its read.
         // Never expose that stale result as a revocation decision.
         cancellationToken.ThrowIfCancellationRequested();
@@ -74,7 +77,7 @@ public sealed class DistributedRevocationStore(IDistributedCache cache, string k
         cancellationToken.ThrowIfCancellationRequested();
 
         var key = BuildKeyIdKey(keyId);
-        await _cache.SetAsync(key, _markerBytes, new DistributedCacheEntryOptions(), cancellationToken).ConfigureAwait(false);
+        await _atomicCache.SetPermanentAsync(key, _markerBytes, cancellationToken).ConfigureAwait(false);
         // A backend can commit the revocation despite cancellation.
         cancellationToken.ThrowIfCancellationRequested();
     }
@@ -86,7 +89,7 @@ public sealed class DistributedRevocationStore(IDistributedCache cache, string k
         cancellationToken.ThrowIfCancellationRequested();
 
         var key = BuildKeyIdKey(keyId);
-        var value = await _cache.GetAsync(key, cancellationToken).ConfigureAwait(false);
+        var value = await _atomicCache.GetAsync(key, cancellationToken).ConfigureAwait(false);
         // A backend can return normally after the caller canceled its read.
         // Never expose that stale result as a revocation decision.
         cancellationToken.ThrowIfCancellationRequested();
@@ -100,7 +103,7 @@ public sealed class DistributedRevocationStore(IDistributedCache cache, string k
         cancellationToken.ThrowIfCancellationRequested();
 
         var key = BuildKeyIdKey(keyId);
-        await _cache.RemoveAsync(key, cancellationToken).ConfigureAwait(false);
+        await _atomicCache.RemoveAsync(key, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
     }
 
@@ -111,7 +114,7 @@ public sealed class DistributedRevocationStore(IDistributedCache cache, string k
         cancellationToken.ThrowIfCancellationRequested();
 
         var key = BuildUserIdKey(userId);
-        await _cache.SetAsync(key, _markerBytes, new DistributedCacheEntryOptions(), cancellationToken).ConfigureAwait(false);
+        await _atomicCache.SetPermanentAsync(key, _markerBytes, cancellationToken).ConfigureAwait(false);
         // A backend can commit the revocation despite cancellation.
         cancellationToken.ThrowIfCancellationRequested();
     }
@@ -123,7 +126,7 @@ public sealed class DistributedRevocationStore(IDistributedCache cache, string k
         cancellationToken.ThrowIfCancellationRequested();
 
         var key = BuildUserIdKey(userId);
-        var value = await _cache.GetAsync(key, cancellationToken).ConfigureAwait(false);
+        var value = await _atomicCache.GetAsync(key, cancellationToken).ConfigureAwait(false);
         // A backend can return normally after the caller canceled its read.
         // Never expose that stale result as a revocation decision.
         cancellationToken.ThrowIfCancellationRequested();
@@ -137,7 +140,7 @@ public sealed class DistributedRevocationStore(IDistributedCache cache, string k
         cancellationToken.ThrowIfCancellationRequested();
 
         var key = BuildUserIdKey(userId);
-        await _cache.RemoveAsync(key, cancellationToken).ConfigureAwait(false);
+        await _atomicCache.RemoveAsync(key, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
     }
 

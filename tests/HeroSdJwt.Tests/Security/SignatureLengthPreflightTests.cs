@@ -33,7 +33,10 @@ public sealed class SignatureLengthPreflightTests
         }
 
         var jwt = CreateJwt(algorithm, invalidSignatureLength, includeKeyId: true);
-        Assert.False(new SignatureValidator().VerifyJwtSignature(jwt, Resolver));
+        var expectedKeyType = algorithm.StartsWith("HS", StringComparison.Ordinal)
+            ? HeroSdJwt.Primitives.VerificationKeyType.Symmetric
+            : HeroSdJwt.Primitives.VerificationKeyType.Asymmetric;
+        Assert.False(new SignatureValidator().VerifyJwtSignature(jwt, Resolver, null, expectedKeyType));
         Assert.False(wasCalled, "A structurally impossible signature must not trigger external key resolution.");
     }
 

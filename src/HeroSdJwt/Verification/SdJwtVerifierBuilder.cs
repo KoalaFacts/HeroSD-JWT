@@ -103,7 +103,8 @@ public sealed class SdJwtVerifierBuilder
     /// <param name="issuer">Expected issuer URI.</param>
     public SdJwtVerifierBuilder WithExpectedIssuer(string issuer)
     {
-        _expectedIssuer = issuer ?? throw new ArgumentNullException(nameof(issuer));
+        ArgumentException.ThrowIfNullOrWhiteSpace(issuer);
+        _expectedIssuer = issuer;
         return this;
     }
 
@@ -114,7 +115,7 @@ public sealed class SdJwtVerifierBuilder
     /// <param name="audience">Expected audience URI.</param>
     public SdJwtVerifierBuilder WithExpectedAudience(string audience)
     {
-        ArgumentNullException.ThrowIfNull(audience);
+        ArgumentException.ThrowIfNullOrWhiteSpace(audience);
         _expectedAudiences = [audience];
         return this;
     }
@@ -189,7 +190,8 @@ public sealed class SdJwtVerifierBuilder
     /// <param name="nonce">Expected nonce value.</param>
     public SdJwtVerifierBuilder WithExpectedNonce(string nonce)
     {
-        _expectedNonce = nonce ?? throw new ArgumentNullException(nameof(nonce));
+        ArgumentException.ThrowIfNullOrWhiteSpace(nonce);
+        _expectedNonce = nonce;
         return this;
     }
 

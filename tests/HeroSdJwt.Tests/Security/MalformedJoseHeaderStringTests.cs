@@ -33,7 +33,7 @@ public class MalformedJoseHeaderStringTests
         Assert.Equal(Base64UrlEncoder.Encode(HMACSHA256.HashData(_issuerKey, input)), parts[2]);
 
         var exception = Assert.Throws<SdJwtException>(() =>
-            new SignatureValidator().VerifyJwtSignature(jwt, _issuerKey));
+            new SignatureValidator().VerifyJwtSignature(jwt, _issuerKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         Assert.Equal(ErrorCode.InvalidInput, exception.ErrorCode);
 
         var verifier = TestHelpers.CreateVerifier(new SdJwtVerificationOptions
@@ -66,7 +66,7 @@ public class MalformedJoseHeaderStringTests
     public void Should_AcceptValidEscapedUnicodeInOptionalJoseStrings()
     {
         const string issuerHeader = /*lang=json*/ "{\"alg\":\"HS256\",\"typ\":\"JWT\",\"cty\":\"\\uD83D\\uDE00\",\"kid\":\"\\uD83D\\uDE00\"}";
-        Assert.True(new SignatureValidator().VerifyJwtSignature(SignIssuer(issuerHeader), _issuerKey));
+        Assert.True(new SignatureValidator().VerifyJwtSignature(SignIssuer(issuerHeader), _issuerKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
 
         using var holder = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         const string holderHeader = /*lang=json*/ "{\"alg\":\"ES256\",\"typ\":\"kb+jwt\",\"cty\":\"\\uD83D\\uDE00\",\"kid\":\"\\uD83D\\uDE00\"}";

@@ -101,7 +101,8 @@ public sealed class SdJwtChaosSecurityTests
             ExpectedKeyType = VerificationKeyType.Asymmetric,
             ExpectedIssuer = TEST_ISSUER,
             ExpectedAudience = TEST_AUDIENCE,
-            ExpectedKeyBindingAudience = TEST_KB_AUDIENCE,
+            ExpectedKeyBindingAudience = requireKeyBinding ? TEST_KB_AUDIENCE : null,
+            ExpectedNonce = requireKeyBinding ? "chaos-nonce" : null,
             RequireExpiration = false,
             RequireKeyBinding = requireKeyBinding,
             Revocation = new RevocationOptions { FailureMode = revocationFailureMode }

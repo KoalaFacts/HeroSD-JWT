@@ -151,23 +151,23 @@ public class HotPathAllocationTests
             return kid == "k1" ? wrongKey : null;
         }
 
-        Assert.True(validator.VerifyJwtSignature(jwt, Resolver));
-        Assert.False(validator.VerifyJwtSignature(jwt, WrongResolver));
-        var missingEx = Assert.Throws<SdJwtException>(() => validator.VerifyJwtSignature(jwt, _ => null));
+        Assert.True(validator.VerifyJwtSignature(jwt, Resolver, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+        Assert.False(validator.VerifyJwtSignature(jwt, WrongResolver, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+        var missingEx = Assert.Throws<SdJwtException>(() => validator.VerifyJwtSignature(jwt, _ => null, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         Assert.Equal(ErrorCode.KeyIdNotFound, missingEx.ErrorCode);
 
         // Single-pass resolver path must stay tightly bounded (only the resolved kid string).
         KeyResolver resolverDelegate = Resolver;
         for (var i = 0; i < 8; i++)
         {
-            _ = validator.VerifyJwtSignature(jwt, resolverDelegate);
+            _ = validator.VerifyJwtSignature(jwt, resolverDelegate, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
         }
 
         var before = GC.GetAllocatedBytesForCurrentThread();
         var resolverAllValid = true;
         for (var i = 0; i < 32; i++)
         {
-            resolverAllValid &= validator.VerifyJwtSignature(jwt, resolverDelegate);
+            resolverAllValid &= validator.VerifyJwtSignature(jwt, resolverDelegate, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
         }
 
         var perCallBytes = (GC.GetAllocatedBytesForCurrentThread() - before) / 32;
@@ -177,14 +177,14 @@ public class HotPathAllocationTests
         // Direct-key HMAC verify should allocate 0 bytes with stack header + Utf8JsonReader.
         for (var i = 0; i < 8; i++)
         {
-            _ = validator.VerifyJwtSignature(jwt, key);
+            _ = validator.VerifyJwtSignature(jwt, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
         }
 
         var directAllValid = true;
         var directBefore = GC.GetAllocatedBytesForCurrentThread();
         for (var i = 0; i < 32; i++)
         {
-            directAllValid &= validator.VerifyJwtSignature(jwt, key);
+            directAllValid &= validator.VerifyJwtSignature(jwt, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
         }
 
         var directAllocated = GC.GetAllocatedBytesForCurrentThread() - directBefore;
@@ -207,14 +207,14 @@ public class HotPathAllocationTests
 
         for (var i = 0; i < 8; i++)
         {
-            Assert.True(validator.VerifyJwtSignature(jwt, key));
+            Assert.True(validator.VerifyJwtSignature(jwt, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         }
 
         var allValid = true;
         var before = GC.GetAllocatedBytesForCurrentThread();
         for (var i = 0; i < 32; i++)
         {
-            allValid &= validator.VerifyJwtSignature(jwt, key);
+            allValid &= validator.VerifyJwtSignature(jwt, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
         }
 
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;

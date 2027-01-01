@@ -31,7 +31,7 @@ namespace HeroSdJwt.Issuance;
 ///     .Build();
 /// </code>
 /// </example>
-public sealed class SdJwtIssuerBuilder
+public sealed class SdJwtIssuerBuilder : IDisposable
 {
     private Dictionary<string, object>? _claims;
     private readonly List<string> _selectiveClaims = [];
@@ -178,6 +178,11 @@ public sealed class SdJwtIssuerBuilder
 
         _signingKeyHandle = null;
     }
+
+    /// <summary>
+    /// Releases and zeroes any owned signing key material held by this builder.
+    /// </summary>
+    public void Dispose() => ClearSigningKey();
 
     /// <summary>
     /// Signs the SD-JWT with HMAC-SHA256.
@@ -353,6 +358,11 @@ public sealed class SdJwtIssuerBuilder
     /// <param name="algorithm">Hash algorithm to use.</param>
     public SdJwtIssuerBuilder WithHashAlgorithm(HashAlgorithm algorithm)
     {
+        if (algorithm is not (HashAlgorithm.Sha256 or HashAlgorithm.Sha384 or HashAlgorithm.Sha512))
+        {
+            throw new ArgumentOutOfRangeException(nameof(algorithm), algorithm, "Hash algorithm must be Sha256, Sha384, or Sha512.");
+        }
+
         _hashAlgorithm = algorithm;
         return this;
     }

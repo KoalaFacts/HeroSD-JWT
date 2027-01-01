@@ -162,7 +162,7 @@ public class DuplicateJwtClaimNamesTests
     private static async Task AssertIssuerRejectedAsync(string payloadJson)
     {
         var jwt = SignIssuerJwt(payloadJson);
-        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, _issuerKey));
+        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, _issuerKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         var presentation = jwt + "~";
         var verifier = TestHelpers.CreateVerifier(new SdJwtVerificationOptions
         {

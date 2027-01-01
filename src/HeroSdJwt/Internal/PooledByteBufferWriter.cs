@@ -16,6 +16,7 @@ internal sealed class PooledByteBufferWriter : IBufferWriter<byte>, IDisposable
     private static PooledByteBufferWriter? _cached;
 
     private byte[]? _buffer;
+    private int _dirtyLength;
 
     private PooledByteBufferWriter()
     {
@@ -36,6 +37,7 @@ internal sealed class PooledByteBufferWriter : IBufferWriter<byte>, IDisposable
         var capacity = initialCapacity < DEFAULT_INITIAL_CAPACITY ? DEFAULT_INITIAL_CAPACITY : initialCapacity;
         writer._buffer = ArrayPool<byte>.Shared.Rent(capacity);
         writer.WrittenCount = 0;
+        writer._dirtyLength = 0;
         return writer;
     }
 
@@ -66,12 +68,14 @@ internal sealed class PooledByteBufferWriter : IBufferWriter<byte>, IDisposable
     public Memory<byte> GetMemory(int sizeHint = 0)
     {
         var buffer = CheckAndResizeBuffer(sizeHint);
+        _dirtyLength = buffer.Length;
         return buffer.AsMemory(WrittenCount);
     }
 
     public Span<byte> GetSpan(int sizeHint = 0)
     {
         var buffer = CheckAndResizeBuffer(sizeHint);
+        _dirtyLength = buffer.Length;
         return buffer.AsSpan(WrittenCount);
     }
 
@@ -110,11 +114,13 @@ internal sealed class PooledByteBufferWriter : IBufferWriter<byte>, IDisposable
         var newBuffer = ArrayPool<byte>.Shared.Rent(newSize);
         buffer.AsSpan(0, WrittenCount).CopyTo(newBuffer);
         _buffer = newBuffer;
-        if (WrittenCount > 0)
+        var clearLength = Math.Min(buffer.Length, Math.Max(WrittenCount, _dirtyLength));
+        if (clearLength > 0)
         {
-            CryptographicOperations.ZeroMemory(buffer.AsSpan(0, WrittenCount));
+            CryptographicOperations.ZeroMemory(buffer.AsSpan(0, clearLength));
         }
 
+        _dirtyLength = 0;
         ArrayPool<byte>.Shared.Return(buffer);
         return newBuffer;
     }
@@ -123,19 +129,21 @@ internal sealed class PooledByteBufferWriter : IBufferWriter<byte>, IDisposable
     {
         var buffer = _buffer;
         var written = WrittenCount;
+        var dirty = _dirtyLength;
         _buffer = null;
         WrittenCount = 0;
+        _dirtyLength = 0;
 
         if (buffer is not null)
         {
-            if (written > 0)
+            var clearLength = Math.Min(buffer.Length, Math.Max(written, dirty));
+            if (clearLength > 0)
             {
-                CryptographicOperations.ZeroMemory(buffer.AsSpan(0, written));
+                CryptographicOperations.ZeroMemory(buffer.AsSpan(0, clearLength));
             }
 
             ArrayPool<byte>.Shared.Return(buffer);
+            _cached ??= this;
         }
-
-        _cached ??= this;
     }
 }

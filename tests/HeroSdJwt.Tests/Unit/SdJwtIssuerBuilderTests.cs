@@ -100,7 +100,7 @@ public class SdJwtIssuerBuilderTests
         Array.Clear(suppliedKey);
 
         var sdJwt = builder.Build();
-        Assert.True(new SignatureValidator().VerifyJwtSignature(sdJwt.Jwt, originalKey));
+        Assert.True(new SignatureValidator().VerifyJwtSignature(sdJwt.Jwt, originalKey, VerificationKeyType.Symmetric));
     }
 
     [Fact]
@@ -407,14 +407,14 @@ public class SdJwtIssuerBuilderTests
         var hs384Copy = (byte[])hs384Key.Clone();
         var hs384Builder = SdJwtIssuerBuilder.Create().WithClaim("sub", "u").SignWithHmacSha384(hs384Key);
         Array.Clear(hs384Key);
-        Assert.True(verifier.VerifyJwtSignature(hs384Builder.Build().Jwt, hs384Copy));
+        Assert.True(verifier.VerifyJwtSignature(hs384Builder.Build().Jwt, hs384Copy, VerificationKeyType.Symmetric));
 
         // HS512
         var hs512Key = _keyGenerator.GenerateHmacKey(512);
         var hs512Copy = (byte[])hs512Key.Clone();
         var hs512Builder = SdJwtIssuerBuilder.Create().WithClaim("sub", "u").SignWithHmacSha512(hs512Key);
         Array.Clear(hs512Key);
-        Assert.True(verifier.VerifyJwtSignature(hs512Builder.Build().Jwt, hs512Copy));
+        Assert.True(verifier.VerifyJwtSignature(hs512Builder.Build().Jwt, hs512Copy, VerificationKeyType.Symmetric));
 
         // PS256
         var (rsaPriv, rsaPub) = _keyGenerator.GenerateRsaKeyPair(2048);

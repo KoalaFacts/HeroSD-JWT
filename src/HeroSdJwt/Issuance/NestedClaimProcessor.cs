@@ -1,5 +1,6 @@
 using HeroSdJwt.Cryptography;
 using HeroSdJwt.Models;
+using System.Security.Cryptography;
 using System.Text.Json;
 using HashAlgorithm = HeroSdJwt.Primitives.HashAlgorithm;
 
@@ -170,14 +171,21 @@ internal class NestedClaimProcessor(IDisclosureGenerator disclosureGenerator, ID
             {
                 // This property has selective disclosure requirements.
                 // Check if there are deeper nested paths (e.g., "address.geo.lat" has depth > 2)
-                // without LINQ Where/Select/Skip/ToArray allocations.
+                // and whether this property itself was explicitly requested (depth == 2).
+                // Per RFC 9901 §6.2, intermediate objects whose own property name was NOT
+                // requested stay inline in the parent so non-selective sibling claims remain visible.
                 List<ClaimPath>? shiftedPaths = null;
+                var disclosePropertyItself = propertyValue.ValueKind != JsonValueKind.Object;
                 if (propertyValue.ValueKind == JsonValueKind.Object)
                 {
                     for (var i = 0; i < pathsForThisProperty.Count; i++)
                     {
                         var path = pathsForThisProperty[i];
-                        if (path.PathComponents.Length > 2 && path.NestedPath is not null)
+                        if (path.PathComponents.Length == 2)
+                        {
+                            disclosePropertyItself = true;
+                        }
+                        else if (path.PathComponents.Length > 2 && path.NestedPath is not null)
                         {
                             shiftedPaths ??= [];
                             shiftedPaths.Add(ClaimPath.Parse(path.NestedPath));
@@ -198,7 +206,15 @@ internal class NestedClaimProcessor(IDisclosureGenerator disclosureGenerator, ID
                         disclosures,
                         depth + 1);
 
-                    // Serialize the nested object using the AOT-safe Utf8JsonWriter path.
+                    if (!disclosePropertyItself)
+                    {
+                        // RFC 9901 §6.2 structured disclosure: keep intermediate object inline
+                        // so non-selective sibling properties remain visible in the signed payload.
+                        result[propertyName] = nestedObject;
+                        continue;
+                    }
+
+                    // RFC 9901 §6.3 recursive disclosure: caller requested the object itself.
                     ownedDisclosureDoc = JwtSigner.SerializeClaimValueDocument(nestedObject);
                     valueToDisclose = ownedDisclosureDoc.RootElement;
                 }
@@ -231,9 +247,16 @@ internal class NestedClaimProcessor(IDisclosureGenerator disclosureGenerator, ID
             }
         }
 
-        // Add _sd array if there are selective disclosures
+        // Add _sd array if there are selective disclosures, always CSPRNG-shuffled
+        // per RFC 9901 §4.2.5 / §9.8 to avoid leaking schema positions.
         if (sdDigests.Count > 0)
         {
+            for (var i = sdDigests.Count - 1; i > 0; i--)
+            {
+                var j = RandomNumberGenerator.GetInt32(i + 1);
+                (sdDigests[i], sdDigests[j]) = (sdDigests[j], sdDigests[i]);
+            }
+
             result["_sd"] = sdDigests;
         }
 

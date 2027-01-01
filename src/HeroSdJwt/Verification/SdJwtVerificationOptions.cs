@@ -69,8 +69,7 @@ public class SdJwtVerificationOptions
 
     /// <summary>
     /// Gets the expected nonce for key binding JWT validation.
-    /// When set, key binding JWTs with different nonce will fail verification.
-    /// Default is null (nonce not validated).
+    /// Required whenever key binding is enabled or a KB-JWT is validated.
     /// </summary>
     public string? ExpectedNonce { get; init; }
 
@@ -133,6 +132,37 @@ public class SdJwtVerificationOptions
                 "Expected hash algorithm must be Sha256, Sha384, or Sha512.");
         }
 
+        if (ExpectedIssuer is not null && string.IsNullOrWhiteSpace(ExpectedIssuer))
+        {
+            throw new ArgumentException("Expected issuer cannot be empty or whitespace when specified.", nameof(ExpectedIssuer));
+        }
+
+        if (ExpectedAudience is not null && string.IsNullOrWhiteSpace(ExpectedAudience))
+        {
+            throw new ArgumentException("Expected audience cannot be empty or whitespace when specified.", nameof(ExpectedAudience));
+        }
+
+        if (ExpectedAudiences is not null)
+        {
+            foreach (var audience in ExpectedAudiences)
+            {
+                if (string.IsNullOrWhiteSpace(audience))
+                {
+                    throw new ArgumentException("Expected audiences cannot contain null, empty, or whitespace entries.", nameof(ExpectedAudiences));
+                }
+            }
+        }
+
+        if (ExpectedKeyBindingAudience is not null && string.IsNullOrWhiteSpace(ExpectedKeyBindingAudience))
+        {
+            throw new ArgumentException("Expected key binding audience cannot be empty or whitespace when specified.", nameof(ExpectedKeyBindingAudience));
+        }
+
+        if (ExpectedNonce is not null && string.IsNullOrWhiteSpace(ExpectedNonce))
+        {
+            throw new ArgumentException("Expected nonce cannot be empty or whitespace when specified.", nameof(ExpectedNonce));
+        }
+
         if (RequireKeyBinding)
         {
             if (string.IsNullOrWhiteSpace(ExpectedKeyBindingAudience))
@@ -148,6 +178,12 @@ public class SdJwtVerificationOptions
                     "Key binding requires an expected nonce value.",
                     nameof(ExpectedNonce));
             }
+        }
+        else if (ExpectedKeyBindingAudience is not null || ExpectedNonce is not null)
+        {
+            throw new ArgumentException(
+                "RequireKeyBinding must be true when ExpectedKeyBindingAudience or ExpectedNonce is configured to prevent KB-JWT stripping.",
+                nameof(RequireKeyBinding));
         }
     }
 

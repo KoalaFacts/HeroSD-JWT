@@ -186,6 +186,16 @@ public sealed class EcPublicKeyConverter : IEcPublicKeyConverter
             throw new ArgumentException("Holder confirmation JWK must not contain private key material", nameof(dict));
         }
 
+        // Validate any JsonElement values recursively for duplicate names or unpaired surrogates.
+        foreach (var kvp in dict)
+        {
+            if (kvp.Value is JsonElement jsonValue &&
+                JsonObjectMemberGuard.HasInvalidOrDuplicateNamesRecursively(jsonValue))
+            {
+                throw new ArgumentException("Holder confirmation JWK contains invalid or duplicate member names", nameof(dict));
+            }
+        }
+
         ValidatePublicVerificationMetadata(dict);
 
         // Validate required fields
@@ -209,14 +219,39 @@ public sealed class EcPublicKeyConverter : IEcPublicKeyConverter
             throw new ArgumentException("Only P-256 curve is supported");
         }
 
-        if (!dict.TryGetValue("x", out var xObj) || GetJwkString(xObj) is not string xStr)
+        if (!dict.TryGetValue("x", out var xObj))
         {
             throw new ArgumentException("JWK must contain 'x' coordinate as a string");
         }
 
-        if (!dict.TryGetValue("y", out var yObj) || GetJwkString(yObj) is not string yStr)
+        if (xObj is JsonElement xJson && xJson.ValueKind == JsonValueKind.String)
+        {
+            EnsureCoordinateWithinLimit(xJson, "x");
+        }
+
+        if (GetJwkString(xObj) is not string xStr)
+        {
+            throw new ArgumentException("JWK must contain 'x' coordinate as a string");
+        }
+
+        if (!dict.TryGetValue("y", out var yObj))
         {
             throw new ArgumentException("JWK must contain 'y' coordinate as a string");
+        }
+
+        if (yObj is JsonElement yJson && yJson.ValueKind == JsonValueKind.String)
+        {
+            EnsureCoordinateWithinLimit(yJson, "y");
+        }
+
+        if (GetJwkString(yObj) is not string yStr)
+        {
+            throw new ArgumentException("JWK must contain 'y' coordinate as a string");
+        }
+
+        if (xStr.Length > 43 || yStr.Length > 43)
+        {
+            throw new ArgumentException("P-256 JWK coordinates must be canonical 32-byte base64url strings");
         }
 
         // Decode coordinates on the stack and delegate affine P-256 curve validation to HeroCrypt 1.5.0.
@@ -395,18 +430,46 @@ public sealed class EcPublicKeyConverter : IEcPublicKeyConverter
     // System.Text.Json's Dictionary<string, object> deserializer retains scalar
     // values as JsonElement. Honor the same string-only JWK policy for either
     // representation without enabling arbitrary ToString() coercions.
-    private static string? GetJwkString(object? value) => value switch
+    private static string? GetJwkString(object? value)
     {
-        string text => text,
-        JsonElement { ValueKind: JsonValueKind.String } element => element.GetString(),
-        _ => null
-    };
+        if (value is string text)
+        {
+            return text;
+        }
 
-    private static bool HasOnlyVerifyOperation(JsonElement operations) =>
-        operations.ValueKind == JsonValueKind.Array &&
-        operations.GetArrayLength() == 1 &&
-        operations[0].ValueKind == JsonValueKind.String &&
-        operations[0].GetString() == "verify";
+        if (value is JsonElement { ValueKind: JsonValueKind.String } element)
+        {
+            try
+            {
+                return element.GetString();
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new ArgumentException("JWK string contains invalid Unicode.", nameof(value), ex);
+            }
+        }
+
+        return null;
+    }
+
+    private static bool HasOnlyVerifyOperation(JsonElement operations)
+    {
+        if (operations.ValueKind != JsonValueKind.Array ||
+            operations.GetArrayLength() != 1 ||
+            operations[0].ValueKind != JsonValueKind.String)
+        {
+            return false;
+        }
+
+        try
+        {
+            return operations[0].GetString() == "verify";
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ArgumentException("Holder public JWK key_ops contains invalid Unicode.", nameof(operations), ex);
+        }
+    }
 
     private static bool HasOnlyVerifyOperation(object? operations)
     {
@@ -423,13 +486,32 @@ public sealed class EcPublicKeyConverter : IEcPublicKeyConverter
         var found = false;
         foreach (var item in enumerable)
         {
-            if (found ||
-                (item is not "verify" &&
-                 (item is not JsonElement element ||
-                  element.ValueKind != JsonValueKind.String ||
-                  element.GetString() != "verify")))
+            if (found)
             {
                 return false;
+            }
+
+            if (item is "verify")
+            {
+                found = true;
+                continue;
+            }
+
+            if (item is not JsonElement element || element.ValueKind != JsonValueKind.String)
+            {
+                return false;
+            }
+
+            try
+            {
+                if (element.GetString() != "verify")
+                {
+                    return false;
+                }
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new ArgumentException("Holder public JWK key_ops contains invalid Unicode.", nameof(operations), ex);
             }
 
             found = true;

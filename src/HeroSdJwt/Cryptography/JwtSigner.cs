@@ -292,20 +292,24 @@ public sealed class JwtSigner : IJwtSigner
             }
 
             var rsaFallback = CryptoBackend.SignRsa256(signingInputBytes, signingKey, padding, nameof(signingKey));
-            return Base64UrlEncoder.Encode(rsaFallback);
+            try
+            {
+                return Base64UrlEncoder.Encode(rsaFallback);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(rsaFallback);
+            }
         }
 
 #if NET10_0_OR_GREATER
         if (algorithm is SignatureAlgorithm.MLDSA65 or SignatureAlgorithm.MLDSA87)
         {
             const int MaxMlDsaSignatureBytes = 4627;
-            var sigLen = 0;
             var rentedSig = ArrayPool<byte>.Shared.Rent(MaxMlDsaSignatureBytes);
             try
             {
-                var ok = algorithm == SignatureAlgorithm.MLDSA65
-                    ? CryptoBackend.TrySignMlDsa65(signingInputBytes, signingKey, nameof(signingKey), rentedSig, out sigLen)
-                    : CryptoBackend.TrySignMlDsa87(signingInputBytes, signingKey, nameof(signingKey), rentedSig, out sigLen);
+                var ok = TrySignMlDsa(algorithm, signingInputBytes, signingKey, nameof(signingKey), rentedSig, out var sigLen);
                 if (!ok)
                 {
                     throw new InvalidOperationException($"Buffer too small for {algorithm} signature.");
@@ -315,11 +319,7 @@ public sealed class JwtSigner : IJwtSigner
             }
             finally
             {
-                if (sigLen > 0)
-                {
-                    CryptographicOperations.ZeroMemory(rentedSig.AsSpan(0, sigLen));
-                }
-
+                CryptographicOperations.ZeroMemory(rentedSig.AsSpan(0, MaxMlDsaSignatureBytes));
                 ArrayPool<byte>.Shared.Return(rentedSig);
             }
         }
@@ -346,6 +346,19 @@ public sealed class JwtSigner : IJwtSigner
 
         return Base64UrlEncoder.Encode(sigScratch[..bytesWritten]);
     }
+
+#if NET10_0_OR_GREATER
+    private static bool TrySignMlDsa(
+        SignatureAlgorithm algorithm,
+        ReadOnlySpan<byte> signingInputBytes,
+        ReadOnlySpan<byte> signingKey,
+        string paramName,
+        Span<byte> destination,
+        out int bytesWritten) =>
+        algorithm == SignatureAlgorithm.MLDSA65
+            ? CryptoBackend.TrySignMlDsa65(signingInputBytes, signingKey, paramName, destination, out bytesWritten)
+            : CryptoBackend.TrySignMlDsa87(signingInputBytes, signingKey, paramName, destination, out bytesWritten);
+#endif
 
     private static string GetCachedHeaderBase64Url(SignatureAlgorithm algorithm) => algorithm switch
     {
@@ -573,6 +586,11 @@ public sealed class JwtSigner : IJwtSigner
                 writer.WriteStartObject();
                 foreach (var kvp in stringDict)
                 {
+                    if (writer.BytesCommitted + writer.BytesPending > Constants.MAX_JWT_SIZE_BYTES)
+                    {
+                        throw new ArgumentException($"JWT exceeds maximum allowed size of {Constants.MAX_JWT_SIZE_BYTES} bytes", nameof(value));
+                    }
+
                     EnsureClaimStringFits(kvp.Key);
                     writer.WritePropertyName(kvp.Key);
                     EnsureClaimStringFits(kvp.Value);
@@ -617,6 +635,11 @@ public sealed class JwtSigner : IJwtSigner
                 writer.WriteStartObject();
                 foreach (var kvp in readOnlyStringDict)
                 {
+                    if (writer.BytesCommitted + writer.BytesPending > Constants.MAX_JWT_SIZE_BYTES)
+                    {
+                        throw new ArgumentException($"JWT exceeds maximum allowed size of {Constants.MAX_JWT_SIZE_BYTES} bytes", nameof(value));
+                    }
+
                     EnsureClaimStringFits(kvp.Key);
                     writer.WritePropertyName(kvp.Key);
                     EnsureClaimStringFits(kvp.Value);

@@ -49,7 +49,7 @@ public class UnconfiguredRegisteredClaimShapeTests
 
         // Authenticate the exact token first: these regressions concern the
         // registered claim shape, not a failed HMAC or malformed JWS.
-        Assert.True(new SignatureValidator().VerifyJwtSignature(presentation[..^1], _signingKey));
+        Assert.True(new SignatureValidator().VerifyJwtSignature(presentation[..^1], _signingKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
 
         var direct = verifier.TryVerifyPresentation(presentation, _signingKey);
         Assert.False(direct.IsValid);

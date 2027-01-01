@@ -48,7 +48,9 @@ public static class Base64UrlEncoder
     /// <returns>Exact encoded Base64url character length.</returns>
     public static int GetEncodedLength(int byteCount)
     {
+        const int MaxSupportedByteCount = (int.MaxValue / 4) * 3;
         ArgumentOutOfRangeException.ThrowIfNegative(byteCount);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(byteCount, MaxSupportedByteCount);
         return ((byteCount / 3) * 4) + (byteCount % 3) switch
         {
             1 => 2,
@@ -179,25 +181,32 @@ public static class Base64UrlEncoder
                 // Each UTF-16 code unit requires at most three UTF-8 bytes.
                 // A surrogate pair occupies two units but encodes to four bytes.
                 Span<byte> utf8Bytes = stackalloc byte[text.Length * 3];
-                var bytesWritten = _strictUtf8.GetBytes(text.AsSpan(), utf8Bytes);
-                return Base64Url.EncodeToString(utf8Bytes[..bytesWritten]);
+                var bytesWritten = 0;
+                try
+                {
+                    bytesWritten = _strictUtf8.GetBytes(text.AsSpan(), utf8Bytes);
+                    return Base64Url.EncodeToString(utf8Bytes[..bytesWritten]);
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(utf8Bytes);
+                }
             }
 
             var byteCount = _strictUtf8.GetByteCount(text);
             ArgumentOutOfRangeException.ThrowIfGreaterThan(byteCount, MAX_INPUT_LENGTH, nameof(text));
 
-            var written = 0;
             var rented = ArrayPool<byte>.Shared.Rent(byteCount);
             try
             {
-                written = _strictUtf8.GetBytes(text, 0, text.Length, rented, 0);
+                var written = _strictUtf8.GetBytes(text, 0, text.Length, rented, 0);
                 return Base64Url.EncodeToString(rented.AsSpan(0, written));
             }
             finally
             {
-                if (written > 0)
+                if (byteCount > 0)
                 {
-                    CryptographicOperations.ZeroMemory(rented.AsSpan(0, written));
+                    CryptographicOperations.ZeroMemory(rented.AsSpan(0, byteCount));
                 }
 
                 ArrayPool<byte>.Shared.Return(rented);
@@ -500,11 +509,10 @@ public static class Base64UrlEncoder
         var decodedLength = (base64Url.Length / 4) * 3 + (remainder == 2 ? 1 : remainder == 3 ? 2 : 0);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(decodedLength, MAX_INPUT_LENGTH, nameof(base64Url));
 
-        var written = 0;
         var rented = ArrayPool<byte>.Shared.Rent(decodedLength);
         try
         {
-            if (!TryDecodeCharsToSpan(base64Url, rented.AsSpan(0, decodedLength), out written))
+            if (!TryDecodeCharsToSpan(base64Url, rented.AsSpan(0, decodedLength), out var written))
             {
                 throw new SdJwtException("Invalid base64url encoding", ErrorCode.InvalidInput);
             }
@@ -525,9 +533,9 @@ public static class Base64UrlEncoder
         }
         catch
         {
-            if (written > 0)
+            if (decodedLength > 0)
             {
-                CryptographicOperations.ZeroMemory(rented.AsSpan(0, written));
+                CryptographicOperations.ZeroMemory(rented.AsSpan(0, decodedLength));
             }
 
             ArrayPool<byte>.Shared.Return(rented);

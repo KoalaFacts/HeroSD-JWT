@@ -37,6 +37,6 @@ public class GeneratedHmacKeyStrengthTests
             key,
             algorithm);
 
-        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, key));
+        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
     }
 }

@@ -88,6 +88,7 @@ public class VerificationAdmissionSecurityTests
         var verifier = SdJwtVerifierBuilder.Create()
             .WithExpectedIssuer(ISSUER)
             .WithExpectedAudience(AUDIENCE)
+            .RequireKeyBinding()
             .WithExpectedKeyBindingAudience(AUDIENCE)
             .WithExpectedNonce(NONCE)
             .WithExpectedKeyType(VerificationKeyType.Symmetric)
@@ -114,6 +115,7 @@ public class VerificationAdmissionSecurityTests
         using var fixture = new SignedFixture();
         var verifier = SdJwtVerifierBuilder.Create()
             .WithExpectedAudience(AUDIENCE)
+            .RequireKeyBinding()
             .WithExpectedKeyBindingAudience(AUDIENCE)
             .WithExpectedNonce(NONCE)
             .WithExpectedKeyType(VerificationKeyType.Symmetric)

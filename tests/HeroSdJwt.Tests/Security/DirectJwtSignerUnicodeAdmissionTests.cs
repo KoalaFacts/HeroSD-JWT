@@ -50,6 +50,6 @@ public sealed class DirectJwtSignerUnicodeAdmissionTests
 
         var jwt = new JwtSigner().CreateJwt(payload, key, SignatureAlgorithm.HS256);
 
-        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, key));
+        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
     }
 }

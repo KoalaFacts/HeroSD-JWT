@@ -39,8 +39,12 @@ public class OverlappingSelectivePathPrivacyTests
         var parentValue = parser.Parse(parent).ClaimValue;
 
         Assert.Equal("Alice", parentValue.GetProperty("display").GetString());
-        Assert.False(parentValue.TryGetProperty("contact", out _));
-        Assert.Equal(JsonValueKind.Array, parentValue.GetProperty("_sd").ValueKind);
+        // RFC 9901 §6.2: 'contact' itself was not requested, so it stays inline inside
+        // 'profile' with its non-selective sibling 'phone' visible and 'email' hidden in _sd.
+        var contactValue = parentValue.GetProperty("contact");
+        Assert.Equal("555-0100", contactValue.GetProperty("phone").GetString());
+        Assert.False(contactValue.TryGetProperty("email", out _));
+        Assert.Equal(JsonValueKind.Array, contactValue.GetProperty("_sd").ValueKind);
 
         var presenter = new SdJwtPresenter();
         var parentOnly = presenter.CreatePresentation(sdJwt, ["profile"]);
@@ -49,7 +53,7 @@ public class OverlappingSelectivePathPrivacyTests
             presenter.FormatPresentation(parentOnly), signingKey).IsValid);
 
         var withEmail = presenter.CreatePresentation(sdJwt, ["profile.contact.email"]);
-        Assert.Equal(3, withEmail.SelectedDisclosures.Count);
+        Assert.Equal(2, withEmail.SelectedDisclosures.Count);
         Assert.True(TestHelpers.CreateVerifier().VerifyPresentation(
             presenter.FormatPresentation(withEmail), signingKey).IsValid);
     }

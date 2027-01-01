@@ -93,25 +93,51 @@ namespace System
 #if NETSTANDARD2_0
     internal struct HashCode
     {
+        private static readonly int _seed = CreateProcessSeed();
         private int _value;
         private bool _initialized;
+
+        private static int CreateProcessSeed()
+        {
+            var bytes = new byte[4];
+            using var rng = System.Security.Cryptography.RandomNumberGenerator.Create();
+            rng.GetBytes(bytes);
+            return BitConverter.ToInt32(bytes, 0);
+        }
 
         public void Add<T>(T value)
         {
             var h = value is null ? 0 : value.GetHashCode();
             if (!_initialized)
             {
-                _value = 17;
+                _value = _seed;
                 _initialized = true;
             }
 
             unchecked
             {
-                _value = (_value * 31) + h;
+                _value = ((_value * 1566083941) ^ h) + 1;
             }
         }
 
-        public readonly int ToHashCode() => _initialized ? _value : 0;
+        public readonly int ToHashCode()
+        {
+            if (!_initialized)
+            {
+                return 0;
+            }
+
+            unchecked
+            {
+                var hash = (uint)_value;
+                hash ^= hash >> 16;
+                hash *= 0x85ebca6bu;
+                hash ^= hash >> 13;
+                hash *= 0xc2b2ae35u;
+                hash ^= hash >> 16;
+                return (int)hash;
+            }
+        }
 
         public static int Combine<T1, T2>(T1 value1, T2 value2)
         {
@@ -380,7 +406,19 @@ namespace System.Buffers
                     growBy = Math.Max(growBy, 256);
                 }
 
-                Array.Resize(ref _buffer, currentLength + growBy);
+                var newSize = currentLength + growBy;
+                if ((uint)newSize > int.MaxValue)
+                {
+                    var needed = (long)_index + sizeHint;
+                    if (needed > int.MaxValue)
+                    {
+                        throw new OutOfMemoryException("Buffer size limit exceeded.");
+                    }
+
+                    newSize = (int)needed;
+                }
+
+                Array.Resize(ref _buffer, newSize);
             }
         }
     }
@@ -394,8 +432,23 @@ namespace System.Text
     {
         extension(Encoding encoding)
         {
-            internal int GetByteCount(ReadOnlySpan<char> chars) =>
-                chars.IsEmpty ? 0 : encoding.GetByteCount(chars.ToArray());
+            internal int GetByteCount(ReadOnlySpan<char> chars)
+            {
+                if (chars.IsEmpty)
+                {
+                    return 0;
+                }
+
+                var array = chars.ToArray();
+                try
+                {
+                    return encoding.GetByteCount(array);
+                }
+                finally
+                {
+                    Array.Clear(array, 0, array.Length);
+                }
+            }
 
             internal int GetBytes(ReadOnlySpan<char> chars, Span<byte> bytes)
             {
@@ -404,13 +457,41 @@ namespace System.Text
                     return 0;
                 }
 
-                var encoded = encoding.GetBytes(chars.ToArray());
-                encoded.CopyTo(bytes);
-                return encoded.Length;
+                var array = chars.ToArray();
+                byte[]? encoded = null;
+                try
+                {
+                    encoded = encoding.GetBytes(array);
+                    encoded.CopyTo(bytes);
+                    return encoded.Length;
+                }
+                finally
+                {
+                    Array.Clear(array, 0, array.Length);
+                    if (encoded is not null)
+                    {
+                        Array.Clear(encoded, 0, encoded.Length);
+                    }
+                }
             }
 
-            internal string GetString(ReadOnlySpan<byte> bytes) =>
-                bytes.IsEmpty ? string.Empty : encoding.GetString(bytes.ToArray());
+            internal string GetString(ReadOnlySpan<byte> bytes)
+            {
+                if (bytes.IsEmpty)
+                {
+                    return string.Empty;
+                }
+
+                var array = bytes.ToArray();
+                try
+                {
+                    return encoding.GetString(array);
+                }
+                finally
+                {
+                    Array.Clear(array, 0, array.Length);
+                }
+            }
 
             internal int GetChars(ReadOnlySpan<byte> bytes, Span<char> chars)
             {
@@ -419,9 +500,22 @@ namespace System.Text
                     return 0;
                 }
 
-                var decoded = encoding.GetChars(bytes.ToArray());
-                decoded.CopyTo(chars);
-                return decoded.Length;
+                var array = bytes.ToArray();
+                char[]? decoded = null;
+                try
+                {
+                    decoded = encoding.GetChars(array);
+                    decoded.CopyTo(chars);
+                    return decoded.Length;
+                }
+                finally
+                {
+                    Array.Clear(array, 0, array.Length);
+                    if (decoded is not null)
+                    {
+                        Array.Clear(decoded, 0, decoded.Length);
+                    }
+                }
             }
         }
     }
@@ -479,38 +573,56 @@ namespace System.Threading
         private readonly TimeSpan _period = period <= TimeSpan.Zero
             ? throw new ArgumentOutOfRangeException(nameof(period))
             : period;
-        private readonly CancellationTokenSource _disposeCts = new();
+        private readonly object _sync = new();
+        private CancellationTokenSource? _disposeCts = new();
         private bool _disposed;
 
         public async ValueTask<bool> WaitForNextTickAsync(CancellationToken cancellationToken = default)
         {
-            if (_disposed)
+            CancellationTokenSource linkedCts;
+            CancellationToken disposeToken;
+            lock (_sync)
             {
-                return false;
+                if (_disposed || _disposeCts is null)
+                {
+                    return false;
+                }
+
+                disposeToken = _disposeCts.Token;
+                linkedCts = CancellationTokenSource.CreateLinkedTokenSource(disposeToken, cancellationToken);
             }
 
-            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token, cancellationToken);
-            try
+            using (linkedCts)
             {
-                await Task.Delay(_period, linkedCts.Token).ConfigureAwait(false);
-                return !_disposed;
-            }
-            catch (OperationCanceledException) when (_disposeCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-            {
-                return false;
+                try
+                {
+                    await Task.Delay(_period, linkedCts.Token).ConfigureAwait(false);
+                    return !Volatile.Read(ref _disposed);
+                }
+                catch (OperationCanceledException) when (disposeToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                {
+                    return false;
+                }
             }
         }
 
         public void Dispose()
         {
-            if (_disposed)
+            CancellationTokenSource? cts;
+            lock (_sync)
             {
-                return;
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _disposed = true;
+                cts = _disposeCts;
+                _disposeCts = null;
             }
 
-            _disposed = true;
-            _disposeCts.Cancel();
-            _disposeCts.Dispose();
+            cts?.Cancel();
+            cts?.Dispose();
         }
     }
 }
@@ -607,16 +719,28 @@ namespace System.Security.Cryptography
             internal bool TryComputeHash(ReadOnlySpan<byte> source, Span<byte> destination, out int bytesWritten)
             {
                 var input = source.ToArray();
-                var hash = algorithm.ComputeHash(input);
-                if (destination.Length < hash.Length)
+                byte[]? hash = null;
+                try
                 {
-                    bytesWritten = 0;
-                    return false;
-                }
+                    hash = algorithm.ComputeHash(input);
+                    if (destination.Length < hash.Length)
+                    {
+                        bytesWritten = 0;
+                        return false;
+                    }
 
-                hash.CopyTo(destination);
-                bytesWritten = hash.Length;
-                return true;
+                    hash.CopyTo(destination);
+                    bytesWritten = hash.Length;
+                    return true;
+                }
+                finally
+                {
+                    Array.Clear(input, 0, input.Length);
+                    if (hash is not null)
+                    {
+                        Array.Clear(hash, 0, hash.Length);
+                    }
+                }
             }
         }
     }
@@ -628,8 +752,16 @@ namespace System.Security.Cryptography
         {
             internal static byte[] HashData(ReadOnlySpan<byte> source)
             {
-                using var sha = SHA256.Create();
-                return sha.ComputeHash(source.ToArray());
+                var input = source.ToArray();
+                try
+                {
+                    using var sha = SHA256.Create();
+                    return sha.ComputeHash(input);
+                }
+                finally
+                {
+                    Array.Clear(input, 0, input.Length);
+                }
             }
 
             internal static int HashData(ReadOnlySpan<byte> source, Span<byte> destination)
@@ -666,8 +798,16 @@ namespace System.Security.Cryptography
         {
             internal static byte[] HashData(ReadOnlySpan<byte> source)
             {
-                using var sha = SHA384.Create();
-                return sha.ComputeHash(source.ToArray());
+                var input = source.ToArray();
+                try
+                {
+                    using var sha = SHA384.Create();
+                    return sha.ComputeHash(input);
+                }
+                finally
+                {
+                    Array.Clear(input, 0, input.Length);
+                }
             }
 
             internal static int HashData(ReadOnlySpan<byte> source, Span<byte> destination)
@@ -704,8 +844,16 @@ namespace System.Security.Cryptography
         {
             internal static byte[] HashData(ReadOnlySpan<byte> source)
             {
-                using var sha = SHA512.Create();
-                return sha.ComputeHash(source.ToArray());
+                var input = source.ToArray();
+                try
+                {
+                    using var sha = SHA512.Create();
+                    return sha.ComputeHash(input);
+                }
+                finally
+                {
+                    Array.Clear(input, 0, input.Length);
+                }
             }
 
             internal static int HashData(ReadOnlySpan<byte> source, Span<byte> destination)

@@ -24,7 +24,7 @@ public class ReplayProtectionOptionsTests
     {
         var options = new ReplayProtectionOptions();
 
-        Assert.False(options.Enabled);
+        Assert.True(options.Enabled);
         Assert.Equal(CacheFailureMode.FailClosed, options.FailureMode);
         Assert.True(options.RequireJtiClaim);
         Assert.Equal(1_000_000, options.MaxCacheEntries);

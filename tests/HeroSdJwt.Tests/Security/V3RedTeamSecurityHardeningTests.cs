@@ -118,7 +118,7 @@ public class V3RedTeamSecurityHardeningTests
     public async Task Should_PreventCacheKeyAliasing_AndRejectOversizedIds_InDistributedRevocationStore()
     {
         var token = TestContext.Current.CancellationToken;
-        var cache = new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
+        var cache = new InMemoryAtomicRevocationCache();
         var storeA = new DistributedRevocationStore(cache, keyPrefix: "a:kid");
         var storeB = new DistributedRevocationStore(cache, keyPrefix: "a");
 
@@ -222,5 +222,25 @@ public class V3RedTeamSecurityHardeningTests
         }
 
         return best;
+    }
+
+    private sealed class InMemoryAtomicRevocationCache : IAtomicRevocationCache
+    {
+        private readonly MemoryDistributedCache _inner = new(Options.Create(new MemoryDistributedCacheOptions()));
+
+        public Task SetOrExtendAsync(string key, byte[] value, DateTimeOffset expiresAt, CancellationToken cancellationToken = default)
+            => _inner.SetAsync(key, value, new DistributedCacheEntryOptions { AbsoluteExpiration = expiresAt }, cancellationToken);
+
+        public Task SetPermanentAsync(string key, byte[] value, CancellationToken cancellationToken = default)
+            => _inner.SetAsync(key, value, new DistributedCacheEntryOptions(), cancellationToken);
+
+        public byte[]? Get(string key) => _inner.Get(key);
+        public Task<byte[]?> GetAsync(string key, CancellationToken token = default) => _inner.GetAsync(key, token);
+        public void Set(string key, byte[] value, DistributedCacheEntryOptions options) => _inner.Set(key, value, options);
+        public Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token = default) => _inner.SetAsync(key, value, options, token);
+        public void Refresh(string key) => _inner.Refresh(key);
+        public Task RefreshAsync(string key, CancellationToken token = default) => _inner.RefreshAsync(key, token);
+        public void Remove(string key) => _inner.Remove(key);
+        public Task RemoveAsync(string key, CancellationToken token = default) => _inner.RemoveAsync(key, token);
     }
 }

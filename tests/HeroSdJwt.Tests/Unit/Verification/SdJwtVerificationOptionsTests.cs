@@ -186,14 +186,13 @@ public class SdJwtVerificationOptionsTests
     }
 
     [Fact]
-    public void ExpectedIssuer_WithEmptyString_StoresEmptyString()
+    public void ExpectedIssuer_WithEmptyString_ThrowsOnValidate()
     {
         // Arrange
         var options = new SdJwtVerificationOptions { ExpectedIssuer = string.Empty };
 
         // Act & Assert
-        Assert.Equal(string.Empty, options.ExpectedIssuer);
-        options.Validate();
+        Assert.Throws<ArgumentException>(options.Validate);
     }
 
     #endregion
@@ -224,14 +223,13 @@ public class SdJwtVerificationOptionsTests
     }
 
     [Fact]
-    public void ExpectedAudience_WithEmptyString_StoresEmptyString()
+    public void ExpectedAudience_WithEmptyString_ThrowsOnValidate()
     {
         // Arrange
         var options = new SdJwtVerificationOptions { ExpectedAudience = string.Empty };
 
         // Act & Assert
-        Assert.Equal(string.Empty, options.ExpectedAudience);
-        options.Validate();
+        Assert.Throws<ArgumentException>(options.Validate);
     }
 
     #endregion
@@ -332,7 +330,12 @@ public class SdJwtVerificationOptionsTests
     {
         // Arrange
         var nonce = "nonce-12345";
-        var options = new SdJwtVerificationOptions { ExpectedNonce = nonce };
+        var options = new SdJwtVerificationOptions
+        {
+            RequireKeyBinding = true,
+            ExpectedKeyBindingAudience = "https://rp.example.com",
+            ExpectedNonce = nonce
+        };
 
         // Act & Assert
         Assert.Equal(nonce, options.ExpectedNonce);
@@ -351,14 +354,13 @@ public class SdJwtVerificationOptionsTests
     }
 
     [Fact]
-    public void ExpectedNonce_WithEmptyString_StoresEmptyString()
+    public void ExpectedNonce_WithEmptyString_ThrowsOnValidate()
     {
         // Arrange
         var options = new SdJwtVerificationOptions { ExpectedNonce = string.Empty };
 
         // Act & Assert
-        Assert.Equal(string.Empty, options.ExpectedNonce);
-        options.Validate();
+        Assert.Throws<ArgumentException>(options.Validate);
     }
 
     [Fact]
@@ -366,7 +368,12 @@ public class SdJwtVerificationOptionsTests
     {
         // Arrange
         var nonce = new string('a', 1000);
-        var options = new SdJwtVerificationOptions { ExpectedNonce = nonce };
+        var options = new SdJwtVerificationOptions
+        {
+            RequireKeyBinding = true,
+            ExpectedKeyBindingAudience = "https://rp.example.com",
+            ExpectedNonce = nonce
+        };
 
         // Act & Assert
         Assert.Equal(nonce, options.ExpectedNonce);
@@ -558,7 +565,12 @@ public class SdJwtVerificationOptionsTests
     {
         // Arrange
         var nonce = "nonce-with-special!@#$%^&*()_+{}[]|:;<>?,./";
-        var options = new SdJwtVerificationOptions { ExpectedNonce = nonce };
+        var options = new SdJwtVerificationOptions
+        {
+            RequireKeyBinding = true,
+            ExpectedKeyBindingAudience = "https://rp.example.com",
+            ExpectedNonce = nonce
+        };
 
         // Act & Assert
         Assert.Equal(nonce, options.ExpectedNonce);

@@ -69,6 +69,9 @@ public sealed class DistributedMutationCancellationTests
         public Task SetOrExtendAsync(string key, byte[] value, DateTimeOffset expiresAt,
             CancellationToken cancellationToken = default) => CompleteMutation();
 
+        public Task SetPermanentAsync(string key, byte[] value,
+            CancellationToken cancellationToken = default) => CompleteMutation();
+
         public Task<bool> TryAddAsync(string key, byte[] value, TimeSpan ttl,
             CancellationToken cancellationToken = default) => Task.FromResult(true);
 

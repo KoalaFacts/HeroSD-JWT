@@ -85,23 +85,52 @@ internal static class CryptoBackend
 
     #region Signing
 
-    internal static byte[] SignHmacSha256(ReadOnlySpan<byte> data, ReadOnlySpan<byte> key) =>
-        CryptoSignatures.ComputeHmacSha256(key, data);
+    internal static byte[] SignHmacSha256(ReadOnlySpan<byte> data, ReadOnlySpan<byte> key)
+    {
+        EnsureMinimumHmacKeyLength(key.Length, 32, "HS256");
+        return CryptoSignatures.ComputeHmacSha256(key, data);
+    }
 
-    internal static byte[] SignHmacSha384(ReadOnlySpan<byte> data, ReadOnlySpan<byte> key) =>
-        CryptoSignatures.ComputeHmacSha384(key, data);
+    internal static byte[] SignHmacSha384(ReadOnlySpan<byte> data, ReadOnlySpan<byte> key)
+    {
+        EnsureMinimumHmacKeyLength(key.Length, 48, "HS384");
+        return CryptoSignatures.ComputeHmacSha384(key, data);
+    }
 
-    internal static byte[] SignHmacSha512(ReadOnlySpan<byte> data, ReadOnlySpan<byte> key) =>
-        CryptoSignatures.ComputeHmacSha512(key, data);
+    internal static byte[] SignHmacSha512(ReadOnlySpan<byte> data, ReadOnlySpan<byte> key)
+    {
+        EnsureMinimumHmacKeyLength(key.Length, 64, "HS512");
+        return CryptoSignatures.ComputeHmacSha512(key, data);
+    }
 
-    internal static bool TrySignHmacSha256(ReadOnlySpan<byte> data, ReadOnlySpan<byte> key, Span<byte> destination, out int bytesWritten) =>
-        CryptoSignatures.TryComputeHmacSha256(key, data, destination, out bytesWritten);
+    internal static bool TrySignHmacSha256(ReadOnlySpan<byte> data, ReadOnlySpan<byte> key, Span<byte> destination, out int bytesWritten)
+    {
+        EnsureMinimumHmacKeyLength(key.Length, 32, "HS256");
+        return CryptoSignatures.TryComputeHmacSha256(key, data, destination, out bytesWritten);
+    }
 
-    internal static bool TrySignHmacSha384(ReadOnlySpan<byte> data, ReadOnlySpan<byte> key, Span<byte> destination, out int bytesWritten) =>
-        CryptoSignatures.TryComputeHmacSha384(key, data, destination, out bytesWritten);
+    internal static bool TrySignHmacSha384(ReadOnlySpan<byte> data, ReadOnlySpan<byte> key, Span<byte> destination, out int bytesWritten)
+    {
+        EnsureMinimumHmacKeyLength(key.Length, 48, "HS384");
+        return CryptoSignatures.TryComputeHmacSha384(key, data, destination, out bytesWritten);
+    }
 
-    internal static bool TrySignHmacSha512(ReadOnlySpan<byte> data, ReadOnlySpan<byte> key, Span<byte> destination, out int bytesWritten) =>
-        CryptoSignatures.TryComputeHmacSha512(key, data, destination, out bytesWritten);
+    internal static bool TrySignHmacSha512(ReadOnlySpan<byte> data, ReadOnlySpan<byte> key, Span<byte> destination, out int bytesWritten)
+    {
+        EnsureMinimumHmacKeyLength(key.Length, 64, "HS512");
+        return CryptoSignatures.TryComputeHmacSha512(key, data, destination, out bytesWritten);
+    }
+
+    private static void EnsureMinimumHmacKeyLength(int actualLength, int minimumLength, string algorithmName)
+    {
+        if (actualLength < minimumLength)
+        {
+            throw new ArgumentOutOfRangeException(
+                "signingKey",
+                actualLength,
+                $"{algorithmName} requires a key of at least {minimumLength} bytes ({minimumLength * 8} bits) per RFC 7518 Section 3.2.");
+        }
+    }
 
     internal static bool TrySignRsa256(
         ReadOnlySpan<byte> data,
@@ -209,6 +238,11 @@ internal static class CryptoBackend
         Span<byte> destination,
         out int bytesWritten)
     {
+        if (privateKeyBytes.IsEmpty || privateKeyBytes[0] != 0x30)
+        {
+            throw new ArgumentException("Invalid ML-DSA-65 private key format: expected PKCS#8 DER SEQUENCE.", paramName);
+        }
+
         try
         {
             return MLDsaOperations.TrySign(privateKeyBytes, data, destination, out bytesWritten, expectedLevel: MLDsaSecurityLevel.MLDsa65);
@@ -226,6 +260,11 @@ internal static class CryptoBackend
         Span<byte> destination,
         out int bytesWritten)
     {
+        if (privateKeyBytes.IsEmpty || privateKeyBytes[0] != 0x30)
+        {
+            throw new ArgumentException("Invalid ML-DSA-87 private key format: expected PKCS#8 DER SEQUENCE.", paramName);
+        }
+
         try
         {
             return MLDsaOperations.TrySign(privateKeyBytes, data, destination, out bytesWritten, expectedLevel: MLDsaSecurityLevel.MLDsa87);
@@ -359,6 +398,11 @@ internal static class CryptoBackend
 #if NET10_0_OR_GREATER
     internal static byte[] SignMlDsa65(ReadOnlySpan<byte> data, ReadOnlySpan<byte> privateKeyBytes, string paramName)
     {
+        if (privateKeyBytes.IsEmpty || privateKeyBytes[0] != 0x30)
+        {
+            throw new ArgumentException("Invalid ML-DSA-65 private key format: expected PKCS#8 DER SEQUENCE.", paramName);
+        }
+
         try
         {
             return MLDsaOperations.Sign(privateKeyBytes, data, expectedLevel: MLDsaSecurityLevel.MLDsa65);
@@ -371,6 +415,11 @@ internal static class CryptoBackend
 
     internal static byte[] SignMlDsa87(ReadOnlySpan<byte> data, ReadOnlySpan<byte> privateKeyBytes, string paramName)
     {
+        if (privateKeyBytes.IsEmpty || privateKeyBytes[0] != 0x30)
+        {
+            throw new ArgumentException("Invalid ML-DSA-87 private key format: expected PKCS#8 DER SEQUENCE.", paramName);
+        }
+
         try
         {
             return MLDsaOperations.Sign(privateKeyBytes, data, expectedLevel: MLDsaSecurityLevel.MLDsa87);
@@ -457,7 +506,7 @@ internal static class CryptoBackend
                 ErrorCode.InvalidInput,
                 ex);
         }
-        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException or PlatformNotSupportedException)
         {
             return false;
         }
@@ -474,7 +523,7 @@ internal static class CryptoBackend
         {
             return CryptoSignatures.VerifyEcdsa(holderPublicKey, data, signature, 256);
         }
-        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException or PlatformNotSupportedException)
         {
             return false;
         }
@@ -502,6 +551,11 @@ internal static class CryptoBackend
 #if NET10_0_OR_GREATER
     internal static bool VerifyMlDsa65(ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature, ReadOnlySpan<byte> publicKeyBytes)
     {
+        if (publicKeyBytes.IsEmpty || publicKeyBytes[0] != 0x30)
+        {
+            return false;
+        }
+
         try
         {
             return MLDsaOperations.Verify(publicKeyBytes, data, signature, expectedLevel: MLDsaSecurityLevel.MLDsa65);
@@ -514,6 +568,11 @@ internal static class CryptoBackend
 
     internal static bool VerifyMlDsa87(ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature, ReadOnlySpan<byte> publicKeyBytes)
     {
+        if (publicKeyBytes.IsEmpty || publicKeyBytes[0] != 0x30)
+        {
+            return false;
+        }
+
         try
         {
             return MLDsaOperations.Verify(publicKeyBytes, data, signature, expectedLevel: MLDsaSecurityLevel.MLDsa87);

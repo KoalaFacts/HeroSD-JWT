@@ -6,6 +6,7 @@ using HeroSdJwt.Verification;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using System.Globalization;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -54,30 +55,23 @@ public class SdJwtAuthenticationHandler : AuthenticationHandler<SdJwtAuthenticat
             return AuthenticateResult.Fail("Multiple Authorization values are not supported");
         }
 
-        // Extract token from Authorization header
-        string? token = ExtractTokenFromHeader();
-        if (token == null)
+        // Extract token from Authorization header without allocating oversized strings
+        if (!TryExtractTokenFromHeader(out var token, out var exceedsMaxSize))
         {
+            if (exceedsMaxSize)
+            {
+                return AuthenticateResult.Fail("SD-JWT presentation exceeds maximum allowed size");
+            }
+
             Logger.LogDebug("No SD-JWT token found in Authorization header");
             return AuthenticateResult.NoResult();
         }
 
         // A proxy may coalesce duplicate Authorization fields with a comma.
         // Comma is not part of the SD-JWT compact serialization alphabet.
-        if (token.Contains(','))
+        if (token!.Contains(','))
         {
             return AuthenticateResult.Fail("Invalid SD-JWT Authorization field");
-        }
-
-        // Every supported verifier enforces the 64-KiB combined presentation
-        // wire budget. A custom policy factory may invoke external KMS or cache
-        // services, so reject an impossible input before consulting it.
-        // UTF-16 string length alone undercounts multi-byte UTF-8 input.
-        if (token.Length > Constants.MAX_JWT_SIZE_BYTES ||
-            (token.Length > Constants.MAX_JWT_SIZE_BYTES / 3 &&
-             System.Text.Encoding.UTF8.GetByteCount(token) > Constants.MAX_JWT_SIZE_BYTES))
-        {
-            return AuthenticateResult.Fail("SD-JWT presentation exceeds maximum allowed size");
         }
 
         // Do not create a potentially remote-backed verifier for a credential
@@ -288,13 +282,15 @@ public class SdJwtAuthenticationHandler : AuthenticationHandler<SdJwtAuthenticat
     /// Extracts the SD-JWT token from the Authorization header.
     /// </summary>
     /// <returns>The token string if found; otherwise, null.</returns>
-    private string? ExtractTokenFromHeader()
+    private bool TryExtractTokenFromHeader(out string? token, out bool exceedsMaxSize)
     {
-        string? authorization = Request.Headers.Authorization.ToString();
+        token = null;
+        exceedsMaxSize = false;
 
+        string? authorization = Request.Headers.Authorization.ToString();
         if (string.IsNullOrWhiteSpace(authorization))
         {
-            return null;
+            return false;
         }
 
         // Check for "Bearer {token}" format without allocating a scheme+space string
@@ -303,13 +299,27 @@ public class SdJwtAuthenticationHandler : AuthenticationHandler<SdJwtAuthenticat
             authorization.Length <= scheme.Length ||
             authorization[scheme.Length] != ' ')
         {
-            return null;
+            return false;
         }
 
-        // Extract token after scheme
-        var token = authorization[(scheme.Length + 1)..].Trim();
+        // Slice and trim on ReadOnlySpan<char> and enforce the 64-KiB wire ceiling
+        // before materializing the token string on the managed heap.
+        var tokenSpan = authorization.AsSpan(scheme.Length + 1).Trim();
+        if (tokenSpan.IsEmpty || tokenSpan.IsWhiteSpace())
+        {
+            return false;
+        }
 
-        return string.IsNullOrWhiteSpace(token) ? null : token;
+        if (tokenSpan.Length > Constants.MAX_JWT_SIZE_BYTES ||
+            (tokenSpan.Length > Constants.MAX_JWT_SIZE_BYTES / 3 &&
+             System.Text.Encoding.UTF8.GetByteCount(tokenSpan) > Constants.MAX_JWT_SIZE_BYTES))
+        {
+            exceedsMaxSize = true;
+            return false;
+        }
+
+        token = tokenSpan.ToString();
+        return true;
     }
 
     /// <summary>
@@ -368,16 +378,23 @@ public class SdJwtAuthenticationHandler : AuthenticationHandler<SdJwtAuthenticat
         // Add disclosed claims (selectively revealed claims)
         foreach (var (claimName, claimValue) in result.DisclosedClaims)
         {
+            // Defense-in-depth: never project SD-JWT protocol control members onto ClaimsPrincipal.
+            if (claimName is "_sd" or "_sd_alg" or "cnf")
+            {
+                continue;
+            }
+
             AddClaimFromJsonElement(claims, claimName, claimValue);
 
             // Also project selectively disclosed top-level array elements under
             // their base claim name so role/array checks (e.g. IsInRole) match
             // while retaining indexed paths for backwards compatibility.
             if (payloadArrayClaimNames is not null &&
+                (result.StructuralArrayElementPaths is null || result.StructuralArrayElementPaths.Contains(claimName)) &&
                 TryGetTopLevelArrayBaseName(claimName, out var baseName) &&
                 payloadArrayClaimNames.Contains(baseName))
             {
-                AddClaimFromJsonElement(claims, baseName, claimValue);
+                claims.Add(new Claim(baseName, FormatClaimValue(claimValue)));
             }
         }
 
@@ -393,7 +410,7 @@ public class SdJwtAuthenticationHandler : AuthenticationHandler<SdJwtAuthenticat
             if (!candidate.Contains('.'))
             {
                 var indexSpan = claimName.AsSpan(openBracket + 1, claimName.Length - openBracket - 2);
-                if (int.TryParse(indexSpan, out var index) && index >= 0)
+                if (int.TryParse(indexSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var index) && index >= 0)
                 {
                     baseName = candidate;
                     return true;

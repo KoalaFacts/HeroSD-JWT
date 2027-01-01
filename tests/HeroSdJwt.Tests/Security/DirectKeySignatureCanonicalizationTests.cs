@@ -21,11 +21,11 @@ public sealed class DirectKeySignatureCanonicalizationTests
         var jwt = SignJwt();
         var altered = WithNoncanonicalSignature(jwt);
 
-        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, _key));
+        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, _key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         Assert.False(SignatureValidator.HasCanonicalBase64UrlEncoding(altered.AsSpan(altered.LastIndexOf('.') + 1)));
 
         var exception = Assert.Throws<SdJwtException>(() =>
-            new SignatureValidator().VerifyJwtSignature(altered, _key));
+            new SignatureValidator().VerifyJwtSignature(altered, _key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         Assert.Equal(ErrorCode.InvalidInput, exception.ErrorCode);
     }
 

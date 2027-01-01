@@ -1,6 +1,7 @@
 using HeroSdJwt.Cryptography;
 using HeroSdJwt.Encoding;
 using HeroSdJwt.Exceptions;
+using HeroSdJwt.Primitives;
 using System.Buffers;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -26,6 +27,13 @@ public sealed class SignatureValidator : ISignatureValidator
     /// <exception cref="AlgorithmNotSupportedException">Thrown when algorithm is not supported.</exception>
     /// <exception cref="SdJwtException">Thrown when JWT format is invalid.</exception>
     public bool VerifyJwtSignature(string jwt, byte[] publicKey)
+        => VerifyJwtSignature(jwt, publicKey, VerificationKeyType.Asymmetric);
+
+    /// <summary>
+    /// Verifies the signature of a JWT against an explicit expected key type to prevent
+    /// asymmetric-to-HMAC algorithm confusion (CVE-2015-9235).
+    /// </summary>
+    public bool VerifyJwtSignature(string jwt, byte[] publicKey, VerificationKeyType expectedKeyType)
     {
         ArgumentNullException.ThrowIfNull(jwt);
         ArgumentNullException.ThrowIfNull(publicKey);
@@ -64,6 +72,7 @@ public sealed class SignatureValidator : ISignatureValidator
 
         // Reject unsupported or unsafe algorithms before signature work.
         var algorithm = ValidateSupportedAlgorithm(header.HasAlgorithm, header.Algorithm);
+        ValidateAlgorithmMatchesKeyType(algorithm, expectedKeyType);
 
         return VerifyParsedJwtSignature(jwt, secondDot, signatureSpan, algorithm, publicKey);
     }
@@ -543,6 +552,16 @@ public sealed class SignatureValidator : ISignatureValidator
     /// <exception cref="SdJwtException">Thrown when JWT contains kid but resolver returns null (KeyIdNotFound), or when kid is present but no resolver/fallback provided (KeyResolverMissing), or when resolver throws an exception other than cancellation (KeyResolverFailed).</exception>
     /// <exception cref="OperationCanceledException">Thrown when the key resolver cancels or times out.</exception>
     public bool VerifyJwtSignature(string jwt, Primitives.KeyResolver? keyResolver, byte[]? fallbackKey = null)
+        => VerifyJwtSignature(jwt, keyResolver, fallbackKey, VerificationKeyType.Asymmetric);
+
+    /// <summary>
+    /// Verifies the signature of a JWT using key resolution and an explicit expected key type.
+    /// </summary>
+    public bool VerifyJwtSignature(
+        string jwt,
+        Primitives.KeyResolver? keyResolver,
+        byte[]? fallbackKey,
+        VerificationKeyType expectedKeyType)
     {
         ArgumentNullException.ThrowIfNull(jwt);
 
@@ -581,6 +600,7 @@ public sealed class SignatureValidator : ISignatureValidator
         // The resolver may be backed by an external service. Reject an
         // unsafe/malformed algorithm before it is allowed to run.
         var algorithm = ValidateSupportedAlgorithm(header.HasAlgorithm, header.Algorithm);
+        ValidateAlgorithmMatchesKeyType(algorithm, expectedKeyType);
 
         // Check if kid is present in header
         byte[] verificationKey;
@@ -638,7 +658,7 @@ public sealed class SignatureValidator : ISignatureValidator
 
             verificationKey = resolvedKey
                 ?? throw new SdJwtException(
-                    $"Key resolver could not find key for kid '{resolvedKeyId}'",
+                    "Key resolver could not find key for the requested kid",
                     ErrorCode.KeyIdNotFound);
         }
         else
@@ -656,6 +676,50 @@ public sealed class SignatureValidator : ISignatureValidator
 
         // Verify signature directly without re-splitting or re-parsing header JSON.
         return VerifyParsedJwtSignature(jwt, secondDot, signatureSpan, algorithm, verificationKey);
+    }
+
+    internal static void ValidateAlgorithmMatchesKeyType(string alg, VerificationKeyType expectedKeyType)
+    {
+        if (expectedKeyType is not (VerificationKeyType.Symmetric or VerificationKeyType.Asymmetric))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(expectedKeyType),
+                expectedKeyType,
+                "Expected key type must be Symmetric or Asymmetric.");
+        }
+
+        if (string.IsNullOrWhiteSpace(alg))
+        {
+            throw new SdJwtException("JWT 'alg' claim cannot be empty", ErrorCode.InvalidInput);
+        }
+
+        if (alg.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new AlgorithmConfusionException("The 'none' algorithm is not allowed for security reasons");
+        }
+
+        bool isHmac = alg.StartsWith("HS", StringComparison.OrdinalIgnoreCase);
+        bool isAsymmetric =
+            alg.StartsWith("RS", StringComparison.OrdinalIgnoreCase) ||
+            alg.StartsWith("PS", StringComparison.OrdinalIgnoreCase) ||
+            alg.StartsWith("ES", StringComparison.OrdinalIgnoreCase) ||
+            alg.Equals("EdDSA", StringComparison.OrdinalIgnoreCase) ||
+            alg.Equals("Ed25519", StringComparison.OrdinalIgnoreCase) ||
+            alg.Equals("Ed448", StringComparison.OrdinalIgnoreCase) ||
+            alg.StartsWith("MLDSA", StringComparison.OrdinalIgnoreCase) ||
+            alg.StartsWith("ML-DSA-", StringComparison.OrdinalIgnoreCase);
+
+        if (expectedKeyType == VerificationKeyType.Asymmetric && isHmac)
+        {
+            throw new AlgorithmConfusionException(
+                "HMAC-based algorithms (HS*) are not allowed when using asymmetric verification keys.");
+        }
+
+        if (expectedKeyType == VerificationKeyType.Symmetric && isAsymmetric)
+        {
+            throw new AlgorithmConfusionException(
+                "Asymmetric algorithms (RS/PS/ES/EdDSA/MLDSA) are not allowed when using symmetric verification keys.");
+        }
     }
 
     /// <summary>

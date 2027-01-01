@@ -37,7 +37,7 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
     /// <param name="sdJwt">The SD-JWT containing JWT and disclosures.</param>
     /// <returns>Dictionary mapping claim paths to disclosure indices.</returns>
     public Dictionary<string, int> BuildClaimPathMapping(SdJwt sdJwt) =>
-        BuildClaimPathMapping(sdJwt, nestedPaths: null);
+        BuildClaimPathMapping(sdJwt, nestedPaths: null, structuralNestedPaths: null, structuralArrayElementPaths: null);
 
     // A dotted top-level claim name is opaque, even if it ends in a familiar
     // short suffix. Record only paths reached through real nested structure.
@@ -45,13 +45,24 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
     internal IReadOnlyDictionary<string, int> BuildNestedClaimPathMapping(SdJwt sdJwt)
     {
         var nestedPaths = new Dictionary<string, int>(StringComparer.Ordinal);
-        _ = BuildClaimPathMapping(sdJwt, nestedPaths);
+        _ = BuildClaimPathMapping(sdJwt, nestedPaths, structuralNestedPaths: null, structuralArrayElementPaths: null);
         return nestedPaths;
+    }
+
+    internal (Dictionary<string, int> Mapping, HashSet<string> StructuralNestedPaths, HashSet<string> StructuralArrayElementPaths)
+        BuildClaimPathMappingWithProvenance(SdJwt sdJwt)
+    {
+        var structuralNestedPaths = new HashSet<string>(StringComparer.Ordinal);
+        var structuralArrayElementPaths = new HashSet<string>(StringComparer.Ordinal);
+        var mapping = BuildClaimPathMapping(sdJwt, nestedPaths: null, structuralNestedPaths, structuralArrayElementPaths);
+        return (mapping, structuralNestedPaths, structuralArrayElementPaths);
     }
 
     private Dictionary<string, int> BuildClaimPathMapping(
         SdJwt sdJwt,
-        Dictionary<string, int>? nestedPaths)
+        Dictionary<string, int>? nestedPaths,
+        HashSet<string>? structuralNestedPaths,
+        HashSet<string>? structuralArrayElementPaths)
     {
         ArgumentNullException.ThrowIfNull(sdJwt);
 
@@ -137,7 +148,7 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
         var seenDigests = new HashSet<Digest>();
 
         // Recursively process payload to find all _sd arrays and map them
-        ProcessElement(payload, "", digestToIndex, sdJwt.Disclosures, mapping, nestedPaths, seenDigests, sdJwt.HashAlgorithm);
+        ProcessElement(payload, "", digestToIndex, sdJwt.Disclosures, mapping, nestedPaths, structuralNestedPaths, structuralArrayElementPaths, seenDigests, sdJwt.HashAlgorithm);
 
         return mapping;
     }
@@ -152,6 +163,8 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
         IReadOnlyList<string> disclosures,
         Dictionary<string, int> mapping,
         Dictionary<string, int>? nestedPaths,
+        HashSet<string>? structuralNestedPaths,
+        HashSet<string>? structuralArrayElementPaths,
         HashSet<Digest> seenDigests,
         HashAlgorithm algorithm,
         int depth = 0)
@@ -164,11 +177,11 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
 
         if (element.ValueKind == JsonValueKind.Object)
         {
-            ProcessObject(element, currentPath, digestToIndex, disclosures, mapping, nestedPaths, seenDigests, algorithm, depth);
+            ProcessObject(element, currentPath, digestToIndex, disclosures, mapping, nestedPaths, structuralNestedPaths, structuralArrayElementPaths, seenDigests, algorithm, depth);
         }
         else if (element.ValueKind == JsonValueKind.Array)
         {
-            ProcessArray(element, currentPath, digestToIndex, disclosures, mapping, nestedPaths, seenDigests, algorithm, depth);
+            ProcessArray(element, currentPath, digestToIndex, disclosures, mapping, nestedPaths, structuralNestedPaths, structuralArrayElementPaths, seenDigests, algorithm, depth);
         }
     }
 
@@ -182,6 +195,8 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
         IReadOnlyList<string> disclosures,
         Dictionary<string, int> mapping,
         Dictionary<string, int>? nestedPaths,
+        HashSet<string>? structuralNestedPaths,
+        HashSet<string>? structuralArrayElementPaths,
         HashSet<Digest> seenDigests,
         HashAlgorithm algorithm,
         int depth)
@@ -192,6 +207,14 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
         {
             if (property.Name == "_sd")
             {
+                // RFC 7800 §3.1: confirmation objects must never carry selectively
+                // disclosed members that bypass single-confirmation exclusivity checks.
+                if (depth == 1 && currentPath == "cnf")
+                {
+                    throw new MalformedDisclosureException(
+                        "The confirmation (cnf) claim must not contain an _sd array.");
+                }
+
                 // The verifier rejects malformed digest metadata. The holder
                 // must not silently omit it and derive an incomplete path map.
                 if (property.Value.ValueKind != JsonValueKind.Array)
@@ -224,7 +247,7 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
                 // RFC 9901 permits _sd_alg only at the root of the issuer
                 // payload. Do not silently ignore it inside a signed nested
                 // object or a referenced Disclosure value.
-                if (currentPath.Length > 0)
+                if (depth > 0)
                 {
                     throw new MalformedDisclosureException(
                         "The _sd_alg member is only permitted at the root issuer payload.");
@@ -232,11 +255,20 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
             }
             else
             {
+                // An empty-string property name cannot be represented unambiguously in
+                // dotted claim paths and would promote nested _sd disclosures to top-level
+                // claims, bypassing root collision checks. Reject if it contains SD controls.
+                if (property.Name.Length == 0 && ContainsSdControls(property.Value, depth + 1))
+                {
+                    throw new MalformedDisclosureException(
+                        "An empty-string property name must not contain selective disclosure controls.");
+                }
+
                 // Recursively process nested structures
-                var newPath = string.IsNullOrEmpty(currentPath)
+                var newPath = depth == 0
                     ? property.Name
                     : $"{currentPath}.{property.Name}";
-                ProcessElement(property.Value, newPath, digestToIndex, disclosures, mapping, nestedPaths, seenDigests, algorithm, depth + 1);
+                ProcessElement(property.Value, newPath, digestToIndex, disclosures, mapping, nestedPaths, structuralNestedPaths, structuralArrayElementPaths, seenDigests, algorithm, depth + 1);
             }
         }
 
@@ -260,6 +292,15 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
 
                     if (disclosure.ClaimName != null)
                     {
+                        // Security-critical registered JWT claims must never be carried in
+                        // top-level _sd disclosures, where they would bypass ClaimValidator,
+                        // revocation, replay, and confirmation checks.
+                        if (depth == 0 && HeroSdJwt.Primitives.Constants.IsReservedClaim(disclosure.ClaimName))
+                        {
+                            throw new MalformedDisclosureException(
+                                "A reserved security-critical claim must not be selectively disclosed at the root level.");
+                        }
+
                         // RFC 9901 Section 7.1 prohibits a disclosure from replacing a
                         // permanently disclosed claim at the same object level.
                         if (obj.TryGetProperty(disclosure.ClaimName, out _))
@@ -269,16 +310,21 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
                         }
 
                         // Build the full path: currentPath + claim name
-                        var fullPath = string.IsNullOrEmpty(currentPath)
+                        var fullPath = depth == 0
                             ? disclosure.ClaimName
                             : $"{currentPath}.{disclosure.ClaimName}";
 
                         // Add to mapping (including intermediate objects - they're needed for presentations)
                         AddUnambiguousMapping(mapping, fullPath, disclosureIndex);
+                        if (structuralNestedPaths is not null && depth > 0)
+                        {
+                            _ = structuralNestedPaths.Add(fullPath);
+                        }
+
                         // A member literally named "contact.email" is opaque even
                         // beneath "profile": "email" is not its final member name.
                         if (nestedPaths is not null &&
-                            currentPath.Length > 0 &&
+                            depth > 0 &&
                             !disclosure.ClaimName.Contains('.'))
                         {
                             nestedPaths[fullPath] = disclosureIndex;
@@ -286,11 +332,42 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
 
                         // Recursively process the disclosure value if it's an object or array
                         // This handles nested _sd arrays within selectively disclosable claims
-                        ProcessElement(disclosure.ClaimValue, fullPath, digestToIndex, disclosures, mapping, nestedPaths, seenDigests, algorithm, depth + 1);
+                        ProcessElement(disclosure.ClaimValue, fullPath, digestToIndex, disclosures, mapping, nestedPaths, structuralNestedPaths, structuralArrayElementPaths, seenDigests, algorithm, depth + 1);
                     }
                 }
             }
         }
+    }
+
+    private static bool ContainsSdControls(JsonElement element, int depth)
+    {
+        if (depth > MAX_NESTING_DEPTH)
+        {
+            return true;
+        }
+
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in element.EnumerateObject())
+            {
+                if (prop.Name is "_sd" or "..." or "_sd_alg" || ContainsSdControls(prop.Value, depth + 1))
+                {
+                    return true;
+                }
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+            {
+                if (ContainsSdControls(item, depth + 1))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -303,6 +380,8 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
         IReadOnlyList<string> disclosures,
         Dictionary<string, int> mapping,
         Dictionary<string, int>? nestedPaths,
+        HashSet<string>? structuralNestedPaths,
+        HashSet<string>? structuralArrayElementPaths,
         HashSet<Digest> seenDigests,
         HashAlgorithm algorithm,
         int depth)
@@ -323,6 +402,10 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
                     // Array element path: "claimName[index]"
                     var arrayPath = $"{currentPath}[{index}]";
                     AddUnambiguousMapping(mapping, arrayPath, disclosureIndex);
+                    if (structuralArrayElementPaths is not null)
+                    {
+                        _ = structuralArrayElementPaths.Add(arrayPath);
+                    }
                     // The main mapping already rejects ambiguous collisions.
                     // Repeated identical references need no second entry.
                     _ = nestedPaths?.TryAdd(arrayPath, disclosureIndex);
@@ -335,14 +418,14 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
                             "An array digest must reference a two-element Disclosure.");
                     }
 
-                    ProcessElement(disclosure.ClaimValue, arrayPath, digestToIndex, disclosures, mapping, nestedPaths, seenDigests, algorithm, depth + 1);
+                    ProcessElement(disclosure.ClaimValue, arrayPath, digestToIndex, disclosures, mapping, nestedPaths, structuralNestedPaths, structuralArrayElementPaths, seenDigests, algorithm, depth + 1);
                 }
             }
             else
             {
                 // Recursively process nested elements
                 var newPath = $"{currentPath}[{index}]";
-                ProcessElement(item, newPath, digestToIndex, disclosures, mapping, nestedPaths, seenDigests, algorithm, depth + 1);
+                ProcessElement(item, newPath, digestToIndex, disclosures, mapping, nestedPaths, structuralNestedPaths, structuralArrayElementPaths, seenDigests, algorithm, depth + 1);
             }
 
             index++;

@@ -29,4 +29,18 @@ public interface IAtomicRevocationCache : IDistributedCache
         byte[] value,
         DateTimeOffset expiresAt,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Stores a permanent (non-expiring) revocation marker for key IDs and user IDs.
+    /// Implementations must NOT apply a default sliding or absolute expiration
+    /// (for example, SQL Server distributed cache's 20-minute default sliding window).
+    /// </summary>
+    /// <param name="key">The marker key shared across every application instance.</param>
+    /// <param name="value">Marker bytes to store.</param>
+    /// <param name="cancellationToken">Cancellation for the backend operation.</param>
+    /// <returns>A task for the committed permanent write.</returns>
+    Task SetPermanentAsync(
+        string key,
+        byte[] value,
+        CancellationToken cancellationToken = default);
 }

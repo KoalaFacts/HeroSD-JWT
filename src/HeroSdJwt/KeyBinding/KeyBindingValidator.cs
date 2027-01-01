@@ -18,6 +18,7 @@ namespace HeroSdJwt.KeyBinding;
 /// <param name="timeProvider">The time provider for temporal validation.</param>
 public sealed class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidator
 {
+    private static readonly System.Text.UTF8Encoding _strictUtf8 = new(false, true);
     private readonly TimeProvider _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
 
     /// <summary>
@@ -64,7 +65,9 @@ public sealed class KeyBindingValidator(TimeProvider timeProvider) : IKeyBinding
             expectedSdJwtHash,
             expectedAudience,
             expectedAudiences: null,
-            expectedNonce);
+            expectedNonce,
+            iatClockSkew: TimeSpan.FromSeconds(60),
+            expNbfClockSkew: TimeSpan.Zero);
     }
 
     /// <summary>
@@ -102,7 +105,9 @@ public sealed class KeyBindingValidator(TimeProvider timeProvider) : IKeyBinding
             expectedSdJwtHash.AsSpan(),
             expectedAudience.AsSpan(),
             expectedAudiences: null,
-            expectedNonce.AsSpan());
+            expectedNonce.AsSpan(),
+            iatClockSkew: TimeSpan.FromSeconds(60),
+            expNbfClockSkew: TimeSpan.Zero);
     }
 
     /// <summary>
@@ -120,11 +125,34 @@ public sealed class KeyBindingValidator(TimeProvider timeProvider) : IKeyBinding
         string expectedSdJwtHash,
         IReadOnlyCollection<string> expectedAudiences,
         string? expectedNonce = null)
+        => ValidateKeyBinding(
+            keyBindingJwt,
+            holderPublicKey,
+            expectedSdJwtHash,
+            expectedAudiences,
+            expectedNonce,
+            TimeSpan.FromSeconds(60));
+
+    /// <summary>
+    /// Validates a key binding JWT using an explicit temporal clock skew tolerance.
+    /// </summary>
+    public bool ValidateKeyBinding(
+        string keyBindingJwt,
+        byte[] holderPublicKey,
+        string expectedSdJwtHash,
+        IReadOnlyCollection<string> expectedAudiences,
+        string? expectedNonce,
+        TimeSpan clockSkew)
     {
         ArgumentNullException.ThrowIfNull(keyBindingJwt);
         ArgumentNullException.ThrowIfNull(holderPublicKey);
         ArgumentNullException.ThrowIfNull(expectedSdJwtHash);
         ArgumentNullException.ThrowIfNull(expectedAudiences);
+
+        if (clockSkew < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(clockSkew), clockSkew, "Clock skew cannot be negative.");
+        }
 
         if (string.IsNullOrWhiteSpace(expectedSdJwtHash) ||
             keyBindingJwt.Length > Constants.MAX_JWT_SIZE_BYTES ||
@@ -141,7 +169,9 @@ public sealed class KeyBindingValidator(TimeProvider timeProvider) : IKeyBinding
             expectedSdJwtHash.AsSpan(),
             singleExpectedAudience: default,
             expectedAudiences,
-            expectedNonce.AsSpan());
+            expectedNonce.AsSpan(),
+            iatClockSkew: clockSkew,
+            expNbfClockSkew: clockSkew);
     }
 
     private bool ValidateKeyBindingCoreSpan(
@@ -151,7 +181,9 @@ public sealed class KeyBindingValidator(TimeProvider timeProvider) : IKeyBinding
         ReadOnlySpan<char> expectedSdJwtHash,
         ReadOnlySpan<char> singleExpectedAudience,
         IReadOnlyCollection<string>? expectedAudiences,
-        ReadOnlySpan<char> expectedNonce)
+        ReadOnlySpan<char> expectedNonce,
+        TimeSpan iatClockSkew,
+        TimeSpan expNbfClockSkew)
     {
         try
         {
@@ -262,7 +294,9 @@ public sealed class KeyBindingValidator(TimeProvider timeProvider) : IKeyBinding
                     singleExpectedAudience,
                     expectedAudiences,
                     expectedNonce,
-                    nowTicks);
+                    nowTicks,
+                    iatClockSkew,
+                    expNbfClockSkew);
             }
 
             using var payloadLease = Base64UrlEncoder.DecodeUtf8Pooled(payloadSpan);
@@ -272,7 +306,9 @@ public sealed class KeyBindingValidator(TimeProvider timeProvider) : IKeyBinding
                 singleExpectedAudience,
                 expectedAudiences,
                 expectedNonce,
-                nowTicks);
+                nowTicks,
+                iatClockSkew,
+                expNbfClockSkew);
         }
         catch (CryptographicException)
         {
@@ -302,7 +338,9 @@ public sealed class KeyBindingValidator(TimeProvider timeProvider) : IKeyBinding
         ReadOnlySpan<char> singleExpectedAudience,
         IReadOnlyCollection<string>? expectedAudiences,
         ReadOnlySpan<char> expectedNonce,
-        long nowTicks)
+        long nowTicks,
+        TimeSpan iatClockSkew,
+        TimeSpan expNbfClockSkew)
     {
         const int MaxDepth = 64;
         const int MaxSmallMembers = 8;
@@ -469,18 +507,19 @@ public sealed class KeyBindingValidator(TimeProvider timeProvider) : IKeyBinding
             return false;
         }
 
-        var clockSkewToleranceTicks = TimeSpan.FromSeconds(60).Ticks;
-        if (iatTicks - nowTicks > clockSkewToleranceTicks)
+        var iatClockSkewTicks = iatClockSkew.Ticks;
+        if (iatTicks - nowTicks > iatClockSkewTicks)
         {
             return false;
         }
 
-        if (hasExp && nowTicks >= expTicks)
+        var expNbfClockSkewTicks = expNbfClockSkew.Ticks;
+        if (hasExp && nowTicks - expTicks >= expNbfClockSkewTicks)
         {
             return false;
         }
 
-        if (hasNbf && nowTicks < nbfTicks)
+        if (hasNbf && nbfTicks - nowTicks > expNbfClockSkewTicks)
         {
             return false;
         }
@@ -677,30 +716,37 @@ public sealed class KeyBindingValidator(TimeProvider timeProvider) : IKeyBinding
 
     private static bool FixedTimeEqualsUtf8(ReadOnlySpan<byte> actualUtf8, ReadOnlySpan<char> expected)
     {
-        const int StackCharLimit = 85;
-        if (expected.Length <= StackCharLimit)
-        {
-            Span<byte> expectedScratch = stackalloc byte[256];
-            var expectedLen = System.Text.Encoding.UTF8.GetBytes(expected, expectedScratch);
-            return CryptographicOperations.FixedTimeEquals(actualUtf8, expectedScratch[..expectedLen]);
-        }
-
-        var expectedByteCount = System.Text.Encoding.UTF8.GetByteCount(expected);
-        var expectedWritten = 0;
-        var rentedExpected = ArrayPool<byte>.Shared.Rent(expectedByteCount);
         try
         {
-            expectedWritten = System.Text.Encoding.UTF8.GetBytes(expected, rentedExpected);
-            return CryptographicOperations.FixedTimeEquals(actualUtf8, rentedExpected.AsSpan(0, expectedWritten));
-        }
-        finally
-        {
-            if (expectedWritten > 0)
+            const int StackCharLimit = 85;
+            if (expected.Length <= StackCharLimit)
             {
-                CryptographicOperations.ZeroMemory(rentedExpected.AsSpan(0, expectedWritten));
+                Span<byte> expectedScratch = stackalloc byte[256];
+                var expectedLen = _strictUtf8.GetBytes(expected, expectedScratch);
+                return CryptographicOperations.FixedTimeEquals(actualUtf8, expectedScratch[..expectedLen]);
             }
 
-            ArrayPool<byte>.Shared.Return(rentedExpected);
+            var expectedByteCount = _strictUtf8.GetByteCount(expected);
+            var expectedWritten = 0;
+            var rentedExpected = ArrayPool<byte>.Shared.Rent(expectedByteCount);
+            try
+            {
+                expectedWritten = _strictUtf8.GetBytes(expected, rentedExpected);
+                return CryptographicOperations.FixedTimeEquals(actualUtf8, rentedExpected.AsSpan(0, expectedWritten));
+            }
+            finally
+            {
+                if (expectedWritten > 0)
+                {
+                    CryptographicOperations.ZeroMemory(rentedExpected.AsSpan(0, expectedWritten));
+                }
+
+                ArrayPool<byte>.Shared.Return(rentedExpected);
+            }
+        }
+        catch (System.Text.EncoderFallbackException)
+        {
+            return false;
         }
     }
 

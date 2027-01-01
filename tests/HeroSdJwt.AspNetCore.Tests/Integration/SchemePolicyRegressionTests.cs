@@ -30,7 +30,7 @@ public class SchemePolicyRegressionTests
                 ExpectedIssuer = policy == "issuer" ? "other-issuer" : "issuer",
                 ExpectedAudience = policy == "audience" ? "other-api" : "api",
                 ExpectedKeyBindingAudience = policy == "binding" ? "api" : null,
-                ExpectedNonce = "nonce",
+                ExpectedNonce = policy == "binding" ? "nonce" : null,
                 RequireKeyBinding = policy == "binding"
             };
         }).AddSdJwt("relaxed", options => options.FallbackKey = key);
@@ -82,7 +82,7 @@ public class SchemePolicyRegressionTests
                 ExpectedIssuer = "custom-issuer",
                 ExpectedAudience = "api",
                 ExpectedKeyBindingAudience = requireKeyBinding ? "api" : null,
-                ExpectedNonce = "nonce",
+                ExpectedNonce = requireKeyBinding ? "nonce" : null,
                 RequireKeyBinding = requireKeyBinding
             };
         });

@@ -29,7 +29,7 @@ public class SignatureValidatorSizeLimitTests
         Assert.Equal(Base64UrlEncoder.Encode(HMACSHA256.HashData(_signingKey, signedInput)), segments[2]);
 
         var validator = new SignatureValidator();
-        var direct = Assert.Throws<SdJwtException>(() => validator.VerifyJwtSignature(jwt, _signingKey));
+        var direct = Assert.Throws<SdJwtException>(() => validator.VerifyJwtSignature(jwt, _signingKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         Assert.Equal(ErrorCode.InvalidInput, direct.ErrorCode);
 
         var resolverCalls = 0;
@@ -39,7 +39,7 @@ public class SignatureValidatorSizeLimitTests
             return keyId == "signature-size-test-key" ? _signingKey : null;
         }
 
-        var resolved = Assert.Throws<SdJwtException>(() => validator.VerifyJwtSignature(jwt, Resolve));
+        var resolved = Assert.Throws<SdJwtException>(() => validator.VerifyJwtSignature(jwt, Resolve, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         Assert.Equal(ErrorCode.InvalidInput, resolved.ErrorCode);
         Assert.Equal(0, resolverCalls);
     }
@@ -51,9 +51,9 @@ public class SignatureValidatorSizeLimitTests
         Assert.True(jwt.Length <= Constants.MAX_JWT_SIZE_BYTES);
 
         var validator = new SignatureValidator();
-        Assert.True(validator.VerifyJwtSignature(jwt, _signingKey));
+        Assert.True(validator.VerifyJwtSignature(jwt, _signingKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         Assert.True(validator.VerifyJwtSignature(
-            jwt, keyId => keyId == "signature-size-test-key" ? _signingKey : null));
+            jwt, keyId => keyId == "signature-size-test-key" ? _signingKey : null, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
     }
 
     [Fact]
@@ -68,9 +68,9 @@ public class SignatureValidatorSizeLimitTests
         }
 
         var validator = new SignatureValidator();
-        var direct = Assert.Throws<SdJwtException>(() => validator.VerifyJwtSignature(jwt, _signingKey));
+        var direct = Assert.Throws<SdJwtException>(() => validator.VerifyJwtSignature(jwt, _signingKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         Assert.Equal(ErrorCode.InvalidInput, direct.ErrorCode);
-        var resolved = Assert.Throws<SdJwtException>(() => validator.VerifyJwtSignature(jwt, Resolve));
+        var resolved = Assert.Throws<SdJwtException>(() => validator.VerifyJwtSignature(jwt, Resolve, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         Assert.Equal(ErrorCode.InvalidInput, resolved.ErrorCode);
         Assert.Equal(0, resolverCalls);
     }

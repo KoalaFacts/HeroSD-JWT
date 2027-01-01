@@ -89,7 +89,7 @@ public class KeyResolverErrorDisclosureTests
         }
 
         var exception = Assert.Throws<SdJwtException>(() =>
-            new SignatureValidator().VerifyJwtSignature(jwt, resolver));
+            new SignatureValidator().VerifyJwtSignature(jwt, resolver, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         Assert.Equal(ErrorCode.KeyResolverFailed, exception.ErrorCode);
         Assert.DoesNotContain(BACKEND_SECRET, exception.ToString(), StringComparison.Ordinal);
     }
@@ -106,10 +106,10 @@ public class KeyResolverErrorDisclosureTests
 
         Assert.ThrowsAny<OperationCanceledException>(() =>
             new SignatureValidator().VerifyJwtSignature(
-                jwt, _ => throw new OperationCanceledException("Key store canceled")));
+                jwt, _ => throw new OperationCanceledException("Key store canceled"), null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
 
         var exception = Assert.Throws<SdJwtException>(() =>
-            new SignatureValidator().VerifyJwtSignature(jwt, _ => null));
+            new SignatureValidator().VerifyJwtSignature(jwt, _ => null, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
         Assert.Equal(ErrorCode.KeyIdNotFound, exception.ErrorCode);
     }
 }

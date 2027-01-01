@@ -178,6 +178,12 @@ public sealed class SdJwtVerificationKey : IDisposable
             _ => throw new ArgumentException($"Algorithm '{algorithm}' is not an ML-DSA algorithm.", nameof(algorithm))
         };
 
+        // Require ASN.1 DER SEQUENCE framing so raw public key buffers cannot bypass SPKI validation.
+        if (spkiPublicKey.IsEmpty || spkiPublicKey[0] != 0x30)
+        {
+            throw new ArgumentException($"Invalid {algorithm} public key format: expected SubjectPublicKeyInfo DER SEQUENCE.", nameof(spkiPublicKey));
+        }
+
         try
         {
             var handle = MLDsaKeyHandle.ImportPublicKey(spkiPublicKey, level);
@@ -190,11 +196,32 @@ public sealed class SdJwtVerificationKey : IDisposable
     }
 #endif
 
+#if NETSTANDARD
+    private readonly object _cryptoSync = new();
+#endif
+
     internal bool Verify(ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature)
     {
         EnterUse();
         try
         {
+#if NETSTANDARD
+            if (Algorithm is SignatureAlgorithm.RS256 or SignatureAlgorithm.PS256 or SignatureAlgorithm.ES256 or SignatureAlgorithm.ES384 or SignatureAlgorithm.ES512)
+            {
+                lock (_cryptoSync)
+                {
+                    return Algorithm switch
+                    {
+                        SignatureAlgorithm.RS256 => _rsaHandle!.Verify(data, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1),
+                        SignatureAlgorithm.PS256 => _rsaHandle!.Verify(data, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pss),
+                        SignatureAlgorithm.ES256 => _ecdsaHandle!.Verify(data, signature, HashAlgorithmName.SHA256),
+                        SignatureAlgorithm.ES384 => _ecdsaHandle!.Verify(data, signature, HashAlgorithmName.SHA384),
+                        SignatureAlgorithm.ES512 => _ecdsaHandle!.Verify(data, signature, HashAlgorithmName.SHA512),
+                        _ => throw new NotSupportedException($"Algorithm '{Algorithm}' is not supported.")
+                    };
+                }
+            }
+#endif
             return Algorithm switch
             {
                 SignatureAlgorithm.HS256 => signature.Length == 32 && CryptoSignatures.VerifyHmacSha256(GetRawKeyOrThrow(), data, signature),
@@ -232,6 +259,11 @@ public sealed class SdJwtVerificationKey : IDisposable
             if ((current & DISPOSED_FLAG) != 0)
             {
                 throw new ObjectDisposedException(nameof(SdJwtVerificationKey));
+            }
+
+            if (current == int.MaxValue)
+            {
+                throw new InvalidOperationException("Key handle reference count overflow.");
             }
 
             if (Interlocked.CompareExchange(ref _state, current + 1, current) == current)

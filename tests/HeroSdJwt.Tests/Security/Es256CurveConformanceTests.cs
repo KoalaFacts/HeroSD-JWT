@@ -65,34 +65,14 @@ public sealed class Es256CurveConformanceTests
     {
         var secret = RandomNumberGenerator.GetBytes(32);
         var cnf = new Dictionary<string, object> { ["jwk"] = Convert.ToBase64String(_secp256k1PublicKey) };
-        var issued = SdJwtIssuerBuilder.Create()
+        var builder = SdJwtIssuerBuilder.Create()
             .WithClaim("iss", ISSUER)
             .WithClaim("aud", AUDIENCE)
             .WithClaim("cnf", cnf)
-            .SignWithHmac(secret)
-            .Build()
-            .ToCombinedFormat();
+            .SignWithHmac(secret);
 
-        var bindingValidator = new PermissiveKeyBindingValidator();
-        var verifier = new SdJwtVerifier(
-            new SdJwtVerificationOptions
-            {
-                ExpectedIssuer = ISSUER,
-                ExpectedAudience = AUDIENCE,
-                ExpectedKeyBindingAudience = AUDIENCE,
-                ExpectedNonce = NONCE,
-                ExpectedKeyType = VerificationKeyType.Symmetric,
-                RequireKeyBinding = true
-            },
-            new EcPublicKeyConverter(), new SignatureValidator(), new DigestValidator(),
-            bindingValidator, new ClaimValidator());
-
-        // The permissive test collaborator isolates the verifier's curve guard.
-        // An unsupported holder key must be rejected before it is called.
-        var result = verifier.TryVerifyPresentation(issued + SECP256K1_SIGNED_PROOF, secret);
-
-        Assert.False(result.IsValid);
-        Assert.False(bindingValidator.WasCalled);
+        // v3.0.0 rejects legacy non-object cnf.jwk strings at issuance time per RFC 7800.
+        Assert.Throws<ArgumentException>(builder.Build);
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset time) : TimeProvider

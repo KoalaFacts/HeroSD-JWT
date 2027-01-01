@@ -46,6 +46,11 @@ public static class ExtensionsToVerificationResult
 
         foreach (var (key, value) in result.DisclosedClaims)
         {
+            if (result.StructuralArrayElementPaths is not null && !result.StructuralArrayElementPaths.Contains(key))
+            {
+                continue;
+            }
+
             // Opaque claims (such as URI-named JSON claims) are not array paths.
             if (!key.StartsWith(arrayPrefix, StringComparison.Ordinal) ||
                 !TryParseReconstructionPath(key, out var path))
@@ -128,6 +133,11 @@ public static class ExtensionsToVerificationResult
 
         foreach (var (key, value) in result.DisclosedClaims)
         {
+            if (result.StructuralNestedPaths is not null && !result.StructuralNestedPaths.Contains(key))
+            {
+                continue;
+            }
+
             if (!key.StartsWith(objectPrefix, StringComparison.Ordinal) ||
                 !TryParseReconstructionPath(key, out var path))
             {
@@ -147,26 +157,17 @@ public static class ExtensionsToVerificationResult
             return null;
         }
 
-        // A disclosed ancestor and a separately disclosed descendant cannot both
-        // be materialized as a single unambiguous value. Detect the collision
-        // before inserting JSON nodes so enumeration order cannot overwrite data
-        // or cause an InvalidCastException while traversing a scalar ancestor.
-        foreach (var (pathComponents, _) in nestedProperties)
-        {
-            for (int componentCount = 2; componentCount < pathComponents.Length; componentCount++)
-            {
-                if (selectedPaths.Contains(string.Join(".", pathComponents, 0, componentCount)))
-                {
-                    throw new InvalidOperationException("Cannot reconstruct overlapping disclosed claim paths.");
-                }
-            }
-        }
-
-        // Build hierarchical object directly without JsonNode/string round-trips.
+        // Build hierarchical object directly without JsonNode/string round-trips
+        // and detect overlapping ancestor/descendant paths in O(total components).
         var rootObject = new Dictionary<string, object>(StringComparer.Ordinal);
 
         foreach (var (pathComponents, value) in nestedProperties)
         {
+            if (pathComponents.Length > ClaimPath.MAX_PATH_DEPTH)
+            {
+                throw new InvalidOperationException($"Cannot reconstruct claim path exceeding maximum depth of {ClaimPath.MAX_PATH_DEPTH}.");
+            }
+
             var currentObject = rootObject;
 
             for (int i = 1; i < pathComponents.Length - 1; i++)
@@ -181,11 +182,19 @@ public static class ExtensionsToVerificationResult
                 }
                 else
                 {
-                    currentObject = (Dictionary<string, object>)existing;
+                    currentObject = existing is Dictionary<string, object> existingChild
+                        ? existingChild
+                        : throw new InvalidOperationException("Cannot reconstruct overlapping disclosed claim paths.");
                 }
             }
 
-            currentObject[pathComponents[^1]] = value;
+            var leafKey = pathComponents[^1];
+            if (currentObject.ContainsKey(leafKey))
+            {
+                throw new InvalidOperationException("Cannot reconstruct overlapping disclosed claim paths.");
+            }
+
+            currentObject[leafKey] = value;
         }
 
         using var buffer = PooledByteBufferWriter.Rent(256);
@@ -252,12 +261,14 @@ public static class ExtensionsToVerificationResult
                 continue;
             }
 
-            // Categorize based on claim type
-            if (path.IsArrayElement)
+            // Categorize based on claim type (respecting structural provenance when available)
+            if (path.IsArrayElement &&
+                (result.StructuralArrayElementPaths is null || result.StructuralArrayElementPaths.Contains(key)))
             {
                 reconstructible[path.BaseName] = ReconstructibleClaimType.Array;
             }
-            else if (path.IsNested)
+            else if (path.IsNested &&
+                (result.StructuralNestedPaths is null || result.StructuralNestedPaths.Contains(key)))
             {
                 reconstructible[path.BaseName] = ReconstructibleClaimType.Object;
             }

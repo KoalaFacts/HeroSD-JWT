@@ -34,10 +34,30 @@ public sealed class VerificationResult
     public string? ErrorDetails { get; }
 
     /// <summary>
+    /// Paths mapped through genuine nested JSON objects (depth &gt; 0).
+    /// Null when constructed directly via the public constructor.
+    /// </summary>
+    internal HashSet<string>? StructuralNestedPaths { get; }
+
+    /// <summary>
+    /// Paths mapped through genuine JSON array element placeholders.
+    /// Null when constructed directly via the public constructor.
+    /// </summary>
+    internal HashSet<string>? StructuralArrayElementPaths { get; }
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="VerificationResult"/> class for a successful verification.
     /// </summary>
     /// <param name="disclosedClaims">The disclosed claims.</param>
     public VerificationResult(IReadOnlyDictionary<string, JsonElement> disclosedClaims)
+        : this(disclosedClaims, structuralNestedPaths: null, structuralArrayElementPaths: null)
+    {
+    }
+
+    internal VerificationResult(
+        IReadOnlyDictionary<string, JsonElement> disclosedClaims,
+        HashSet<string>? structuralNestedPaths,
+        HashSet<string>? structuralArrayElementPaths)
     {
         ArgumentNullException.ThrowIfNull(disclosedClaims);
 
@@ -56,6 +76,8 @@ public sealed class VerificationResult
         Errors = [];
         DisclosedClaims = new ReadOnlyDictionary<string, JsonElement>(verifiedClaims);
         ErrorDetails = null;
+        StructuralNestedPaths = structuralNestedPaths;
+        StructuralArrayElementPaths = structuralArrayElementPaths;
     }
 
     /// <summary>

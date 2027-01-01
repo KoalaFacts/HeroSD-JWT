@@ -113,12 +113,32 @@ public static class SdJwtServiceCollectionExtensions
     /// registrations are preserved; ordinary caches fail closed when the adapter is resolved.
     /// </summary>
     public static IServiceCollection AddSdJwtDistributedReplayProtection(this IServiceCollection services, string keyPrefix = "sdjwt:jti")
+        => services.AddSdJwtDistributedReplayProtection(configure: null, keyPrefix);
+
+    /// <summary>
+    /// Adds enabled replay protection with a scoped adapter, configured options, and validator.
+    /// The configured <see cref="IDistributedCache"/> must implement <see cref="IAtomicDistributedCache"/>.
+    /// </summary>
+    public static IServiceCollection AddSdJwtDistributedReplayProtection(
+        this IServiceCollection services,
+        Action<ReplayProtectionOptions>? configure,
+        string keyPrefix = "sdjwt:jti")
     {
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddScoped<IJtiCache>(sp => new DistributedJtiCache(
             sp.GetRequiredService<IDistributedCache>(),
             keyPrefix));
-        services.TryAddSingleton(new ReplayProtectionOptions { Enabled = true });
+        if (configure is not null)
+        {
+            var options = new ReplayProtectionOptions { Enabled = true };
+            configure(options);
+            options.Validate();
+            services.AddSingleton(options);
+        }
+        else
+        {
+            services.TryAddSingleton(new ReplayProtectionOptions { Enabled = true });
+        }
         services.TryAddScoped<JtiValidator>();
         return services;
     }

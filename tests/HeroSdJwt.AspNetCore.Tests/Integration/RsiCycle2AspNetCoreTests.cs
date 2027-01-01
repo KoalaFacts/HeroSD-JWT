@@ -1,4 +1,5 @@
 using HeroSdJwt.AspNetCore.Authentication;
+using HeroSdJwt.AspNetCore.Verification.Revocation;
 using HeroSdJwt.Extensions;
 using HeroSdJwt.Issuance;
 using HeroSdJwt.Primitives;
@@ -99,8 +100,10 @@ public class RsiCycle2AspNetCoreTests
         Assert.NotSame(store1, store2);
     }
 
-    private sealed class FakeScopedDistributedCache : IDistributedCache
+    private sealed class FakeScopedDistributedCache : IAtomicRevocationCache
     {
+        public Task SetOrExtendAsync(string key, byte[] value, DateTimeOffset expiresAt, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SetPermanentAsync(string key, byte[] value, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public byte[]? Get(string key) => null;
         public Task<byte[]?> GetAsync(string key, CancellationToken token = default) => Task.FromResult<byte[]?>(null);
         public void Refresh(string key) { }

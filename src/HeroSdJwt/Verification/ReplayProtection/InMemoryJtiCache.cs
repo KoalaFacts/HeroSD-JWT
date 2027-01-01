@@ -1,3 +1,5 @@
+using HeroSdJwt.Primitives;
+
 namespace HeroSdJwt.Verification.ReplayProtection;
 
 /// <summary>
@@ -8,6 +10,9 @@ namespace HeroSdJwt.Verification.ReplayProtection;
 public class InMemoryJtiCache : IJtiCache, IDisposable
 {
     private readonly Dictionary<JtiCacheKey, DateTimeOffset> _cache = [];
+#if NET8_0_OR_GREATER
+    private readonly PriorityQueue<(JtiCacheKey Key, DateTimeOffset Expiration), DateTimeOffset> _expirationQueue = new();
+#endif
 #if NET9_0_OR_GREATER
     private readonly Lock _sync = new();
 #else
@@ -96,6 +101,24 @@ public class InMemoryJtiCache : IJtiCache, IDisposable
             }
 
             _cache.Add(cacheKey, expiration);
+#if NET8_0_OR_GREATER
+            _expirationQueue.Enqueue((cacheKey, expiration), expiration);
+            if (_expirationQueue.Count > Math.Max(64, _cache.Count * 2))
+            {
+                _expirationQueue.Clear();
+                var earliest = DateTimeOffset.MaxValue;
+                foreach (var entry in _cache)
+                {
+                    _expirationQueue.Enqueue((entry.Key, entry.Value), entry.Value);
+                    if (entry.Value < earliest)
+                    {
+                        earliest = entry.Value;
+                    }
+                }
+
+                _earliestExpiration = earliest;
+            }
+#endif
             if (expiration < _earliestExpiration)
             {
                 _earliestExpiration = expiration;
@@ -162,8 +185,23 @@ public class InMemoryJtiCache : IJtiCache, IDisposable
     // Called only while holding _sync.
     private void RemoveExpiredEntries(DateTimeOffset now)
     {
+#if NET8_0_OR_GREATER
+        while (_expirationQueue.TryPeek(out var entry, out var scheduledExpiry) && scheduledExpiry <= now)
+        {
+            _ = _expirationQueue.Dequeue();
+            if (_cache.TryGetValue(entry.Key, out var currentExpiry) &&
+                currentExpiry == entry.Expiration &&
+                currentExpiry <= now)
+            {
+                _ = _cache.Remove(entry.Key);
+            }
+        }
+
+        _earliestExpiration = _expirationQueue.TryPeek(out _, out var nextExpiry)
+            ? nextExpiry
+            : DateTimeOffset.MaxValue;
+#else
         var earliest = DateTimeOffset.MaxValue;
-#if NETSTANDARD
         List<JtiCacheKey>? expiredKeys = null;
         foreach (var entry in _cache)
         {
@@ -185,24 +223,9 @@ public class InMemoryJtiCache : IJtiCache, IDisposable
                 _ = _cache.Remove(key);
             }
         }
-#else
-        // .NET 8+ Dictionary.Remove does not invalidate active enumerators.
-        // Avoid allocating a temporary key array proportional to the number
-        // of expired markers when the cache is full or during timer cleanup.
-        foreach (var entry in _cache)
-        {
-            if (entry.Value <= now)
-            {
-                _ = _cache.Remove(entry.Key);
-            }
-            else if (entry.Value < earliest)
-            {
-                earliest = entry.Value;
-            }
-        }
-#endif
 
         _earliestExpiration = earliest;
+#endif
     }
 
     private void ThrowIfDisposed()
@@ -237,6 +260,16 @@ public class InMemoryJtiCache : IJtiCache, IDisposable
         {
             throw new ArgumentException("JTI cannot be empty or whitespace", nameof(jti));
         }
+
+        if (issuer.Length > Constants.MAX_JWT_SIZE_BYTES)
+        {
+            throw new ArgumentException($"Issuer exceeds maximum allowed length of {Constants.MAX_JWT_SIZE_BYTES}", nameof(issuer));
+        }
+
+        if (jti.Length > Constants.MAX_JWT_SIZE_BYTES)
+        {
+            throw new ArgumentException($"JTI exceeds maximum allowed length of {Constants.MAX_JWT_SIZE_BYTES}", nameof(jti));
+        }
     }
 
     /// <summary>
@@ -253,6 +286,9 @@ public class InMemoryJtiCache : IJtiCache, IDisposable
 
             _disposed = true;
             _cache.Clear();
+#if NET8_0_OR_GREATER
+            _expirationQueue.Clear();
+#endif
             _earliestExpiration = DateTimeOffset.MaxValue;
         }
 

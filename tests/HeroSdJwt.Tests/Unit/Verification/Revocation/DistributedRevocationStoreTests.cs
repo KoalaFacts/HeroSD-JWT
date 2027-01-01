@@ -42,14 +42,9 @@ public class DistributedRevocationStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task RevokeJtiAsync_OrdinaryDistributedCache_FailsClosedBeforeWriting()
+    public void Constructor_OrdinaryDistributedCache_FailsClosedImmediately()
     {
-        var store = new DistributedRevocationStore(_cache);
-
-        await Assert.ThrowsAsync<NotSupportedException>(() =>
-            store.RevokeJtiAsync("unsafe-backend", DateTimeOffset.UtcNow.AddHours(1), TestContext.Current.CancellationToken));
-
-        Assert.False(await store.IsJtiRevokedAsync("unsafe-backend", TestContext.Current.CancellationToken));
+        Assert.Throws<NotSupportedException>(() => new DistributedRevocationStore(_cache));
     }
 
     [Fact]
@@ -120,9 +115,12 @@ public class DistributedRevocationStoreTests : IDisposable
     [Fact]
     public async Task RevokeKeyAsync_SetsFlag()
     {
-        var store = new DistributedRevocationStore(_cache);
+        var backend = new AtomicRevocationCacheFixture();
+        var store = new DistributedRevocationStore(backend);
         await store.RevokeKeyAsync("kid-1", TestContext.Current.CancellationToken);
 
+        Assert.True(await store.IsKeyRevokedAsync("kid-1", TestContext.Current.CancellationToken));
+        backend.Advance(TimeSpan.FromDays(365));
         Assert.True(await store.IsKeyRevokedAsync("kid-1", TestContext.Current.CancellationToken));
 
         await store.UnrevokeKeyAsync("kid-1", TestContext.Current.CancellationToken);
@@ -141,11 +139,12 @@ public class DistributedRevocationStoreTests : IDisposable
             1 => "kid-\u00e9",
             _ => new string('k', 257)
         };
-        var store = new DistributedRevocationStore(_cache);
+        var backend = new AtomicRevocationCacheFixture();
+        var store = new DistributedRevocationStore(backend);
         var token = TestContext.Current.CancellationToken;
 
         await Assert.ThrowsAsync<ArgumentException>(() => store.RevokeKeyAsync(keyId, token));
-        Assert.Null(await _cache.GetAsync(FormattableString.Invariant($"sdjwt:revocation:v2:16:sdjwt:revocation:kid:{keyId.Length}:{keyId}"), token));
+        Assert.Null(await backend.GetAsync(FormattableString.Invariant($"sdjwt:revocation:v2:16:sdjwt:revocation:kid:{keyId.Length}:{keyId}"), token));
 
         await Assert.ThrowsAsync<ArgumentException>(() => store.IsKeyRevokedAsync(keyId, token));
         await Assert.ThrowsAsync<ArgumentException>(() => store.UnrevokeKeyAsync(keyId, token));
@@ -154,9 +153,12 @@ public class DistributedRevocationStoreTests : IDisposable
     [Fact]
     public async Task RevokeUserAsync_SetsFlag()
     {
-        var store = new DistributedRevocationStore(_cache);
+        var backend = new AtomicRevocationCacheFixture();
+        var store = new DistributedRevocationStore(backend);
         await store.RevokeUserAsync("user-1", TestContext.Current.CancellationToken);
 
+        Assert.True(await store.IsUserRevokedAsync("user-1", TestContext.Current.CancellationToken));
+        backend.Advance(TimeSpan.FromDays(365));
         Assert.True(await store.IsUserRevokedAsync("user-1", TestContext.Current.CancellationToken));
 
         await store.UnrevokeUserAsync("user-1", TestContext.Current.CancellationToken);
@@ -166,7 +168,7 @@ public class DistributedRevocationStoreTests : IDisposable
     [Fact]
     public async Task CleanupExpiredEntriesAsync_PreCanceledToken_ThrowsOperationCanceledException()
     {
-        var store = new DistributedRevocationStore(_cache);
+        var store = new DistributedRevocationStore(new AtomicRevocationCacheFixture());
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
 
@@ -177,7 +179,7 @@ public class DistributedRevocationStoreTests : IDisposable
     [Fact]
     public async Task CleanupExpiredEntriesAsync_ActiveToken_PreservesPermanentKeyRevocation()
     {
-        var store = new DistributedRevocationStore(_cache);
+        var store = new DistributedRevocationStore(new AtomicRevocationCacheFixture());
         var token = TestContext.Current.CancellationToken;
 
         await store.RevokeKeyAsync("cleanup-safety-key", token);
@@ -224,6 +226,22 @@ public class DistributedRevocationStoreTests : IDisposable
                 {
                     _entries[key] = (value, expiresAt);
                 }
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public Task SetPermanentAsync(string key, byte[] value, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (FailAtomicWrites)
+            {
+                throw new IOException("Atomic revocation backend unavailable");
+            }
+
+            lock (_sync)
+            {
+                _entries[key] = (value, null);
             }
 
             return Task.CompletedTask;

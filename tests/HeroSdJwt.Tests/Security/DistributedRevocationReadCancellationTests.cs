@@ -38,9 +38,15 @@ public sealed class DistributedRevocationReadCancellationTests
     }
 
     private sealed class CancellationIgnoringCache(CancellationTokenSource caller, bool markerExists)
-        : IDistributedCache
+        : IAtomicRevocationCache
     {
         public int Reads { get; private set; }
+
+        public Task SetOrExtendAsync(string key, byte[] value, DateTimeOffset expiresAt,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task SetPermanentAsync(string key, byte[] value,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
 
         public byte[]? Get(string key) => throw new NotSupportedException();
 
