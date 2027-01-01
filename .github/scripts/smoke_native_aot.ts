@@ -109,6 +109,7 @@ using HeroSdJwt.Issuance;
 using HeroSdJwt.KeyBinding;
 using HeroSdJwt.Presentation;
 using HeroSdJwt.Primitives;
+using HeroSdJwt.VerifiableCredentials;
 using HeroSdJwt.Verification;
 using HeroSdJwt.Verification.ReplayProtection;
 using HeroSdJwt.Verification.Revocation;
@@ -287,7 +288,47 @@ using var jwksDoc = JwksParser.Parse(edJwks);
 if (!jwksDoc.TryGetVerificationKey("jwks-ed".AsSpan(), out var jwksKey) || jwksKey is null)
     throw new InvalidOperationException("AOT JwksParser check failed");
 
+var vcStatusUri = "https://status.aot.example/lists/1";
+var vcStatusJwt = StatusListToken.Create(
+    vcStatusUri,
+    [TokenStatus.Valid, TokenStatus.Invalid],
+    bits: 2,
+    esSign,
+    issuer: "https://issuer.aot.example",
+    expiresAt: DateTimeOffset.UtcNow.AddHours(1));
+var vcSdJwt = SdJwtIssuerBuilder.Create()
+    .WithClaim("iss", "https://issuer.aot.example")
+    .WithClaim("sub", "vc-aot-user")
+    .WithClaim("given_name", "Ada")
+    .WithVerifiableCredentialType("https://credentials.aot.example/identity")
+    .WithStatusListReference(vcStatusUri, index: 0)
+    .MakeSelective("given_name")
+    .SignWith(esSign)
+    .Build();
+var vcPres = presenter.FormatPresentation(presenter.CreatePresentation(vcSdJwt, ["given_name"]));
+var vcVerifier = new SdJwtVcVerifier(
+    new SdJwtVcVerificationOptions
+    {
+        ExpectedVct = "https://credentials.aot.example/identity",
+        RequireStatusCheck = true,
+        CoreOptions = new SdJwtVerificationOptions
+        {
+            ExpectedKeyType = VerificationKeyType.Asymmetric,
+            ExpectedIssuer = "https://issuer.aot.example"
+        }
+    },
+    new StaticStatusListProvider(vcStatusJwt));
+var vcResult = await vcVerifier.VerifyAsync(vcPres, esVerify);
+if (!vcResult.IsValid || vcResult.TokenStatus != TokenStatus.Valid || vcResult.DisclosedClaims["given_name"].GetString() != "Ada")
+    throw new InvalidOperationException("AOT SD-JWT VC / StatusList verification failed");
+
 Console.WriteLine("NATIVE AOT CORE SMOKE TEST PASSED!");
+
+internal sealed class StaticStatusListProvider(string token) : IStatusListProvider
+{
+    public ValueTask<string> GetStatusListTokenAsync(Uri statusListUri, CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult(token);
+}
 
 internal sealed record AotProfile(string Tier, int Level);
 
@@ -336,12 +377,14 @@ internal sealed partial class AotJsonContext : JsonSerializerContext;
 using HeroSdJwt.AspNetCore.Verification.Jwks;
 using HeroSdJwt.AspNetCore.Verification.ReplayProtection;
 using HeroSdJwt.AspNetCore.Verification.Revocation;
+using HeroSdJwt.AspNetCore.Verification.StatusList;
 using HeroSdJwt.Cryptography;
 using HeroSdJwt.Encoding;
 using HeroSdJwt.Issuance;
 using HeroSdJwt.KeyBinding;
 using HeroSdJwt.Presentation;
 using HeroSdJwt.Primitives;
+using HeroSdJwt.VerifiableCredentials;
 using HeroSdJwt.Verification;
 using HeroSdJwt.Verification.Revocation;
 using Microsoft.AspNetCore.Authentication;
@@ -364,6 +407,10 @@ builder.Services
     {
         opts.JwksUri = new Uri("https://issuer.aot.example/.well-known/jwks.json");
         opts.AllowedHosts = ["issuer.aot.example"];
+    })
+    .AddSdJwtHttpStatusListProvider(opts =>
+    {
+        opts.AllowedHosts = ["status.aot.example"];
     });
 
 builder.Services.AddAuthentication().AddSdJwt(options =>
@@ -434,6 +481,7 @@ if (!await revocationStore.IsKeyRevokedAsync("kid-aot-revoked"))
     throw new InvalidOperationException("ASP.NET Core AOT permanent key revocation check failed");
 
 _ = scope.ServiceProvider.GetRequiredService<IJwksKeyResolver>();
+_ = scope.ServiceProvider.GetRequiredService<IStatusListProvider>();
 
 Console.WriteLine("NATIVE AOT ASP.NET CORE SMOKE TEST PASSED!");
 

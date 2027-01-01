@@ -23,7 +23,9 @@ internal static class JoseHeaderReader
             string? keyId,
             bool hasKeyId,
             bool hasInvalidOrUnsupportedParameters,
-            bool keyIdTooLong = false)
+            bool keyIdTooLong = false,
+            string? mediaType = null,
+            bool hasMediaType = false)
         {
             Algorithm = algorithm;
             HasAlgorithm = hasAlgorithm;
@@ -33,6 +35,8 @@ internal static class JoseHeaderReader
             HasKeyId = hasKeyId;
             HasInvalidOrUnsupportedParameters = hasInvalidOrUnsupportedParameters;
             KeyIdTooLong = keyIdTooLong;
+            MediaType = mediaType;
+            HasMediaType = hasMediaType;
         }
 
         internal string? Algorithm { get; }
@@ -50,24 +54,36 @@ internal static class JoseHeaderReader
         internal bool HasInvalidOrUnsupportedParameters { get; }
 
         internal bool KeyIdTooLong { get; }
+
+        internal string? MediaType { get; }
+
+        internal bool HasMediaType { get; }
     }
 
     internal static bool TryParse(
         ReadOnlySpan<byte> headerUtf8,
         bool extractKeyId,
         out ParsedJoseHeader result) =>
-        TryParseCore(headerUtf8, extractKeyId, [], out _, out result);
+        TryParseCore(headerUtf8, extractKeyId, extractMediaType: false, [], out _, out result);
+
+    internal static bool TryParse(
+        ReadOnlySpan<byte> headerUtf8,
+        bool extractKeyId,
+        bool extractMediaType,
+        out ParsedJoseHeader result) =>
+        TryParseCore(headerUtf8, extractKeyId, extractMediaType, [], out _, out result);
 
     internal static bool TryParse(
         ReadOnlySpan<byte> headerUtf8,
         Span<char> keyIdDestination,
         out int keyIdLength,
         out ParsedJoseHeader result) =>
-        TryParseCore(headerUtf8, extractKeyId: true, keyIdDestination, out keyIdLength, out result);
+        TryParseCore(headerUtf8, extractKeyId: true, extractMediaType: false, keyIdDestination, out keyIdLength, out result);
 
     private static bool TryParseCore(
         ReadOnlySpan<byte> headerUtf8,
         bool extractKeyId,
+        bool extractMediaType,
         Span<char> keyIdDestination,
         out int keyIdLength,
         out ParsedJoseHeader result)
@@ -90,6 +106,8 @@ internal static class JoseHeaderReader
             var isKeyBindingJwtType = false;
             string? keyId = null;
             var hasKeyId = false;
+            string? mediaType = null;
+            var hasMediaType = false;
             var invalidOrUnsupported = false;
             var keyIdTooLong = false;
 
@@ -308,6 +326,7 @@ internal static class JoseHeaderReader
                     }
                     else
                     {
+                        hasMediaType = true;
                         try
                         {
                             if (reader.ValueIsEscaped)
@@ -317,6 +336,10 @@ internal static class JoseHeaderReader
                                 isKeyBindingJwtType = typ is not null &&
                                     (typ.Equals("kb+jwt", StringComparison.OrdinalIgnoreCase) ||
                                      typ.Equals("application/kb+jwt", StringComparison.OrdinalIgnoreCase));
+                                if (extractMediaType)
+                                {
+                                    mediaType = typ;
+                                }
                             }
                             else
                             {
@@ -325,6 +348,10 @@ internal static class JoseHeaderReader
                                 isKeyBindingJwtType = isExactKeyBindingJwtType ||
                                     EqualsAsciiIgnoreCase(typBytes, "kb+jwt"u8) ||
                                     EqualsAsciiIgnoreCase(typBytes, "application/kb+jwt"u8);
+                                if (extractMediaType)
+                                {
+                                    mediaType = MatchCommonMediaType(typBytes) ?? reader.GetString();
+                                }
                             }
                         }
                         catch (InvalidOperationException)
@@ -383,7 +410,9 @@ internal static class JoseHeaderReader
                 keyId,
                 hasKeyId,
                 invalidOrUnsupported,
-                keyIdTooLong);
+                keyIdTooLong,
+                mediaType,
+                hasMediaType);
             return true;
         }
         catch (JsonException)
@@ -541,6 +570,36 @@ internal static class JoseHeaderReader
         }
 
         return set;
+    }
+
+    private static string? MatchCommonMediaType(ReadOnlySpan<byte> typBytes)
+    {
+        if (typBytes.SequenceEqual("dc+sd-jwt"u8))
+        {
+            return "dc+sd-jwt";
+        }
+
+        if (typBytes.SequenceEqual("vc+sd-jwt"u8))
+        {
+            return "vc+sd-jwt";
+        }
+
+        if (typBytes.SequenceEqual("statuslist+jwt"u8))
+        {
+            return "statuslist+jwt";
+        }
+
+        if (typBytes.SequenceEqual("JWT"u8))
+        {
+            return "JWT";
+        }
+
+        if (typBytes.SequenceEqual("kb+jwt"u8))
+        {
+            return "kb+jwt";
+        }
+
+        return null;
     }
 
     private static string? MatchSupportedAlgorithm(ref Utf8JsonReader reader)

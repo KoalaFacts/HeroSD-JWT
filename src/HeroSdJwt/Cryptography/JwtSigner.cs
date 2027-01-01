@@ -46,7 +46,24 @@ public sealed class JwtSigner : IJwtSigner
         Dictionary<string, object> payload,
         byte[] signingKey,
         SignatureAlgorithm algorithm,
-        string? keyId = null)
+        string? keyId = null) =>
+        CreateJwt(payload, signingKey, algorithm, keyId, mediaType: null);
+
+    /// <summary>
+    /// Creates a signed JWT with the specified payload, algorithm, optional key identifier, and optional JOSE <c>typ</c> header parameter.
+    /// </summary>
+    /// <param name="payload">JWT payload claims.</param>
+    /// <param name="signingKey">Signing key (format depends on algorithm).</param>
+    /// <param name="algorithm">Signature algorithm to use.</param>
+    /// <param name="keyId">Optional key identifier to include in JWT header (RFC 7515 'kid' parameter).</param>
+    /// <param name="mediaType">Optional JOSE media type (<c>typ</c> header parameter). Defaults to <c>"JWT"</c> when <see langword="null"/>.</param>
+    /// <returns>Signed JWT in format: header.payload.signature</returns>
+    public string CreateJwt(
+        Dictionary<string, object> payload,
+        byte[] signingKey,
+        SignatureAlgorithm algorithm,
+        string? keyId,
+        string? mediaType)
     {
         ArgumentNullException.ThrowIfNull(payload);
         ArgumentNullException.ThrowIfNull(signingKey);
@@ -55,6 +72,11 @@ public sealed class JwtSigner : IJwtSigner
         if (signingKey.Length == 0)
         {
             throw new ArgumentException("Signing key cannot be empty", nameof(signingKey));
+        }
+
+        if (mediaType is not null)
+        {
+            ValidateMediaType(mediaType);
         }
 
         // Create header with algorithm
@@ -93,19 +115,9 @@ public sealed class JwtSigner : IJwtSigner
         }
 
         // Encode header and payload using AOT-compatible serialization.
-        // Cache standard kid-less headers once; serialize kid-bearing headers
-        // directly into a pooled buffer with no intermediate Dictionary.
-        string headerBase64;
-        if (keyId is not null && !string.IsNullOrWhiteSpace(keyId))
-        {
-            // Only emit key IDs that the verifier and revocation stores accept.
-            KeyIdValidator.Validate(keyId);
-            headerBase64 = SerializeHeaderBase64Url(algName, keyId);
-        }
-        else
-        {
-            headerBase64 = GetCachedHeaderBase64Url(algorithm);
-        }
+        // Cache standard kid-less JWT headers once; serialize kid-bearing or custom-typ
+        // headers directly into a pooled buffer with no intermediate Dictionary.
+        var headerBase64 = ResolveHeaderBase64Url(algorithm, algName, keyId, mediaType);
 
         // Utf8JsonWriter already produces the exact UTF-8 JSON bytes. Encode
         // those bytes directly, avoiding a temporary UTF-16 JSON string and
@@ -178,11 +190,32 @@ public sealed class JwtSigner : IJwtSigner
     public string CreateJwt(
         Dictionary<string, object> payload,
         SdJwtSigningKey signingKey,
-        string? keyId = null)
+        string? keyId = null) =>
+        CreateJwt(payload, signingKey, keyId, mediaType: null);
+
+    /// <summary>
+    /// Creates a signed JWT using a reusable, pre-validated <see cref="SdJwtSigningKey"/> handle
+    /// and an optional JOSE <c>typ</c> header parameter.
+    /// </summary>
+    /// <param name="payload">JWT payload claims.</param>
+    /// <param name="signingKey">Reusable signing key handle.</param>
+    /// <param name="keyId">Optional key identifier to include in JWT header (RFC 7515 'kid' parameter).</param>
+    /// <param name="mediaType">Optional JOSE media type (<c>typ</c> header parameter). Defaults to <c>"JWT"</c> when <see langword="null"/>.</param>
+    /// <returns>Signed JWT in format: header.payload.signature</returns>
+    public string CreateJwt(
+        Dictionary<string, object> payload,
+        SdJwtSigningKey signingKey,
+        string? keyId,
+        string? mediaType)
     {
         ArgumentNullException.ThrowIfNull(payload);
         ArgumentNullException.ThrowIfNull(signingKey);
         signingKey.ThrowIfDisposed();
+
+        if (mediaType is not null)
+        {
+            ValidateMediaType(mediaType);
+        }
 
         var algorithm = signingKey.Algorithm;
         var algName = algorithm switch
@@ -203,16 +236,7 @@ public sealed class JwtSigner : IJwtSigner
             _ => throw new ArgumentException($"Unsupported algorithm: {algorithm}", nameof(signingKey))
         };
 
-        string headerBase64;
-        if (keyId is not null && !string.IsNullOrWhiteSpace(keyId))
-        {
-            KeyIdValidator.Validate(keyId);
-            headerBase64 = SerializeHeaderBase64Url(algName, keyId);
-        }
-        else
-        {
-            headerBase64 = GetCachedHeaderBase64Url(algorithm);
-        }
+        var headerBase64 = ResolveHeaderBase64Url(algorithm, algName, keyId, mediaType);
 
         var payloadBase64 = SerializeDictionaryBase64Url(payload);
         var encodedWireLengthWithoutSignature = (long)headerBase64.Length + payloadBase64.Length + 2;
@@ -378,14 +402,59 @@ public sealed class JwtSigner : IJwtSigner
         _ => throw new ArgumentException($"Unsupported algorithm: {algorithm}", nameof(algorithm))
     };
 
-    private static string SerializeHeaderBase64Url(string algName, string? keyId)
+    internal static void ValidateMediaType(string mediaType)
+    {
+        if (string.IsNullOrEmpty(mediaType))
+        {
+            throw new ArgumentException("Media type ('typ') cannot be null or empty.", nameof(mediaType));
+        }
+
+        if (mediaType.Length > 128)
+        {
+            throw new ArgumentException("Media type ('typ') cannot exceed 128 characters.", nameof(mediaType));
+        }
+
+        foreach (var ch in mediaType)
+        {
+            if (ch is < (char)0x21 or > (char)0x7E)
+            {
+                throw new ArgumentException(
+                    "Media type ('typ') must contain only printable non-whitespace ASCII characters.",
+                    nameof(mediaType));
+            }
+        }
+    }
+
+    private static string ResolveHeaderBase64Url(
+        SignatureAlgorithm algorithm,
+        string algName,
+        string? keyId,
+        string? mediaType)
+    {
+        var hasKeyId = keyId is not null && !string.IsNullOrWhiteSpace(keyId);
+        if (hasKeyId)
+        {
+            // Only emit key IDs that the verifier and revocation stores accept.
+            KeyIdValidator.Validate(keyId!);
+        }
+
+        var effectiveMediaType = mediaType ?? "JWT";
+        if (!hasKeyId && string.Equals(effectiveMediaType, "JWT", StringComparison.Ordinal))
+        {
+            return GetCachedHeaderBase64Url(algorithm);
+        }
+
+        return SerializeHeaderBase64Url(algName, hasKeyId ? keyId : null, effectiveMediaType);
+    }
+
+    private static string SerializeHeaderBase64Url(string algName, string? keyId, string mediaType = "JWT")
     {
         using var buffer = PooledByteBufferWriter.Rent(128);
         using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { MaxDepth = MAX_VERIFIER_JSON_DEPTH }))
         {
             writer.WriteStartObject();
             writer.WriteString("alg", algName);
-            writer.WriteString("typ", "JWT");
+            writer.WriteString("typ", mediaType);
             if (keyId is not null)
             {
                 writer.WriteString("kid", keyId);

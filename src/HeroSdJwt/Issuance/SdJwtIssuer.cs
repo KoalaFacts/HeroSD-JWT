@@ -109,12 +109,40 @@ public sealed class SdJwtIssuer(
     internal SdJwt CreateSdJwt(
         Dictionary<string, object> claims,
         IEnumerable<string> selectivelyDisclosableClaims,
+        byte[] signingKey,
+        HashAlgorithm hashAlgorithm,
+        SignatureAlgorithm signatureAlgorithm,
+        byte[]? holderPublicKey,
+        int decoyDigestCount,
+        string? keyId,
+        bool addDefaultExpiration,
+        string? mediaType)
+    {
+        ArgumentNullException.ThrowIfNull(signingKey);
+        return CreateSdJwtCore(
+            claims,
+            selectivelyDisclosableClaims,
+            signingKey,
+            signingKeyHandle: null,
+            hashAlgorithm,
+            signatureAlgorithm,
+            holderPublicKey,
+            decoyDigestCount,
+            keyId,
+            addDefaultExpiration,
+            mediaType);
+    }
+
+    internal SdJwt CreateSdJwt(
+        Dictionary<string, object> claims,
+        IEnumerable<string> selectivelyDisclosableClaims,
         SdJwtSigningKey signingKeyHandle,
         HashAlgorithm hashAlgorithm,
         byte[]? holderPublicKey,
         int decoyDigestCount,
         string? keyId,
-        bool addDefaultExpiration)
+        bool addDefaultExpiration,
+        string? mediaType = null)
     {
         ArgumentNullException.ThrowIfNull(signingKeyHandle);
         return CreateSdJwtCore(
@@ -127,7 +155,8 @@ public sealed class SdJwtIssuer(
             holderPublicKey,
             decoyDigestCount,
             keyId,
-            addDefaultExpiration);
+            addDefaultExpiration,
+            mediaType);
     }
 
     private SdJwt CreateSdJwtCore(
@@ -140,7 +169,8 @@ public sealed class SdJwtIssuer(
         byte[]? holderPublicKey,
         int decoyDigestCount,
         string? keyId,
-        bool addDefaultExpiration)
+        bool addDefaultExpiration,
+        string? mediaType = null)
     {
         ArgumentNullException.ThrowIfNull(claims);
         ArgumentNullException.ThrowIfNull(selectivelyDisclosableClaims);
@@ -569,9 +599,31 @@ public sealed class SdJwtIssuer(
             }
 
             // Step 3: Create JWT using reusable handle or raw key bytes
-            var jwt = signingKeyHandle is not null
-                ? ((JwtSigner)_jwtSigner).CreateJwt(payload, signingKeyHandle, keyId)
-                : _jwtSigner.CreateJwt(payload, signingKey!, signatureAlgorithm, keyId);
+            string jwt;
+            if (signingKeyHandle is not null)
+            {
+                if (_jwtSigner is not JwtSigner concreteSigner)
+                {
+                    throw new NotSupportedException("Custom IJwtSigner implementations do not support SdJwtSigningKey handles.");
+                }
+
+                jwt = mediaType is not null
+                    ? concreteSigner.CreateJwt(payload, signingKeyHandle, keyId, mediaType)
+                    : concreteSigner.CreateJwt(payload, signingKeyHandle, keyId);
+            }
+            else if (mediaType is not null)
+            {
+                if (_jwtSigner is not JwtSigner concreteSigner)
+                {
+                    throw new NotSupportedException("Custom IJwtSigner implementations do not support custom JOSE 'typ' media types.");
+                }
+
+                jwt = concreteSigner.CreateJwt(payload, signingKey!, signatureAlgorithm, keyId, mediaType);
+            }
+            else
+            {
+                jwt = _jwtSigner.CreateJwt(payload, signingKey!, signatureAlgorithm, keyId);
+            }
 
             // Step 4: Compute claim path mapping for presentation performance optimization
             // This caches the mapping at issuance time to avoid recomputation on every presentation

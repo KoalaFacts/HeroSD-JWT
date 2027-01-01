@@ -247,6 +247,6 @@ public class JwksParserTests
         Assert.Throws<ObjectDisposedException>(() => doc.TryGetKey("k1", out _));
         Assert.Throws<ObjectDisposedException>(() => doc.TryGetVerificationKey("k1".AsSpan(), out _));
         Assert.Throws<ObjectDisposedException>(() => doc.ResolvePublicKeyBytes("k1"));
-        Assert.Throws<ObjectDisposedException>(() => entry.GetPublicKeyBytes());
+        Assert.Throws<ObjectDisposedException>(entry.GetPublicKeyBytes);
     }
 }

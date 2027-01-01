@@ -5,6 +5,8 @@ using HeroSdJwt.Presentation;
 using HeroSdJwt.AspNetCore.Verification.Jwks;
 using HeroSdJwt.AspNetCore.Verification.ReplayProtection;
 using HeroSdJwt.AspNetCore.Verification.Revocation;
+using HeroSdJwt.AspNetCore.Verification.StatusList;
+using HeroSdJwt.VerifiableCredentials;
 using HeroSdJwt.Verification;
 using HeroSdJwt.Verification.ReplayProtection;
 using HeroSdJwt.Verification.Revocation;
@@ -194,6 +196,50 @@ public static class SdJwtServiceCollectionExtensions
 
         services.TryAddSingleton(options);
         services.TryAddSingleton<IJwksKeyResolver>(sp => new JwksKeyResolver(
+            sp.GetRequiredService<IHttpClientFactory>(),
+            options,
+            sp.GetService<TimeProvider>()));
+
+        return services;
+    }
+
+    /// <summary>
+    /// Registers a hardened <see cref="IStatusListProvider"/> backed by a named <see cref="HttpClient"/>
+    /// (redirects disabled, SSRF/DNS-rebinding blocked by default, bounded streaming reads, and TTL caching).
+    /// </summary>
+    public static IServiceCollection AddSdJwtHttpStatusListProvider(
+        this IServiceCollection services,
+        Action<HttpStatusListProviderOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        var options = new HttpStatusListProviderOptions();
+        configure?.Invoke(options);
+        options.Validate();
+
+        var httpBuilder = services.AddHttpClient(options.HttpClientName, client =>
+        {
+            client.Timeout = options.RequestTimeout;
+        });
+
+        httpBuilder.ConfigurePrimaryHttpMessageHandler(() =>
+        {
+            var handler = new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+            };
+
+            if (!options.AllowPrivateNetworkAddresses)
+            {
+                handler.ConnectCallback = JwksUriGuard.ConnectPublicOnlyAsync;
+            }
+
+            return handler;
+        });
+
+        services.TryAddSingleton(options);
+        services.TryAddSingleton<IStatusListProvider>(sp => new HttpStatusListProvider(
             sp.GetRequiredService<IHttpClientFactory>(),
             options,
             sp.GetService<TimeProvider>()));

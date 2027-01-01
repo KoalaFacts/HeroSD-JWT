@@ -43,6 +43,7 @@ public sealed class SdJwtIssuerBuilder : IDisposable
     private int _decoyDigestCount = 0;
     private bool _addDefaultExpiration = true;
     private string? _keyId;
+    private string? _mediaType;
 
     // Capture caller-owned collections at configuration time. The issuer signs
     // this exact JSON representation, so a later mutation must not change the
@@ -426,6 +427,87 @@ public sealed class SdJwtIssuerBuilder : IDisposable
     }
 
     /// <summary>
+    /// Sets the JOSE <c>typ</c> header parameter (for example <c>"dc+sd-jwt"</c> or <c>"statuslist+jwt"</c>).
+    /// Defaults to <c>"JWT"</c> when not specified.
+    /// </summary>
+    /// <param name="mediaType">The media type string (1-128 printable non-whitespace ASCII characters).</param>
+    /// <returns>This builder for method chaining.</returns>
+    public SdJwtIssuerBuilder WithMediaType(string mediaType)
+    {
+        JwtSigner.ValidateMediaType(mediaType);
+        _mediaType = mediaType;
+        return this;
+    }
+
+    /// <summary>
+    /// Configures the SD-JWT VC verifiable credential type (<c>vct</c>) claim and optional
+    /// <c>vct#integrity</c> Subresource Integrity digest. Sets the JOSE <c>typ</c> header to
+    /// <c>"dc+sd-jwt"</c> if no media type has been explicitly configured.
+    /// </summary>
+    /// <param name="vct">The non-empty verifiable credential type identifier or URI.</param>
+    /// <param name="integrity">Optional SRI integrity metadata (<c>sha256-...</c>, <c>sha384-...</c>, or <c>sha512-...</c>).</param>
+    /// <returns>This builder for method chaining.</returns>
+    public SdJwtIssuerBuilder WithVerifiableCredentialType(string vct, string? integrity = null)
+    {
+        if (string.IsNullOrWhiteSpace(vct))
+        {
+            throw new ArgumentException("Verifiable credential type ('vct') cannot be null or whitespace.", nameof(vct));
+        }
+
+        if (integrity is not null)
+        {
+            VerifiableCredentials.SdJwtVcIntegrity.ValidateFormat(integrity, nameof(integrity));
+        }
+
+        _claims ??= [with(StringComparer.Ordinal)];
+        _claims[VerifiableCredentials.SdJwtVcConstants.VCT_CLAIM_NAME] = vct;
+        if (integrity is not null)
+        {
+            _claims[VerifiableCredentials.SdJwtVcConstants.VCT_INTEGRITY_CLAIM_NAME] = integrity;
+        }
+
+        _mediaType ??= VerifiableCredentials.SdJwtVcConstants.DEFAULT_MEDIA_TYPE;
+        return this;
+    }
+
+    /// <summary>
+    /// Adds a Token Status List reference under the top-level <c>status.status_list</c> claim
+    /// per <c>draft-ietf-oauth-status-list</c>.
+    /// </summary>
+    /// <param name="statusListUri">Absolute HTTP or HTTPS URI of the status list token.</param>
+    /// <param name="index">Non-negative index within the status list bitstring.</param>
+    /// <returns>This builder for method chaining.</returns>
+    public SdJwtIssuerBuilder WithStatusListReference(string statusListUri, int index)
+    {
+        if (string.IsNullOrWhiteSpace(statusListUri) ||
+            !Uri.TryCreate(statusListUri, UriKind.Absolute, out var parsedUri) ||
+            (!string.Equals(parsedUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+             !string.Equals(parsedUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new ArgumentException("Status list URI must be an absolute HTTP or HTTPS URI.", nameof(statusListUri));
+        }
+
+        ArgumentOutOfRangeException.ThrowIfNegative(index, nameof(index));
+
+        _claims ??= [with(StringComparer.Ordinal)];
+        if (_claims.ContainsKey(VerifiableCredentials.SdJwtVcConstants.STATUS_CLAIM_NAME))
+        {
+            throw new InvalidOperationException("The 'status' claim has already been set.");
+        }
+
+        _claims[VerifiableCredentials.SdJwtVcConstants.STATUS_CLAIM_NAME] = new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            [VerifiableCredentials.SdJwtVcConstants.STATUS_LIST_CLAIM_NAME] = new Dictionary<string, object>(StringComparer.Ordinal)
+            {
+                [VerifiableCredentials.SdJwtVcConstants.STATUS_LIST_URI_PROPERTY] = statusListUri,
+                [VerifiableCredentials.SdJwtVcConstants.STATUS_LIST_INDEX_PROPERTY] = index
+            }
+        };
+
+        return this;
+    }
+
+    /// <summary>
     /// Builds the SD-JWT with the configured options.
     /// </summary>
     /// <returns>The created SD-JWT.</returns>
@@ -442,6 +524,22 @@ public sealed class SdJwtIssuerBuilder : IDisposable
             throw new InvalidOperationException("Signing key must be set. Call SignWith(), SignWithHmac(), SignWithRsa(), SignWithEcdsa(), or SignWithEd25519().");
         }
 
+        if (_mediaType is not null && VerifiableCredentials.SdJwtVcConstants.IsVcMediaType(_mediaType))
+        {
+            foreach (var claimPath in _selectiveClaims)
+            {
+                if (string.Equals(claimPath, VerifiableCredentials.SdJwtVcConstants.VCT_CLAIM_NAME, StringComparison.Ordinal) ||
+                    string.Equals(claimPath, VerifiableCredentials.SdJwtVcConstants.VCT_INTEGRITY_CLAIM_NAME, StringComparison.Ordinal) ||
+                    string.Equals(claimPath, VerifiableCredentials.SdJwtVcConstants.STATUS_CLAIM_NAME, StringComparison.Ordinal) ||
+                    claimPath.StartsWith("status.", StringComparison.Ordinal) ||
+                    claimPath.StartsWith("status[", StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        $"Claim '{claimPath}' must not be selectively disclosable in an SD-JWT VC.");
+                }
+            }
+        }
+
         var issuer = new SdJwtIssuer(
             new DisclosureGenerator(),
             new DigestCalculator(),
@@ -456,7 +554,8 @@ public sealed class SdJwtIssuerBuilder : IDisposable
                 _holderPublicKey,
                 _decoyDigestCount,
                 _keyId,
-                _addDefaultExpiration)
+                _addDefaultExpiration,
+                _mediaType)
             : issuer.CreateSdJwt(
                 _claims,
                 _selectiveClaims,
@@ -466,6 +565,7 @@ public sealed class SdJwtIssuerBuilder : IDisposable
                 _holderPublicKey,
                 _decoyDigestCount,
                 _keyId,
-                _addDefaultExpiration);
+                _addDefaultExpiration,
+                _mediaType);
     }
 }
