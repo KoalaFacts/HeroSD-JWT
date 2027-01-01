@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- **HeroCrypt 1.5.0 Upgrade & Lock-Free Handle Disposal Hardening**:
+  - Upgraded `HeroCrypt` `1.4.0` → `1.5.0` across all 6 core target frameworks (`netstandard2.0`, `netstandard2.1`, `net8.0`–`net11.0`) and refreshed all `packages.lock.json` lockfiles.
+  - Replaced simple `_disposed` flags in `SdJwtSigningKey` and `SdJwtVerificationKey` with a lock-free, zero-allocation reference-counted disposal gate (`EnterUse`/`ExitUse`/`ReleaseResources`), preventing concurrent `Dispose()` vs `TrySign`/`Verify` teardown races (eliminating the `EcdsaKeyHandle` `NullReferenceException` caught by `SdJwtChaosSecurityTests` on Linux).
+
 - **TypeScript-Only CI Scripts & Cross-Platform CI Green Fixes**:
   - Standardized all repository automation scripts and tests under `.github/scripts/` on zero-dependency Node.js `24.22.1` native TypeScript (`.ts`, `node --test`), pinned via `.github/actions/setup-node/action.yml` (`actions/setup-node` `v7.2.0` SHA), enforced by `ci_pinning.test.ts`, and documented in `CLAUDE.md` and `.github/workflows/README.md`.
   - Migrated all 7 scripts (`verify_release_asset_hashes`, `smoke_nuget_package`, `smoke_native_aot`, `validate_benchmark_baseline`, `prepare_benchmark_comparison`, `collect_benchmark_reports`, `validate_benchmark_publication`) and all 9 test suites from `.sh`/`.py` to `.ts`, removing all legacy shell and Python scripts.

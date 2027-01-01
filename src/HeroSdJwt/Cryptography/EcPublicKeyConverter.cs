@@ -140,7 +140,7 @@ public sealed class EcPublicKeyConverter : IEcPublicKeyConverter
             throw new ArgumentException("JWK must contain 'y' coordinate");
         }
 
-        // Decode coordinates on the stack and delegate affine P-256 curve validation to HeroCrypt 1.4.0.
+        // Decode coordinates on the stack and delegate affine P-256 curve validation to HeroCrypt 1.5.0.
         return EncodeValidatedP256Coordinates(xElement.GetString()!, yElement.GetString()!);
     }
 
@@ -219,7 +219,7 @@ public sealed class EcPublicKeyConverter : IEcPublicKeyConverter
             throw new ArgumentException("JWK must contain 'y' coordinate as a string");
         }
 
-        // Decode coordinates on the stack and delegate affine P-256 curve validation to HeroCrypt 1.4.0.
+        // Decode coordinates on the stack and delegate affine P-256 curve validation to HeroCrypt 1.5.0.
         return EncodeValidatedP256Coordinates(xStr, yStr);
     }
 

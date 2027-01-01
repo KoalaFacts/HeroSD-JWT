@@ -4,9 +4,9 @@
     ".NETStandard,Version=v2.0": {
       "HeroCrypt": {
         "type": "Direct",
-        "requested": "[1.4.0, )",
-        "resolved": "1.4.0",
-        "contentHash": "iMG+3+5ccpe8CSeeIxdqohy5bEhCGTd9BwNfJUKOCWu8KoL6lZmhINUUki8nsz8VqwzTgI+eYl5e4BIYAPs8eQ==",
+        "requested": "[1.5.0, )",
+        "resolved": "1.5.0",
+        "contentHash": "n94IHDGHoNkbByOtHeAWIniQeTCZKXN9gqVBGsIwJZ/k8KiJPJESYd/bqpBl4FqhjYA+UHAb4lIQpiN9OjcZ0w==",
         "dependencies": {
           "Microsoft.Bcl.AsyncInterfaces": "10.0.16",
           "System.Formats.Asn1": "10.0.16",
@@ -135,9 +135,9 @@
     ".NETStandard,Version=v2.1": {
       "HeroCrypt": {
         "type": "Direct",
-        "requested": "[1.4.0, )",
-        "resolved": "1.4.0",
-        "contentHash": "iMG+3+5ccpe8CSeeIxdqohy5bEhCGTd9BwNfJUKOCWu8KoL6lZmhINUUki8nsz8VqwzTgI+eYl5e4BIYAPs8eQ==",
+        "requested": "[1.5.0, )",
+        "resolved": "1.5.0",
+        "contentHash": "n94IHDGHoNkbByOtHeAWIniQeTCZKXN9gqVBGsIwJZ/k8KiJPJESYd/bqpBl4FqhjYA+UHAb4lIQpiN9OjcZ0w==",
         "dependencies": {
           "System.Formats.Asn1": "10.0.16"
         }
@@ -205,9 +205,9 @@
     "net10.0": {
       "HeroCrypt": {
         "type": "Direct",
-        "requested": "[1.4.0, )",
-        "resolved": "1.4.0",
-        "contentHash": "iMG+3+5ccpe8CSeeIxdqohy5bEhCGTd9BwNfJUKOCWu8KoL6lZmhINUUki8nsz8VqwzTgI+eYl5e4BIYAPs8eQ=="
+        "requested": "[1.5.0, )",
+        "resolved": "1.5.0",
+        "contentHash": "n94IHDGHoNkbByOtHeAWIniQeTCZKXN9gqVBGsIwJZ/k8KiJPJESYd/bqpBl4FqhjYA+UHAb4lIQpiN9OjcZ0w=="
       },
       "Microsoft.NET.ILLink.Tasks": {
         "type": "Direct",
@@ -219,9 +219,9 @@
     "net11.0": {
       "HeroCrypt": {
         "type": "Direct",
-        "requested": "[1.4.0, )",
-        "resolved": "1.4.0",
-        "contentHash": "iMG+3+5ccpe8CSeeIxdqohy5bEhCGTd9BwNfJUKOCWu8KoL6lZmhINUUki8nsz8VqwzTgI+eYl5e4BIYAPs8eQ=="
+        "requested": "[1.5.0, )",
+        "resolved": "1.5.0",
+        "contentHash": "n94IHDGHoNkbByOtHeAWIniQeTCZKXN9gqVBGsIwJZ/k8KiJPJESYd/bqpBl4FqhjYA+UHAb4lIQpiN9OjcZ0w=="
       },
       "Microsoft.NET.ILLink.Tasks": {
         "type": "Direct",
@@ -233,9 +233,9 @@
     "net8.0": {
       "HeroCrypt": {
         "type": "Direct",
-        "requested": "[1.4.0, )",
-        "resolved": "1.4.0",
-        "contentHash": "iMG+3+5ccpe8CSeeIxdqohy5bEhCGTd9BwNfJUKOCWu8KoL6lZmhINUUki8nsz8VqwzTgI+eYl5e4BIYAPs8eQ=="
+        "requested": "[1.5.0, )",
+        "resolved": "1.5.0",
+        "contentHash": "n94IHDGHoNkbByOtHeAWIniQeTCZKXN9gqVBGsIwJZ/k8KiJPJESYd/bqpBl4FqhjYA+UHAb4lIQpiN9OjcZ0w=="
       },
       "Microsoft.Bcl.Memory": {
         "type": "Direct",
@@ -253,9 +253,9 @@
     "net9.0": {
       "HeroCrypt": {
         "type": "Direct",
-        "requested": "[1.4.0, )",
-        "resolved": "1.4.0",
-        "contentHash": "iMG+3+5ccpe8CSeeIxdqohy5bEhCGTd9BwNfJUKOCWu8KoL6lZmhINUUki8nsz8VqwzTgI+eYl5e4BIYAPs8eQ=="
+        "requested": "[1.5.0, )",
+        "resolved": "1.5.0",
+        "contentHash": "n94IHDGHoNkbByOtHeAWIniQeTCZKXN9gqVBGsIwJZ/k8KiJPJESYd/bqpBl4FqhjYA+UHAb4lIQpiN9OjcZ0w=="
       },
       "Microsoft.NET.ILLink.Tasks": {
         "type": "Direct",

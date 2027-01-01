@@ -8,7 +8,7 @@ namespace HeroSdJwt.Cryptography;
 /// <summary>
 /// Reusable, validated cryptographic verification key handle that amortizes key parsing
 /// and OS key import across repeated JWT and key-binding verifications.
-/// Powered by <c>HeroCrypt 1.4.0</c> handles for zero-allocation RSA/HMAC/Ed25519/ML-DSA
+/// Powered by <c>HeroCrypt 1.5.0</c> handles for zero-allocation RSA/HMAC/Ed25519/ML-DSA
 /// verification and near-zero-allocation ECDSA verification.
 /// </summary>
 public sealed class SdJwtVerificationKey : IDisposable
@@ -18,8 +18,9 @@ public sealed class SdJwtVerificationKey : IDisposable
 #if NET10_0_OR_GREATER
     private readonly MLDsaKeyHandle? _mldsaHandle;
 #endif
+    private const int DISPOSED_FLAG = int.MinValue;
     private byte[]? _rawKey;
-    private int _disposed;
+    private int _state;
 
     private SdJwtVerificationKey(
         SignatureAlgorithm algorithm,
@@ -191,30 +192,61 @@ public sealed class SdJwtVerificationKey : IDisposable
 
     internal bool Verify(ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature)
     {
-        ThrowIfDisposed();
-
-        return Algorithm switch
+        EnterUse();
+        try
         {
-            SignatureAlgorithm.HS256 => signature.Length == 32 && CryptoSignatures.VerifyHmacSha256(GetRawKeyOrThrow(), data, signature),
-            SignatureAlgorithm.HS384 => signature.Length == 48 && CryptoSignatures.VerifyHmacSha384(GetRawKeyOrThrow(), data, signature),
-            SignatureAlgorithm.HS512 => signature.Length == 64 && CryptoSignatures.VerifyHmacSha512(GetRawKeyOrThrow(), data, signature),
-            SignatureAlgorithm.RS256 => _rsaHandle!.Verify(data, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1),
-            SignatureAlgorithm.PS256 => _rsaHandle!.Verify(data, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pss),
-            SignatureAlgorithm.ES256 => _ecdsaHandle!.Verify(data, signature, HashAlgorithmName.SHA256),
-            SignatureAlgorithm.ES384 => _ecdsaHandle!.Verify(data, signature, HashAlgorithmName.SHA384),
-            SignatureAlgorithm.ES512 => _ecdsaHandle!.Verify(data, signature, HashAlgorithmName.SHA512),
-            SignatureAlgorithm.EdDSA => VerifyEd25519Core(data, signature),
+            return Algorithm switch
+            {
+                SignatureAlgorithm.HS256 => signature.Length == 32 && CryptoSignatures.VerifyHmacSha256(GetRawKeyOrThrow(), data, signature),
+                SignatureAlgorithm.HS384 => signature.Length == 48 && CryptoSignatures.VerifyHmacSha384(GetRawKeyOrThrow(), data, signature),
+                SignatureAlgorithm.HS512 => signature.Length == 64 && CryptoSignatures.VerifyHmacSha512(GetRawKeyOrThrow(), data, signature),
+                SignatureAlgorithm.RS256 => _rsaHandle!.Verify(data, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1),
+                SignatureAlgorithm.PS256 => _rsaHandle!.Verify(data, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pss),
+                SignatureAlgorithm.ES256 => _ecdsaHandle!.Verify(data, signature, HashAlgorithmName.SHA256),
+                SignatureAlgorithm.ES384 => _ecdsaHandle!.Verify(data, signature, HashAlgorithmName.SHA384),
+                SignatureAlgorithm.ES512 => _ecdsaHandle!.Verify(data, signature, HashAlgorithmName.SHA512),
+                SignatureAlgorithm.EdDSA => VerifyEd25519Core(data, signature),
 #if NET10_0_OR_GREATER
-            SignatureAlgorithm.MLDSA65 or SignatureAlgorithm.MLDSA87 => _mldsaHandle!.Verify(data, signature),
+                SignatureAlgorithm.MLDSA65 or SignatureAlgorithm.MLDSA87 => _mldsaHandle!.Verify(data, signature),
 #endif
-            _ => throw new NotSupportedException($"Algorithm '{Algorithm}' is not supported.")
-        };
+                _ => throw new NotSupportedException($"Algorithm '{Algorithm}' is not supported.")
+            };
+        }
+        finally
+        {
+            ExitUse();
+        }
     }
 
     private byte[] GetRawKeyOrThrow()
     {
         var rawKey = Volatile.Read(ref _rawKey);
         return rawKey ?? throw new ObjectDisposedException(nameof(SdJwtVerificationKey));
+    }
+
+    private void EnterUse()
+    {
+        while (true)
+        {
+            var current = Volatile.Read(ref _state);
+            if ((current & DISPOSED_FLAG) != 0)
+            {
+                throw new ObjectDisposedException(nameof(SdJwtVerificationKey));
+            }
+
+            if (Interlocked.CompareExchange(ref _state, current + 1, current) == current)
+            {
+                return;
+            }
+        }
+    }
+
+    private void ExitUse()
+    {
+        if (Interlocked.Decrement(ref _state) == DISPOSED_FLAG)
+        {
+            ReleaseResources();
+        }
     }
 
     private bool VerifyEd25519Core(ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature)
@@ -236,14 +268,33 @@ public sealed class SdJwtVerificationKey : IDisposable
 
     /// <summary>
     /// Releases native key handles and zeroes any owned symmetric key material.
+    /// Defers tearing down the underlying native handle until any in-flight verification operation
+    /// on another thread releases its reference.
     /// </summary>
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        while (true)
         {
-            return;
-        }
+            var current = Volatile.Read(ref _state);
+            if ((current & DISPOSED_FLAG) != 0)
+            {
+                return;
+            }
 
+            if (Interlocked.CompareExchange(ref _state, current | DISPOSED_FLAG, current) == current)
+            {
+                if (current == 0)
+                {
+                    ReleaseResources();
+                }
+
+                return;
+            }
+        }
+    }
+
+    private void ReleaseResources()
+    {
         _rsaHandle?.Dispose();
         _ecdsaHandle?.Dispose();
 #if NET10_0_OR_GREATER
@@ -258,7 +309,7 @@ public sealed class SdJwtVerificationKey : IDisposable
 
     internal void ThrowIfDisposed()
     {
-        if (Volatile.Read(ref _disposed) != 0)
+        if ((Volatile.Read(ref _state) & DISPOSED_FLAG) != 0)
         {
             throw new ObjectDisposedException(nameof(SdJwtVerificationKey));
         }

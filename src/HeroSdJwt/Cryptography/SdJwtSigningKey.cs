@@ -8,7 +8,7 @@ namespace HeroSdJwt.Cryptography;
 /// <summary>
 /// Reusable, validated cryptographic signing key handle that amortizes key parsing
 /// and OS key import across repeated JWT and key-binding signing operations.
-/// Powered by <c>HeroCrypt 1.4.0</c> handles for zero-allocation RSA and ML-DSA
+/// Powered by <c>HeroCrypt 1.5.0</c> handles for zero-allocation RSA and ML-DSA
 /// signing and near-zero-allocation ECDSA signing.
 /// </summary>
 public sealed class SdJwtSigningKey : IDisposable
@@ -18,8 +18,9 @@ public sealed class SdJwtSigningKey : IDisposable
 #if NET10_0_OR_GREATER
     private readonly MLDsaKeyHandle? _mldsaHandle;
 #endif
+    private const int DISPOSED_FLAG = int.MinValue;
     private byte[]? _rawKey;
-    private int _disposed;
+    private int _state;
 
     private SdJwtSigningKey(
         SignatureAlgorithm algorithm,
@@ -190,24 +191,30 @@ public sealed class SdJwtSigningKey : IDisposable
 
     internal bool TrySign(ReadOnlySpan<byte> data, Span<byte> destination, out int bytesWritten)
     {
-        ThrowIfDisposed();
-
-        return Algorithm switch
+        EnterUse();
+        try
         {
-            SignatureAlgorithm.HS256 => CryptoSignatures.TryComputeHmacSha256(GetRawKeyOrThrow(), data, destination, out bytesWritten),
-            SignatureAlgorithm.HS384 => CryptoSignatures.TryComputeHmacSha384(GetRawKeyOrThrow(), data, destination, out bytesWritten),
-            SignatureAlgorithm.HS512 => CryptoSignatures.TryComputeHmacSha512(GetRawKeyOrThrow(), data, destination, out bytesWritten),
-            SignatureAlgorithm.RS256 => _rsaHandle!.TrySign(data, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1, destination, out bytesWritten),
-            SignatureAlgorithm.PS256 => _rsaHandle!.TrySign(data, HashAlgorithmName.SHA256, RSASignaturePadding.Pss, destination, out bytesWritten),
-            SignatureAlgorithm.ES256 => _ecdsaHandle!.TrySign(data, HashAlgorithmName.SHA256, destination, out bytesWritten),
-            SignatureAlgorithm.ES384 => _ecdsaHandle!.TrySign(data, HashAlgorithmName.SHA384, destination, out bytesWritten),
-            SignatureAlgorithm.ES512 => _ecdsaHandle!.TrySign(data, HashAlgorithmName.SHA512, destination, out bytesWritten),
-            SignatureAlgorithm.EdDSA => CryptoSignatures.TrySignEd25519(GetRawKeyOrThrow(), data, destination, out bytesWritten),
+            return Algorithm switch
+            {
+                SignatureAlgorithm.HS256 => CryptoSignatures.TryComputeHmacSha256(GetRawKeyOrThrow(), data, destination, out bytesWritten),
+                SignatureAlgorithm.HS384 => CryptoSignatures.TryComputeHmacSha384(GetRawKeyOrThrow(), data, destination, out bytesWritten),
+                SignatureAlgorithm.HS512 => CryptoSignatures.TryComputeHmacSha512(GetRawKeyOrThrow(), data, destination, out bytesWritten),
+                SignatureAlgorithm.RS256 => _rsaHandle!.TrySign(data, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1, destination, out bytesWritten),
+                SignatureAlgorithm.PS256 => _rsaHandle!.TrySign(data, HashAlgorithmName.SHA256, RSASignaturePadding.Pss, destination, out bytesWritten),
+                SignatureAlgorithm.ES256 => _ecdsaHandle!.TrySign(data, HashAlgorithmName.SHA256, destination, out bytesWritten),
+                SignatureAlgorithm.ES384 => _ecdsaHandle!.TrySign(data, HashAlgorithmName.SHA384, destination, out bytesWritten),
+                SignatureAlgorithm.ES512 => _ecdsaHandle!.TrySign(data, HashAlgorithmName.SHA512, destination, out bytesWritten),
+                SignatureAlgorithm.EdDSA => CryptoSignatures.TrySignEd25519(GetRawKeyOrThrow(), data, destination, out bytesWritten),
 #if NET10_0_OR_GREATER
-            SignatureAlgorithm.MLDSA65 or SignatureAlgorithm.MLDSA87 => _mldsaHandle!.TrySign(data, destination, out bytesWritten),
+                SignatureAlgorithm.MLDSA65 or SignatureAlgorithm.MLDSA87 => _mldsaHandle!.TrySign(data, destination, out bytesWritten),
 #endif
-            _ => throw new NotSupportedException($"Algorithm '{Algorithm}' is not supported.")
-        };
+                _ => throw new NotSupportedException($"Algorithm '{Algorithm}' is not supported.")
+            };
+        }
+        finally
+        {
+            ExitUse();
+        }
     }
 
     private byte[] GetRawKeyOrThrow()
@@ -216,16 +223,60 @@ public sealed class SdJwtSigningKey : IDisposable
         return rawKey ?? throw new ObjectDisposedException(nameof(SdJwtSigningKey));
     }
 
+    private void EnterUse()
+    {
+        while (true)
+        {
+            var current = Volatile.Read(ref _state);
+            if ((current & DISPOSED_FLAG) != 0)
+            {
+                throw new ObjectDisposedException(nameof(SdJwtSigningKey));
+            }
+
+            if (Interlocked.CompareExchange(ref _state, current + 1, current) == current)
+            {
+                return;
+            }
+        }
+    }
+
+    private void ExitUse()
+    {
+        if (Interlocked.Decrement(ref _state) == DISPOSED_FLAG)
+        {
+            ReleaseResources();
+        }
+    }
+
     /// <summary>
     /// Releases native key handles and zeroes any owned symmetric or seed key material.
+    /// Defers tearing down the underlying native handle until any in-flight signing operation
+    /// on another thread releases its reference.
     /// </summary>
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        while (true)
         {
-            return;
-        }
+            var current = Volatile.Read(ref _state);
+            if ((current & DISPOSED_FLAG) != 0)
+            {
+                return;
+            }
 
+            if (Interlocked.CompareExchange(ref _state, current | DISPOSED_FLAG, current) == current)
+            {
+                if (current == 0)
+                {
+                    ReleaseResources();
+                }
+
+                return;
+            }
+        }
+    }
+
+    private void ReleaseResources()
+    {
         _rsaHandle?.Dispose();
         _ecdsaHandle?.Dispose();
 #if NET10_0_OR_GREATER
@@ -240,7 +291,7 @@ public sealed class SdJwtSigningKey : IDisposable
 
     internal void ThrowIfDisposed()
     {
-        if (Volatile.Read(ref _disposed) != 0)
+        if ((Volatile.Read(ref _state) & DISPOSED_FLAG) != 0)
         {
             throw new ObjectDisposedException(nameof(SdJwtSigningKey));
         }

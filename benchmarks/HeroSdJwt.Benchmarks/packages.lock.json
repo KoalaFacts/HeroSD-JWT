@@ -169,14 +169,14 @@
       "HeroSD-JWT": {
         "type": "Project",
         "dependencies": {
-          "HeroCrypt": "[1.4.0, )"
+          "HeroCrypt": "[1.5.0, )"
         }
       },
       "HeroCrypt": {
         "type": "CentralTransitive",
-        "requested": "[1.4.0, )",
-        "resolved": "1.4.0",
-        "contentHash": "iMG+3+5ccpe8CSeeIxdqohy5bEhCGTd9BwNfJUKOCWu8KoL6lZmhINUUki8nsz8VqwzTgI+eYl5e4BIYAPs8eQ=="
+        "requested": "[1.5.0, )",
+        "resolved": "1.5.0",
+        "contentHash": "n94IHDGHoNkbByOtHeAWIniQeTCZKXN9gqVBGsIwJZ/k8KiJPJESYd/bqpBl4FqhjYA+UHAb4lIQpiN9OjcZ0w=="
       }
     },
     "net11.0": {
@@ -311,14 +311,14 @@
       "HeroSD-JWT": {
         "type": "Project",
         "dependencies": {
-          "HeroCrypt": "[1.4.0, )"
+          "HeroCrypt": "[1.5.0, )"
         }
       },
       "HeroCrypt": {
         "type": "CentralTransitive",
-        "requested": "[1.4.0, )",
-        "resolved": "1.4.0",
-        "contentHash": "iMG+3+5ccpe8CSeeIxdqohy5bEhCGTd9BwNfJUKOCWu8KoL6lZmhINUUki8nsz8VqwzTgI+eYl5e4BIYAPs8eQ=="
+        "requested": "[1.5.0, )",
+        "resolved": "1.5.0",
+        "contentHash": "n94IHDGHoNkbByOtHeAWIniQeTCZKXN9gqVBGsIwJZ/k8KiJPJESYd/bqpBl4FqhjYA+UHAb4lIQpiN9OjcZ0w=="
       }
     },
     "net8.0": {
@@ -500,15 +500,15 @@
       "HeroSD-JWT": {
         "type": "Project",
         "dependencies": {
-          "HeroCrypt": "[1.4.0, )",
+          "HeroCrypt": "[1.5.0, )",
           "Microsoft.Bcl.Memory": "[10.0.13, )"
         }
       },
       "HeroCrypt": {
         "type": "CentralTransitive",
-        "requested": "[1.4.0, )",
-        "resolved": "1.4.0",
-        "contentHash": "iMG+3+5ccpe8CSeeIxdqohy5bEhCGTd9BwNfJUKOCWu8KoL6lZmhINUUki8nsz8VqwzTgI+eYl5e4BIYAPs8eQ=="
+        "requested": "[1.5.0, )",
+        "resolved": "1.5.0",
+        "contentHash": "n94IHDGHoNkbByOtHeAWIniQeTCZKXN9gqVBGsIwJZ/k8KiJPJESYd/bqpBl4FqhjYA+UHAb4lIQpiN9OjcZ0w=="
       },
       "Microsoft.Bcl.Memory": {
         "type": "CentralTransitive",
@@ -679,14 +679,14 @@
       "HeroSD-JWT": {
         "type": "Project",
         "dependencies": {
-          "HeroCrypt": "[1.4.0, )"
+          "HeroCrypt": "[1.5.0, )"
         }
       },
       "HeroCrypt": {
         "type": "CentralTransitive",
-        "requested": "[1.4.0, )",
-        "resolved": "1.4.0",
-        "contentHash": "iMG+3+5ccpe8CSeeIxdqohy5bEhCGTd9BwNfJUKOCWu8KoL6lZmhINUUki8nsz8VqwzTgI+eYl5e4BIYAPs8eQ=="
+        "requested": "[1.5.0, )",
+        "resolved": "1.5.0",
+        "contentHash": "n94IHDGHoNkbByOtHeAWIniQeTCZKXN9gqVBGsIwJZ/k8KiJPJESYd/bqpBl4FqhjYA+UHAb4lIQpiN9OjcZ0w=="
       }
     }
   }

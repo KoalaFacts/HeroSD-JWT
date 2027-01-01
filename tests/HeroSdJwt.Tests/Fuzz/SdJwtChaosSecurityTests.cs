@@ -659,9 +659,9 @@ public sealed class SdJwtChaosSecurityTests
                                     }
                                 }
                             }
-                            catch (Exception ex) when (ex is ObjectDisposedException or CryptographicException)
+                            catch (ObjectDisposedException)
                             {
-                                // Expected when racing Dispose() against active key handle usage.
+                                // Expected after Dispose() starts; ref-counted gate prevents mid-syscall teardown.
                             }
                             catch (Exception ex)
                             {
