@@ -2,6 +2,37 @@
 
 ## [Unreleased]
 
+## [3.1.0] - 2027-01-02
+
+Strict SemVer minor release: **zero breaking changes** and **zero new NuGet dependencies** across both `HeroSD-JWT` (`netstandard2.0;netstandard2.1;net8.0;net9.0;net10.0;net11.0`) and `HeroSD-JWT.AspNetCore` (`net8.0;net9.0;net10.0;net11.0`), remaining 100% Native AOT compatible.
+
+- [SD-JWT VC, Token Status List, and JWKS guide](docs/users/sd-jwt-vc-and-jwks.md).
+
+### Added
+
+- **SD-JWT VC (`draft-ietf-oauth-sd-jwt-vc`) & Token Status List (`draft-ietf-oauth-status-list`)** (`HeroSdJwt.VerifiableCredentials`):
+  - Added `SdJwtVcConstants`, `TokenStatus` / `TokenStatusKind` (`Valid`, `Invalid`, `Suspended`, `ApplicationSpecific`), `StatusListReference`, `IStatusListProvider`, `StatusListToken`, `StatusListTokenParser`, `StatusListValidationOptions`, `SdJwtVcVerificationOptions`, `SdJwtVcVerificationResult`, and `SdJwtVcVerifier`.
+  - Added `StatusListBitstring` supporting 1, 2, 4, and 8-bit LSB-first bitstrings with zero-allocation lookup, zip-bomb decompression limits (default 64 KiB compressed / 1 MiB decompressed), and RFC 1950 ZLib decompression across all 6 core TFMs (explicitly verifying the 4-byte big-endian Adler-32 trailer on both `netstandard2.0/2.1` `DeflateStream` and `net8+` `ZLibStream` paths).
+  - Added additive JOSE `typ` header support on `JoseHeaderReader`, `JwtSigner.CreateJwt(..., mediaType)` (preserving the cached `"JWT"` fast path), `SdJwtIssuer`, and fluent `SdJwtIssuerBuilder` helpers (`WithMediaType`, `WithVerifiableCredentialType`, `WithStatusListReference`).
+  - Added `HttpStatusListProvider`, `HttpStatusListProviderOptions`, and `AddSdJwtHttpStatusListProvider(...)` in `HeroSD-JWT.AspNetCore` reusing `JwksUriGuard` (SSRF/private-IP/DNS-rebinding protection, redirects disabled, bounded streaming reads, single-flight coalescing per URI, and `TimeProvider`-driven `Cache-Control` caching).
+- **RFC 7517 JWKS parser & ASP.NET Core auto-rotating resolver**:
+  - Added `JwksParser`, `JwksParserOptions`, `JwksDocument` (using `AlternateLookup<ReadOnlySpan<char>>` on `.NET 9+`), `JwkKeyEntry`, and zero-dependency `DerSpkiEncoder` (`HeroSdJwt.Cryptography.Jwks`) supporting EC P-256/P-384/P-521, RSA, and Ed25519 keys across all 6 core TFMs.
+  - Added `IJwksKeyResolver`, `JwksKeyResolver`, `JwksKeyResolverOptions`, `JwksUriGuard`, and `AddSdJwtJwksKeyResolver(...)` in `HeroSD-JWT.AspNetCore` with single-flight refresh, `Cache-Control: max-age` clamping, unknown-`kid` refresh rate limiting, bounded streaming reads, redirects disabled, and deferred snapshot disposal.
+- **Hot-path Span & formatting APIs**:
+  - Added 4 `ReadOnlySpan<char>` verification overloads on `SdJwtVerifier` (`VerifyPresentation` / `TryVerifyPresentation` × `SdJwtVerificationKey` / `byte[]`) with pre-allocation size guards and `ThrowIfDisposed()`.
+  - Added `SdJwtPresenter.GetFormattedPresentationLength` and `TryFormatPresentation(..., Span<char>, out int)`.
+  - Added `benchmarks/HeroSdJwt.Benchmarks/HandleAndSpanBenchmarks.cs` and scoped `perform-benchmarks.yml` to preserve existing `gh-pages` benchmark history.
+
+### Security
+
+- **SD-JWT VC & Status List fail-closed invariants**: rejects missing/non-string or selectively disclosed `vct`, `vct#integrity`, and `status` claims; enforces strict JOSE `typ` matching (`dc+sd-jwt` default, `vc+sd-jwt` opt-in via `AllowLegacyMediaType`); compares `vct#integrity` SRI digests with `CryptographicOperations.FixedTimeEquals`; binds status list `sub` URI and `iss` issuer; fails closed on `Invalid`, `Suspended`, unknown non-zero status codes, out-of-range indices, truncated/corrupt ZLib Adler-32 trailers, preset dictionaries (`FDICT`), and duplicate JSON property names; validates `kid` via `KeyIdGuard.EnsureValid` prior to invoking `VerificationKeyResolver`.
+- **JWKS hardening**: rejects private key parameters (`d`, `p`, `q`, `dp`, `dq`, `qi`, `oth`), rejects symmetric `oct` keys by default, rejects duplicate `kid`, recursive duplicate/invalid JSON member names, curve/algorithm mismatches, weak RSA keys, and off-curve EC points; blocks SSRF, private/link-local/CGNAT/ULA/IPv4-mapped addresses, and DNS rebinding in both `JwksKeyResolver` and `HttpStatusListProvider` via `JwksUriGuard`.
+
+### Performance
+
+- Pre-sized `DisclosureClaimPathMapper` dictionaries and lazily allocated `seenDigests`; reused `DisclosureClaimPathMapper.Shared` in `ExtractDisclosedClaimsWithProvenance`.
+- Verified `HandleAndSpanBenchmarks` on `net10.0` alongside existing CI baseline benchmarks.
+
 ## [3.0.0] - 2027-01-01
 
 - [Upgrade guidance for the 3.0.0 release](docs/users/upgrading-to-3.0.md).

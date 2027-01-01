@@ -49,7 +49,9 @@ SD-JWT enables privacy-preserving credential sharing by allowing holders to sele
 - Holder-controlled claim disclosure
 - Cryptographic verification of signatures and claim integrity
 - Powered by [HeroCrypt](https://www.nuget.org/packages/HeroCrypt/) (Apache-2.0) across all 6 core target frameworks; `net9.0`–`net11.0` add no other dependencies, `net8.0` adds `Microsoft.Bcl.Memory`, and `netstandard2.0`/`netstandard2.1` add official Microsoft BCL polyfills (see [Requirements](#requirements))
-- **Reusable zero-allocation key handles & Span APIs** - `SdJwtSigningKey`, `SdJwtVerificationKey`, Span-based `VerificationKeyResolver`, `Base64UrlEncoder.TryEncode`/`TryDecodeBytes`, `Utf8JsonReader` JOSE/KB-JWT parsing, and `ValueTask<VerificationResult>` async APIs
+- **SD-JWT VC & Token Status List** - Additive support for `draft-ietf-oauth-sd-jwt-vc` (`dc+sd-jwt`, `vct`, `vct#integrity`) and `draft-ietf-oauth-status-list` (`statuslist+jwt`, 1/2/4/8-bit ZLib bitstrings) with SSRF-hardened `HttpStatusListProvider`
+- **RFC 7517 JWKS Parser & Auto-Rotating Resolver** - Zero-dependency `JwksParser` (EC P-256/384/521, RSA, Ed25519) and ASP.NET Core `AddSdJwtJwksKeyResolver(...)` with single-flight refresh and DNS-rebinding guards
+- **Reusable zero-allocation key handles & Span APIs** - `SdJwtSigningKey`, `SdJwtVerificationKey`, Span-based `VerificationKeyResolver`, `SdJwtVerifier` `ReadOnlySpan<char>` overloads, `SdJwtPresenter.TryFormatPresentation`, `Base64UrlEncoder.TryEncode`/`TryDecodeBytes`, `Utf8JsonReader` JOSE/KB-JWT parsing, and `ValueTask<VerificationResult>` async APIs
 - **100% Native AOT compatible** - `<IsAotCompatible>true</IsAotCompatible>` on both `HeroSD-JWT` and `HeroSD-JWT.AspNetCore` with zero `IL2026`/`IL3050` suppressions
 - Constant-time comparison for security-critical operations
 - Algorithm confusion prevention (rejects "none" algorithm)
@@ -624,6 +626,7 @@ The project includes comprehensive CI/CD workflows:
 Comprehensive documentation is available in the [docs/](docs/) directory:
 
 - **[Getting Started Guide](docs/users/getting-started.md)** - Installation and first steps
+- **[SD-JWT VC, Token Status List & JWKS](docs/users/sd-jwt-vc-and-jwks.md)** - Issuing/verifying `dc+sd-jwt` credentials, `statuslist+jwt` revocation checks, and auto-rotating JWKS
 - **[Examples](docs/users/examples.md)** - Detailed code examples for various scenarios
 - **[Security Best Practices](docs/users/security.md)** - Important security considerations
 - **[API Reference](docs/users/api-reference.md)** - Complete API documentation

@@ -209,7 +209,8 @@ public class JwksParserTests
         Assert.Throws<ArgumentException>(() => JwksParser.Parse(twoKeys, new JwksParserOptions { MaxKeys = 1 }));
 
         // Invalid UTF-16 unpaired surrogate rejected.
-        Assert.Throws<ArgumentException>(() => JwksParser.Parse("{\"keys\":[\"\uD800\"]}"));
+        var invalidSurrogateJwks = string.Concat("{", "\"keys\":[\"", '\uD800', "\"]}");
+        Assert.Throws<ArgumentException>(() => JwksParser.Parse(invalidSurrogateJwks));
 
         // Weak RSA (1024-bit) rejected.
         using var weakRsa = RSA.Create(1024);
