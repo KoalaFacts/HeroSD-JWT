@@ -8,7 +8,7 @@ namespace HeroSdJwt.Cryptography;
 /// <summary>
 /// Reusable, validated cryptographic signing key handle that amortizes key parsing
 /// and OS key import across repeated JWT and key-binding signing operations.
-/// Powered by <c>HeroCrypt 1.5.0</c> handles for zero-allocation RSA and ML-DSA
+/// Powered by <c>HeroCrypt 1.5.1</c> handles for zero-allocation RSA and ML-DSA
 /// signing and near-zero-allocation ECDSA signing.
 /// </summary>
 public sealed class SdJwtSigningKey : IDisposable

@@ -295,7 +295,7 @@ public sealed class DisclosureClaimPathMapper(IDigestCalculator digestCalculator
                         // Security-critical registered JWT claims must never be carried in
                         // top-level _sd disclosures, where they would bypass ClaimValidator,
                         // revocation, replay, and confirmation checks.
-                        if (depth == 0 && Constants.IsReservedClaim(disclosure.ClaimName))
+                        if (depth == 0 && Primitives.Constants.IsReservedClaim(disclosure.ClaimName))
                         {
                             throw new MalformedDisclosureException(
                                 "A reserved security-critical claim must not be selectively disclosed at the root level.");

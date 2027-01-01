@@ -1396,7 +1396,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
                     holderPublicKey = _ecPublicKeyConverter.FromJwk(jwkElement);
 
                     // Validate the public key format, trailing bytes, curve OID, and affine P-256 membership
-                    // in a single zero-allocation pass across all target frameworks via HeroCrypt 1.5.0.
+                    // in a single zero-allocation pass across all target frameworks via HeroCrypt 1.5.1.
                     Span<byte> holderX = stackalloc byte[32];
                     Span<byte> holderY = stackalloc byte[32];
                     CryptoBackend.ExtractEcdsaP256Coordinates(holderPublicKey, holderX, holderY);
