@@ -1,3 +1,11 @@
+// =====================================================================
+// DEMO ONLY — DO NOT USE IN PRODUCTION
+// This sample exposes demo multi-tenant issuance and tenant listing
+// endpoints in Development only with sample keys in appsettings.json.
+// Replace with authenticated issuance, HSM/Key Vault, and proper
+// authorization before deploying to any non-Development environment.
+// =====================================================================
+
 using MultiTenantAuthExample.Services;
 using Scalar.AspNetCore;
 #if NET9_0_OR_GREATER
@@ -32,16 +40,19 @@ var app = builder.Build();
 // Configure the HTTP request pipeline
 app.UseHttpsRedirection();
 
-#if NET9_0_OR_GREATER
-app.MapOpenApi();
-#endif
-app.MapScalarApiReference(options =>
+if (app.Environment.IsDevelopment())
 {
-    options
-        .WithTitle("Multi-Tenant SD-JWT API")
-        .WithTheme(ScalarTheme.Purple)
-        .WithDefaultHttpClient(ScalarTarget.CSharp, ScalarClient.HttpClient);
-});
+#if NET9_0_OR_GREATER
+    app.MapOpenApi();
+#endif
+    app.MapScalarApiReference(options =>
+    {
+        options
+            .WithTitle("Multi-Tenant SD-JWT API")
+            .WithTheme(ScalarTheme.Purple)
+            .WithDefaultHttpClient(ScalarTarget.CSharp, ScalarClient.HttpClient);
+    });
+}
 
 app.MapControllers();
 

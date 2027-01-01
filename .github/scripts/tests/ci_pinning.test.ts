@@ -19,18 +19,24 @@ const NODE_VERSION_RE = /^\s*node-version:\s*['"]?([^'"\s#]+)['"]?/;
 const TOOL_INSTALL_RE = /\bdotnet\s+tool\s+install\b(.*)/;
 const TOOL_VERSION_FLAG_RE = /--version\s+['"]?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)['"]?/;
 const IMAGE_LINE_RE = /^\s*image:\s*['"]?([^'"\s#]+)['"]?/;
+const IMAGE_DIGEST_RE = /@sha256:[0-9a-f]{64}$/;
 
 function workflowFiles(): string[] {
   return readdirSync(WORKFLOWS_DIR)
-    .filter((name) => name.endsWith(".yml"))
+    .filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"))
     .sort()
     .map((name) => path.join(WORKFLOWS_DIR, name));
 }
 
 function actionFiles(): string[] {
-  return readdirSync(ACTIONS_DIR)
-    .map((entry) => path.join(ACTIONS_DIR, entry, "action.yml"))
-    .filter((filePath) => existsSync(filePath))
+  if (!existsSync(ACTIONS_DIR)) {
+    return [];
+  }
+  return walkFiles(ACTIONS_DIR)
+    .filter((filePath) => {
+      const base = path.basename(filePath);
+      return base === "action.yml" || base === "action.yaml";
+    })
     .sort();
 }
 
@@ -122,12 +128,46 @@ test("container images in workflows are pinned", () => {
         continue;
       }
       const image = match[1];
-      if (image.includes(":latest") || (!image.includes("@") && !image.includes(":"))) {
-        violations.push(`${rel(filePath)}:${i + 1}: ${image}`);
+      if (image.includes(":latest") || !IMAGE_DIGEST_RE.test(image)) {
+        violations.push(`${rel(filePath)}:${i + 1}: ${image} (must be pinned with @sha256:<64 hex>)`);
       }
     }
   }
   assert.deepEqual(violations, [], `Unpinned container images found:\n${violations.join("\n")}`);
+});
+
+test("actions/checkout steps disable persist-credentials", () => {
+  const violations: string[] = [];
+  for (const filePath of [...workflowFiles(), ...actionFiles()]) {
+    const lines = readFileSync(filePath, "utf8").split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const usesMatch = /^(\s*)(?:-\s+)?uses:\s*actions\/checkout@/.exec(lines[i]);
+      if (!usesMatch) {
+        continue;
+      }
+      const baseIndent = usesMatch[1].length;
+      let hasPersistFalse = false;
+      for (let j = i + 1; j < lines.length; j++) {
+        const nextLine = lines[j];
+        const trimmed = nextLine.trim();
+        if (trimmed === "" || trimmed.startsWith("#")) {
+          continue;
+        }
+        const indent = nextLine.length - nextLine.trimStart().length;
+        if (trimmed.startsWith("- ") && indent <= baseIndent) {
+          break;
+        }
+        if (/^persist-credentials:\s*false\b/.test(trimmed)) {
+          hasPersistFalse = true;
+          break;
+        }
+      }
+      if (!hasPersistFalse) {
+        violations.push(`${rel(filePath)}:${i + 1}: actions/checkout missing 'persist-credentials: false'`);
+      }
+    }
+  }
+  assert.deepEqual(violations, [], `Checkout steps persisting credentials found:\n${violations.join("\n")}`);
 });
 
 test("dotnet sdks, node runtimes, and tools in workflows are pinned", () => {

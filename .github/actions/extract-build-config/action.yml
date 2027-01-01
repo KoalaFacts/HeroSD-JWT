@@ -14,22 +14,48 @@ runs:
       id: extract
       shell: bash
       run: |
+        set -euo pipefail
+
         # Extract SupportedSdkVersions from Directory.Build.props (portable approach)
         SDK_VERSIONS=$(sed -n 's/.*<SupportedSdkVersions>\([^<]*\)<\/SupportedSdkVersions>.*/\1/p' Directory.Build.props | tr ';' '\n')
-        echo "versions<<EOF" >> $GITHUB_OUTPUT
-        echo "$SDK_VERSIONS" >> $GITHUB_OUTPUT
-        echo "EOF" >> $GITHUB_OUTPUT
+        if [ -z "$SDK_VERSIONS" ]; then
+          echo "Error: SupportedSdkVersions not found in Directory.Build.props" >&2
+          exit 1
+        fi
+        while IFS= read -r sdk; do
+          sdk="$(printf '%s' "$sdk" | tr -d '[:space:]')"
+          if [[ ! "$sdk" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Error: Invalid SDK version in SupportedSdkVersions: $sdk" >&2
+            exit 1
+          fi
+        done <<< "$SDK_VERSIONS"
+
+        DELIMITER="EOF_$(openssl rand -hex 12)"
+        {
+          echo "versions<<${DELIMITER}"
+          echo "$SDK_VERSIONS"
+          echo "${DELIMITER}"
+        } >> "$GITHUB_OUTPUT"
         echo "Extracted SDK versions:"
         echo "$SDK_VERSIONS"
 
         # Extract SupportedTargetFrameworks from Directory.Build.props (portable approach)
         FRAMEWORKS=$(sed -n 's/.*<SupportedTargetFrameworks>\([^<]*\)<\/SupportedTargetFrameworks>.*/\1/p' Directory.Build.props)
-        # Convert to JSON array format: ["net8.0", "net9.0", "net10.0"]
+        if [ -z "$FRAMEWORKS" ]; then
+          echo "Error: SupportedTargetFrameworks not found in Directory.Build.props" >&2
+          exit 1
+        fi
+        # Convert to JSON array format: ["net8.0","net9.0","net10.0"]
         # Using bash to convert without jq
         FRAMEWORKS_JSON="["
         FIRST=true
         IFS=';' read -ra FMKS <<< "$FRAMEWORKS"
         for fmk in "${FMKS[@]}"; do
+          fmk="$(printf '%s' "$fmk" | tr -d '[:space:]')"
+          if [[ ! "$fmk" =~ ^net[0-9]+\.[0-9]+$ ]]; then
+            echo "Error: Invalid target framework in SupportedTargetFrameworks: $fmk" >&2
+            exit 1
+          fi
           if [ "$FIRST" = true ]; then
             FRAMEWORKS_JSON="${FRAMEWORKS_JSON}\"${fmk}\""
             FIRST=false
@@ -38,5 +64,5 @@ runs:
           fi
         done
         FRAMEWORKS_JSON="${FRAMEWORKS_JSON}]"
-        echo "frameworks=$FRAMEWORKS_JSON" >> $GITHUB_OUTPUT
+        echo "frameworks=$FRAMEWORKS_JSON" >> "$GITHUB_OUTPUT"
         echo "Extracted target frameworks: $FRAMEWORKS_JSON"

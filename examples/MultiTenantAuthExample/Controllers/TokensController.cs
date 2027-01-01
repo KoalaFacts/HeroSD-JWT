@@ -1,14 +1,16 @@
+using HeroSdJwt.Encoding;
 using HeroSdJwt.Issuance;
 using HeroSdJwt.Primitives;
 using HeroSdJwt.Verification;
 using Microsoft.AspNetCore.Mvc;
 using MultiTenantAuthExample.Models;
 using MultiTenantAuthExample.Services;
+using System.Text.Json;
 
 namespace MultiTenantAuthExample.Controllers;
 
 /// <summary>
-/// Multi-tenant SD-JWT token operations (issuance and verification).
+/// Multi-tenant SD-JWT token operations (DEMO ONLY — DO NOT USE IN PRODUCTION).
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
@@ -17,11 +19,13 @@ public class TokensController(
     ITenantService tenantService,
     ISdJwtIssuer issuer,
     ISdJwtVerifier verifier,
+    IHostEnvironment environment,
     ILogger<TokensController> logger) : ControllerBase
 {
     private readonly ITenantService _tenantService = tenantService;
     private readonly ISdJwtIssuer _issuer = issuer;
     private readonly ISdJwtVerifier _verifier = verifier;
+    private readonly IHostEnvironment _environment = environment;
     private readonly ILogger<TokensController> _logger = logger;
 
     /// <summary>
@@ -36,6 +40,11 @@ public class TokensController(
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     public IActionResult IssueToken([FromBody] TokenIssueRequest request)
     {
+        if (!_environment.IsDevelopment())
+        {
+            return Problem("Demo token issuance is disabled outside the Development environment.", statusCode: StatusCodes.Status403Forbidden);
+        }
+
         // Validate tenant
         if (!_tenantService.IsTenantValid(request.TenantId))
         {
@@ -49,6 +58,18 @@ public class TokensController(
         }
 
         var tenant = _tenantService.GetTenant(request.TenantId)!;
+        var maxLifetime = tenant.MaxTokenLifetimeSeconds ?? 3600;
+        var lifetimeSeconds = request.TokenLifetimeSeconds ?? maxLifetime;
+        if (lifetimeSeconds <= 0 || lifetimeSeconds > maxLifetime)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Invalid Token Lifetime",
+                Detail = $"TokenLifetimeSeconds must be between 1 and {maxLifetime}.",
+                Status = StatusCodes.Status400BadRequest
+            });
+        }
+
         var signingKey = _tenantService.GetCurrentSigningKey(request.TenantId);
 
         if (signingKey == null)
@@ -59,33 +80,25 @@ public class TokensController(
 
         try
         {
-            // Build claims with tenant context
-            var claims = new Dictionary<string, object>(request.Claims)
-            {
-                ["sub"] = request.Subject,
-                ["iss"] = $"https://example.com/tenants/{request.TenantId}",
-                ["tenant_id"] = request.TenantId,
-                ["iat"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-            };
+            // Start from caller-supplied claims, then enforce tenant defaults and authoritative claims
+            var claims = new Dictionary<string, object>(request.Claims);
 
-            // Add expiration
-            var lifetimeSeconds = request.TokenLifetimeSeconds
-                ?? tenant.MaxTokenLifetimeSeconds
-                ?? 3600; // Default 1 hour
-            var expiresAt = DateTimeOffset.UtcNow.AddSeconds(lifetimeSeconds).ToUnixTimeSeconds();
-            claims["exp"] = expiresAt;
-
-            // Merge tenant default claims (if any)
             if (tenant.DefaultClaims != null)
             {
                 foreach (var (key, value) in tenant.DefaultClaims)
                 {
-                    if (!claims.ContainsKey(key))
-                    {
-                        claims[key] = value;
-                    }
+                    claims[key] = value;
                 }
             }
+
+            var now = DateTimeOffset.UtcNow;
+            var expiresAt = now.AddSeconds(lifetimeSeconds).ToUnixTimeSeconds();
+            claims["sub"] = request.Subject;
+            claims["iss"] = $"https://example.com/tenants/{request.TenantId}";
+            claims["aud"] = $"https://api.example.com/tenants/{request.TenantId}";
+            claims["tenant_id"] = request.TenantId;
+            claims["iat"] = now.ToUnixTimeSeconds();
+            claims["exp"] = expiresAt;
 
             // Issue SD-JWT with tenant's current key
             var sdJwt = _issuer.CreateSdJwt(
@@ -139,46 +152,49 @@ public class TokensController(
             });
         }
 
+        if (System.Text.Encoding.UTF8.GetByteCount(request.Presentation) > Constants.MAX_JWT_SIZE_BYTES)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Presentation Too Large",
+                Detail = $"Presentation exceeds maximum allowed size of {Constants.MAX_JWT_SIZE_BYTES} bytes",
+                Status = StatusCodes.Status400BadRequest
+            });
+        }
+
         try
         {
-            // Extract tenant from JWT payload if not provided
+            // Extract tenant hint from JWT payload if not provided (strictly before verification only for key routing)
             string? tenantId = request.TenantId;
             string? keyId = null;
 
-            if (string.IsNullOrEmpty(tenantId))
+            var firstSeparator = request.Presentation.IndexOf('~');
+            var jwt = firstSeparator >= 0 ? request.Presentation[..firstSeparator] : request.Presentation;
+            var jwtParts = jwt.Split('.');
+
+            if (string.IsNullOrEmpty(tenantId) && jwtParts.Length == 3)
             {
-                // Parse JWT to extract tenant_id claim
-                var parts = request.Presentation.Split('~');
-                if (parts.Length > 0)
+                try
                 {
-                    var jwtParts = parts[0].Split('.');
-                    if (jwtParts.Length == 3)
+                    var payloadBytes = Base64UrlEncoder.DecodeBytes(jwtParts[1]);
+                    using var doc = JsonDocument.Parse(payloadBytes);
+                    if (doc.RootElement.TryGetProperty("tenant_id", out var tenantIdElement) &&
+                        tenantIdElement.ValueKind == JsonValueKind.String)
                     {
-                        try
-                        {
-                            var payloadJson = System.Text.Encoding.UTF8.GetString(
-                                Convert.FromBase64String(AddBase64Padding(jwtParts[1].Replace('-', '+').Replace('_', '/'))));
-
-                            using var doc = System.Text.Json.JsonDocument.Parse(payloadJson);
-                            if (doc.RootElement.TryGetProperty("tenant_id", out var tenantIdElement))
-                            {
-                                tenantId = tenantIdElement.GetString();
-                            }
-
-                            // Also extract kid from header if present
-                            var headerJson = System.Text.Encoding.UTF8.GetString(
-                                Convert.FromBase64String(AddBase64Padding(jwtParts[0].Replace('-', '+').Replace('_', '/'))));
-                            using var headerDoc = System.Text.Json.JsonDocument.Parse(headerJson);
-                            if (headerDoc.RootElement.TryGetProperty("kid", out var kidElement))
-                            {
-                                keyId = kidElement.GetString();
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            _logger.LogWarning(ex, "Failed to extract tenant_id from JWT payload");
-                        }
+                        tenantId = tenantIdElement.GetString();
                     }
+
+                    var headerBytes = Base64UrlEncoder.DecodeBytes(jwtParts[0]);
+                    using var headerDoc = JsonDocument.Parse(headerBytes);
+                    if (headerDoc.RootElement.TryGetProperty("kid", out var kidElement) &&
+                        kidElement.ValueKind == JsonValueKind.String)
+                    {
+                        keyId = kidElement.GetString();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to extract tenant_id from JWT payload");
                 }
             }
 
@@ -206,10 +222,12 @@ public class TokensController(
             // Create tenant-specific key resolver
             var keyResolver = _tenantService.CreateKeyResolver(tenantId);
 
-            // Verify with key rotation support (explicitly opt into HS256 symmetric policy)
+            // Verify with key rotation support (explicitly opt into HS256 symmetric policy + tenant issuer/audience)
             var tenantVerifier = ((ISdJwtVerifierFactory)_verifier).CreateVerifier(new SdJwtVerificationOptions
             {
-                ExpectedKeyType = VerificationKeyType.Symmetric
+                ExpectedKeyType = VerificationKeyType.Symmetric,
+                ExpectedIssuer = $"https://example.com/tenants/{tenantId}",
+                ExpectedAudience = $"https://api.example.com/tenants/{tenantId}"
             });
             var result = tenantVerifier.TryVerifyPresentation(
                 request.Presentation,
@@ -219,6 +237,30 @@ public class TokensController(
 
             if (result.IsValid)
             {
+                // Verify the authenticated JWT payload's tenant_id matches the resolved tenant
+                string? verifiedTenantId = null;
+                if (jwtParts.Length == 3)
+                {
+                    var verifiedPayloadBytes = Base64UrlEncoder.DecodeBytes(jwtParts[1]);
+                    using var verifiedDoc = JsonDocument.Parse(verifiedPayloadBytes);
+                    if (verifiedDoc.RootElement.TryGetProperty("tenant_id", out var verifiedTenantElement) &&
+                        verifiedTenantElement.ValueKind == JsonValueKind.String)
+                    {
+                        verifiedTenantId = verifiedTenantElement.GetString();
+                    }
+                }
+
+                if (!string.Equals(verifiedTenantId, tenantId, StringComparison.Ordinal))
+                {
+                    _logger.LogWarning("Verified token tenant_id '{VerifiedTenant}' did not match expected tenant '{ExpectedTenant}'", verifiedTenantId, tenantId);
+                    return Ok(new TokenVerifyResponse
+                    {
+                        IsValid = false,
+                        TenantId = tenantId,
+                        Errors = ["Token tenant_id claim does not match the expected tenant"]
+                    });
+                }
+
                 _logger.LogInformation(
                     "Successfully verified SD-JWT for tenant {TenantId}, key {KeyId}, {ClaimCount} claims disclosed",
                     tenantId, keyId ?? "unknown", result.DisclosedClaims.Count);
@@ -258,6 +300,11 @@ public class TokensController(
     [ProducesResponseType(typeof(IEnumerable<object>), StatusCodes.Status200OK)]
     public IActionResult GetTenants()
     {
+        if (!_environment.IsDevelopment())
+        {
+            return Problem("Demo tenant listing is disabled outside the Development environment.", statusCode: StatusCodes.Status403Forbidden);
+        }
+
         var tenants = _tenantService.GetAllTenants().Select(t => new
         {
             t.TenantId,
@@ -268,11 +315,5 @@ public class TokensController(
         });
 
         return Ok(tenants);
-    }
-
-    private static string AddBase64Padding(string base64)
-    {
-        var padding = (4 - (base64.Length % 4)) % 4;
-        return base64 + new string('=', padding);
     }
 }

@@ -6,6 +6,18 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { inflateRawSync } from "node:zlib";
 
+const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9]+)?$/;
+const MAX_INFLATED_ENTRY_BYTES = 16 * 1024 * 1024;
+
+function escapeXml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;");
+}
+
 function readZipEntries(zipPath: string): Map<string, () => Buffer> {
   const data = readFileSync(zipPath);
   const minEocdSize = 22;
@@ -39,6 +51,9 @@ function readZipEntries(zipPath: string): Map<string, () => Buffer> {
     const localHeaderOffset = data.readUInt32LE(cursor + 42);
     const name = data.subarray(cursor + 46, cursor + 46 + nameLen).toString("utf8");
     cursor += 46 + nameLen + extraLen + commentLen;
+    if (entries.has(name)) {
+      throw new Error(`Duplicate ZIP entry '${name}' in ${zipPath}`);
+    }
 
     entries.set(name, () => {
       if (data.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
@@ -49,10 +64,13 @@ function readZipEntries(zipPath: string): Map<string, () => Buffer> {
       const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
       const compressed = data.subarray(dataStart, dataStart + compressedSize);
       if (compressionMethod === 0) {
+        if (compressed.length > MAX_INFLATED_ENTRY_BYTES) {
+          throw new Error(`ZIP entry '${name}' exceeds maximum allowed size of ${MAX_INFLATED_ENTRY_BYTES} bytes`);
+        }
         return Buffer.from(compressed);
       }
       if (compressionMethod === 8) {
-        return inflateRawSync(compressed);
+        return inflateRawSync(compressed, { maxOutputLength: MAX_INFLATED_ENTRY_BYTES });
       }
       throw new Error(`Unsupported ZIP compression method ${compressionMethod} for ${name}`);
     });
@@ -101,8 +119,8 @@ function runDotnet(args: string[]): void {
 }
 
 const [version, framework] = process.argv.slice(2);
-if (!version) {
-  console.error("Provide a version");
+if (!version || !VERSION_RE.test(version)) {
+  console.error("Provide a valid semver version (X.Y.Z or X.Y.Z-prerelease)");
   process.exit(1);
 }
 if (!framework || !["net8.0", "net9.0", "net10.0", "net11.0"].includes(framework)) {
@@ -201,11 +219,25 @@ try {
   writeFileSync(
     nugetConfig,
     `<?xml version="1.0" encoding="utf-8"?>
-<configuration><packageSources><clear />
-<add key="packed-core" value="${packageDir}" />
-<add key="packed-aspnetcore" value="${aspNetCorePackageDir}" />
-<add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
-</packageSources></configuration>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="packed-core" value="${escapeXml(packageDir)}" />
+    <add key="packed-aspnetcore" value="${escapeXml(aspNetCorePackageDir)}" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="packed-core">
+      <package pattern="HeroSD-JWT" />
+    </packageSource>
+    <packageSource key="packed-aspnetcore">
+      <package pattern="HeroSD-JWT.AspNetCore" />
+    </packageSource>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+  </packageSourceMapping>
+</configuration>
 `,
     "utf8",
   );

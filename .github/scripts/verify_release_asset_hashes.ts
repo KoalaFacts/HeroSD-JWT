@@ -1,7 +1,7 @@
 // Verify exactly the core and AspNetCore packages (plus symbols) produced by the pinned Create Release run.
 // Usage: node verify_release_asset_hashes.ts VERSION PACKAGE_DIRECTORY CORE_NUPKG_SHA256 CORE_SNUPKG_SHA256 ASPNETCORE_NUPKG_SHA256 ASPNETCORE_SNUPKG_SHA256
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9]+)?$/;
@@ -41,14 +41,42 @@ const expectedAssets: ReadonlyArray<readonly [string, string]> = [
   [`HeroSD-JWT.AspNetCore.${version}.nupkg`, aspNetCoreNupkgSha256],
   [`HeroSD-JWT.AspNetCore.${version}.snupkg`, aspNetCoreSnupkgSha256],
 ];
+const expectedNames = new Set(expectedAssets.map(([filename]) => filename));
+
+let actualEntries: string[];
+try {
+  actualEntries = readdirSync(packageDir);
+} catch {
+  console.error(`Unable to read package directory: ${packageDir}`);
+  process.exit(1);
+}
+
+const unexpectedEntries = actualEntries.filter((entry) => !expectedNames.has(entry));
+if (unexpectedEntries.length > 0) {
+  console.error(`Unexpected entries in package directory: ${unexpectedEntries.sort().join(", ")}`);
+  process.exit(1);
+}
 
 for (const [filename, expectedDigest] of expectedAssets) {
   const fullPath = path.join(packageDir, filename);
+  let stat;
+  try {
+    stat = lstatSync(fullPath);
+  } catch {
+    console.error(`Missing release artifact: ${fullPath}`);
+    process.exit(1);
+  }
+
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    console.error(`Release artifact must be a regular file (not a symlink or directory): ${fullPath}`);
+    process.exit(1);
+  }
+
   let bytes: Buffer;
   try {
     bytes = readFileSync(fullPath);
   } catch {
-    console.error(`Missing release artifact: ${fullPath}`);
+    console.error(`Unable to read release artifact: ${fullPath}`);
     process.exit(1);
   }
 

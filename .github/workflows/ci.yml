@@ -18,8 +18,6 @@ concurrency:
 
 permissions:
   contents: read
-  pull-requests: write  # For dependency review PR comment
-  security-events: write  # For dependency review
 
 env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
@@ -36,6 +34,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Extract configuration
         id: config
@@ -56,6 +56,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         fetch-depth: 0  # Full history for Source Link
+        persist-credentials: false
 
     - name: Setup .NET SDKs
       uses: ./.github/actions/setup-dotnet-sdks
@@ -66,20 +67,29 @@ jobs:
       run: dotnet restore
 
     - name: Build
-      run: dotnet build --configuration Release --no-restore --framework ${{ matrix.framework }}
+      shell: bash
+      env:
+        FRAMEWORK: ${{ matrix.framework }}
+      run: dotnet build --configuration Release --no-restore --framework "$FRAMEWORK"
 
     - name: Run tests
-      run: dotnet test --configuration Release --no-build --framework ${{ matrix.framework }} --verbosity normal --logger "trx;LogFileName=test-results.trx" --collect:"XPlat Code Coverage" --results-directory ./TestResults
+      shell: bash
+      env:
+        FRAMEWORK: ${{ matrix.framework }}
+      run: dotnet test --configuration Release --no-build --framework "$FRAMEWORK" --verbosity normal --logger "trx;LogFileName=test-results.trx" --collect:"XPlat Code Coverage" --results-directory ./TestResults
 
     # Native test-result summary (no third-party action / no extra permissions).
     - name: Publish test results summary
       if: always()
       shell: bash
+      env:
+        RUNNER_OS_LABEL: ${{ matrix.os }}
+        FRAMEWORK: ${{ matrix.framework }}
       run: |
         # Portable across bash 3.2 (macOS) and 4/5: no globstar, find instead of **.
         trx_files=$(find TestResults -name '*.trx' 2>/dev/null || true)
         {
-          echo "## Test Results — ${{ matrix.os }} / ${{ matrix.framework }}"
+          echo "## Test Results — $RUNNER_OS_LABEL / $FRAMEWORK"
           if [ -z "$trx_files" ]; then
             echo "_No test result (.trx) files were produced._"
           else
@@ -138,6 +148,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         fetch-depth: 0
+        persist-credentials: false
 
     - name: Setup .NET SDKs
       uses: ./.github/actions/setup-dotnet-sdks
@@ -163,6 +174,9 @@ jobs:
   dependency-review:
     name: Dependency Review
     runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      pull-requests: write  # For dependency review PR comment
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'
 
     steps:
@@ -170,6 +184,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         fetch-depth: 0  # Need full history for comparing commits on push events
+        persist-credentials: false
 
     - name: Dependency Review
       uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
@@ -193,6 +208,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Setup .NET SDKs
         uses: ./.github/actions/setup-dotnet-sdks
         with:
@@ -206,7 +223,10 @@ jobs:
           dotnet pack src/HeroSdJwt/HeroSdJwt.csproj --configuration Release --no-restore -p:PackageVersion=3.0.0-ci -p:Version=3.0.0-ci
           dotnet pack src/HeroSdJwt.AspNetCore/HeroSdJwt.AspNetCore.csproj --configuration Release --no-restore -p:PackageVersion=3.0.0-ci -p:Version=3.0.0-ci
       - name: Install and exercise public API from packed NuGets
-        run: node .github/scripts/smoke_nuget_package.ts 3.0.0-ci ${{ matrix.framework }}
+        shell: bash
+        env:
+          FRAMEWORK: ${{ matrix.framework }}
+        run: node .github/scripts/smoke_nuget_package.ts 3.0.0-ci "$FRAMEWORK"
 
   native-aot-smoke:
     name: Native AOT consumer smoke (net11.0)
@@ -215,6 +235,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Setup .NET SDKs
         uses: ./.github/actions/setup-dotnet-sdks
         with:

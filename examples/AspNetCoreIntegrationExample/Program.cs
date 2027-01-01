@@ -1,3 +1,10 @@
+// =====================================================================
+// DEMO ONLY — DO NOT USE IN PRODUCTION
+// This sample uses a hardcoded symmetric demo key and an unauthenticated
+// demo credential check in Development only. Replace with a secure secret
+// store (e.g., Key Vault / HSM) and real identity provider before deploying.
+// =====================================================================
+
 using HeroSdJwt.Issuance;
 using HeroSdJwt.Presentation;
 using HeroSdJwt.Primitives;
@@ -23,8 +30,34 @@ builder.Services.AddSwaggerGen();
 builder.Services.AddSdJwtServices();
 
 // Configure SD-JWT authentication
-var signingKeyBase64 = builder.Configuration["SdJwt:SigningKey"]!;
+const string DemoSigningKeyBase64 = "VGhpc0lzQVNlY3JldEtleUZvclNESldURGVtb05lZWRzVG9CZTMyQnl0ZXM=";
+
+var issuerConfig = builder.Configuration["SdJwt:Issuer"];
+var audienceConfig = builder.Configuration["SdJwt:Audience"];
+if (string.IsNullOrWhiteSpace(issuerConfig))
+{
+    throw new InvalidOperationException("Configuration value 'SdJwt:Issuer' is required and cannot be blank.");
+}
+if (string.IsNullOrWhiteSpace(audienceConfig))
+{
+    throw new InvalidOperationException("Configuration value 'SdJwt:Audience' is required and cannot be blank.");
+}
+
+var signingKeyBase64 = builder.Configuration["SdJwt:SigningKey"];
+if (string.IsNullOrWhiteSpace(signingKeyBase64))
+{
+    throw new InvalidOperationException("Configuration value 'SdJwt:SigningKey' is required and cannot be blank.");
+}
+if (!builder.Environment.IsDevelopment() &&
+    string.Equals(signingKeyBase64, DemoSigningKeyBase64, StringComparison.Ordinal))
+{
+    throw new InvalidOperationException("The sample demo signing key cannot be used outside the Development environment.");
+}
 var signingKey = Convert.FromBase64String(signingKeyBase64);
+if (signingKey.Length < 32)
+{
+    throw new InvalidOperationException("Configuration value 'SdJwt:SigningKey' must decode to at least 32 bytes for HS256.");
+}
 
 builder.Services.AddAuthentication()
     .AddSdJwt(options =>
@@ -38,8 +71,8 @@ builder.Services.AddAuthentication()
             ExpectedKeyType = VerificationKeyType.Symmetric,
             ClockSkew = TimeSpan.FromMinutes(5),
             RequireKeyBinding = false,
-            ExpectedIssuer = builder.Configuration["SdJwt:Issuer"],
-            ExpectedAudience = builder.Configuration["SdJwt:Audience"]
+            ExpectedIssuer = issuerConfig,
+            ExpectedAudience = audienceConfig
         };
     });
 
@@ -86,82 +119,82 @@ app.MapGet("/", () => new
 .WithName("GetRoot");
 
 // =====================================================================
-// Token Issuance Endpoint
+// Token Issuance Endpoint (Development / Demo Only)
 // =====================================================================
 
-app.MapPost("/token", (ISdJwtIssuer issuer, ISdJwtPresenter presenter, IConfiguration config, UserCredentials credentials) =>
+if (app.Environment.IsDevelopment())
 {
-    // In a real application, you would validate credentials against a database
-    if (credentials.Username != "demo" || credentials.Password != "password")
+    app.MapPost("/token", (ISdJwtIssuer issuer, ISdJwtPresenter presenter, IConfiguration config, UserCredentials credentials) =>
     {
-        return Results.Unauthorized();
-    }
-
-    // Create claims for the user
-    var claims = new Dictionary<string, object>
-    {
-        ["sub"] = "user-12345",
-        ["name"] = "John Doe",
-        ["email"] = "john.doe@example.com",
-        ["role"] = "admin",
-        ["department"] = "Engineering",
-        ["phone"] = "+1-555-0123",
-        ["address"] = new Dictionary<string, object>
+        // In a real application, you would validate credentials against a database
+        if (credentials.Username != "demo" || credentials.Password != "password")
         {
-            ["street"] = "123 Main St",
-            ["city"] = "San Francisco",
-            ["state"] = "CA",
-            ["zip"] = "94105"
-        },
-        ["iss"] = config["SdJwt:Issuer"]!,
-        ["aud"] = config["SdJwt:Audience"]!,
-        ["iat"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-        ["exp"] = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds()
-    };
-
-    // Mark which claims should be selectively disclosable
-    var selectiveClaims = new[]
-    {
-        "email",       // User can choose whether to disclose email
-        "phone",       // User can choose whether to disclose phone
-        "department",  // User can choose whether to disclose department
-        "address"      // Entire address object can be selectively disclosed
-    };
-
-    var signingKeyBase64 = config["SdJwt:SigningKey"]!;
-    var signingKey = Convert.FromBase64String(signingKeyBase64);
-
-    // Create the SD-JWT
-    var sdJwt = issuer.CreateSdJwt(
-        claims,
-        selectiveClaims,
-        signingKey,
-        HashAlgorithm.Sha256,
-        SignatureAlgorithm.HS256,
-        holderPublicKey: null,
-        decoyDigestCount: 2  // Add 2 decoy digests for privacy
-    );
-
-    // Create a full presentation (holder can later choose to disclose only some claims)
-    var presentation = presenter.FormatPresentation(
-        presenter.CreatePresentationWithAllClaims(sdJwt));
-
-    return Results.Ok(new
-    {
-        token = presentation,
-        type = "SD-JWT",
-        expiresIn = 3600,
-        message = "Token issued successfully. Use this token in the Authorization header as 'Bearer {token}'",
-        selectiveDisclosure = new
-        {
-            enabled = true,
-            disclosableClaims = selectiveClaims,
-            note = "In a real application, the holder would create selective presentations"
+            return Results.Unauthorized();
         }
-    });
-})
-.WithName("IssueToken")
-.Accepts<UserCredentials>("application/json");
+
+        // Create claims for the user
+        var claims = new Dictionary<string, object>
+        {
+            ["sub"] = "user-12345",
+            ["name"] = "John Doe",
+            ["email"] = "john.doe@example.com",
+            ["role"] = "admin",
+            ["department"] = "Engineering",
+            ["phone"] = "+1-555-0123",
+            ["address"] = new Dictionary<string, object>
+            {
+                ["street"] = "123 Main St",
+                ["city"] = "San Francisco",
+                ["state"] = "CA",
+                ["zip"] = "94105"
+            },
+            ["iss"] = issuerConfig,
+            ["aud"] = audienceConfig,
+            ["iat"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            ["exp"] = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds()
+        };
+
+        // Mark which claims should be selectively disclosable
+        var selectiveClaims = new[]
+        {
+            "email",       // User can choose whether to disclose email
+            "phone",       // User can choose whether to disclose phone
+            "department",  // User can choose whether to disclose department
+            "address"      // Entire address object can be selectively disclosed
+        };
+
+        // Create the SD-JWT
+        var sdJwt = issuer.CreateSdJwt(
+            claims,
+            selectiveClaims,
+            signingKey,
+            HashAlgorithm.Sha256,
+            SignatureAlgorithm.HS256,
+            holderPublicKey: null,
+            decoyDigestCount: 2  // Add 2 decoy digests for privacy
+        );
+
+        // Create a full presentation (holder can later choose to disclose only some claims)
+        var presentation = presenter.FormatPresentation(
+            presenter.CreatePresentationWithAllClaims(sdJwt));
+
+        return Results.Ok(new
+        {
+            token = presentation,
+            type = "SD-JWT",
+            expiresIn = 3600,
+            message = "Token issued successfully. Use this token in the Authorization header as 'Bearer {token}'",
+            selectiveDisclosure = new
+            {
+                enabled = true,
+                disclosableClaims = selectiveClaims,
+                note = "In a real application, the holder would create selective presentations"
+            }
+        });
+    })
+    .WithName("IssueToken")
+    .Accepts<UserCredentials>("application/json");
+}
 
 // =====================================================================
 // Protected Endpoints (Authentication Required)

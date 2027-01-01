@@ -20,10 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  actions: read
   contents: read
-  security-events: write
-  id-token: write  # May be used by security tools for authentication
 
 env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
@@ -40,6 +37,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Extract configuration
         id: config
@@ -50,6 +49,8 @@ jobs:
     name: NuGet Audit (${{ matrix.framework }})
     needs: setup
     runs-on: ubuntu-26.04
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -58,6 +59,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup all .NET SDKs
         uses: ./.github/actions/setup-dotnet-sdks
@@ -65,17 +68,21 @@ jobs:
           dotnet-version: ${{ needs.setup.outputs.versions }}
 
       - name: Restore and audit dependencies
+        shell: bash
+        env:
+          FRAMEWORK: ${{ matrix.framework }}
         run: |
+          set -euo pipefail
           dotnet restore
-          if [[ "${{ matrix.framework }}" == netstandard* ]]; then
-            dotnet list src/HeroSdJwt/HeroSdJwt.csproj package --vulnerable --include-transitive --framework ${{ matrix.framework }} 2>&1 | tee audit-${{ matrix.framework }}.log
+          if [[ "$FRAMEWORK" == netstandard* ]]; then
+            dotnet list src/HeroSdJwt/HeroSdJwt.csproj package --vulnerable --include-transitive --framework "$FRAMEWORK" 2>&1 | tee "audit-$FRAMEWORK.log"
           else
-            dotnet list package --vulnerable --include-transitive --framework ${{ matrix.framework }} 2>&1 | tee audit-${{ matrix.framework }}.log
+            dotnet list package --vulnerable --include-transitive --framework "$FRAMEWORK" 2>&1 | tee "audit-$FRAMEWORK.log"
           fi
 
-          if grep -q "has the following vulnerable packages" audit-${{ matrix.framework }}.log; then
+          if grep -q "has the following vulnerable packages" "audit-$FRAMEWORK.log"; then
             echo "::error::Vulnerable packages detected!"
-            cat audit-${{ matrix.framework }}.log
+            cat "audit-$FRAMEWORK.log"
             exit 1
           else
             echo "No vulnerable packages detected."
@@ -93,6 +100,10 @@ jobs:
     name: Microsoft Security DevOps (${{ matrix.framework }})
     needs: setup
     runs-on: windows-2025
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
     strategy:
       fail-fast: false
       matrix:
@@ -103,6 +114,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0  # Full history for better analysis
+          persist-credentials: false
 
       - name: Setup all .NET SDKs (including 6.0 for Security DevOps tools)
         uses: ./.github/actions/setup-dotnet-sdks
@@ -118,9 +130,13 @@ jobs:
         run: dotnet restore
 
       - name: Build shipped packages
+        shell: bash
+        env:
+          FRAMEWORK: ${{ matrix.framework }}
         run: |
-          dotnet build src/HeroSdJwt/HeroSdJwt.csproj --configuration Release --no-restore --framework ${{ matrix.framework }}
-          dotnet build src/HeroSdJwt.AspNetCore/HeroSdJwt.AspNetCore.csproj --configuration Release --no-restore --framework ${{ matrix.framework }}
+          set -euo pipefail
+          dotnet build src/HeroSdJwt/HeroSdJwt.csproj --configuration Release --no-restore --framework "$FRAMEWORK"
+          dotnet build src/HeroSdJwt.AspNetCore/HeroSdJwt.AspNetCore.csproj --configuration Release --no-restore --framework "$FRAMEWORK"
 
       - name: Run Microsoft Security DevOps
         uses: microsoft/security-devops-action@cf28f87c67770dbaa208cce3665fafc849f77507 # v1.12.1
@@ -152,34 +168,38 @@ jobs:
 
     steps:
       - name: Create security summary
+        shell: bash
+        env:
+          NUGET_AUDIT_RESULT: ${{ needs.nuget-audit.result }}
+          MSDO_RESULT: ${{ needs.microsoft-security-devops.result }}
         run: |
-          echo "## Security Scan Summary" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Scan completed**: $(date -u '+%Y-%m-%d %H:%M:%S UTC')" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-
-          echo "### Security Scan Results" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Security Check | Status |" >> $GITHUB_STEP_SUMMARY
-          echo "|----------------|--------|" >> $GITHUB_STEP_SUMMARY
-          echo "| NuGet Vulnerability Audit | ${{ needs.nuget-audit.result }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Microsoft Security DevOps | ${{ needs.microsoft-security-devops.result }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| CodeQL Analysis | Managed by GitHub default setup |" >> $GITHUB_STEP_SUMMARY
-          echo "| Secret Scanning | Managed by GitHub default setup |" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-
-          echo "### Scan Details" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- **NuGet Audit**: Scans for vulnerable NuGet packages across .NET Standard 2.0, 2.1, and .NET 8.0–11.0" >> $GITHUB_STEP_SUMMARY
-          echo "- **Microsoft Security DevOps**: Runs BinSkim (binary analysis) and CredScan (credential scanning) on both shipped packages" >> $GITHUB_STEP_SUMMARY
-          echo "- **CodeQL**: Automated code scanning via GitHub default setup" >> $GITHUB_STEP_SUMMARY
-          echo "- **Secret Scanning**: Automated credential leak detection via GitHub" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-
-          if [ "${{ needs.nuget-audit.result }}" == "success" ] && [ "${{ needs.microsoft-security-devops.result }}" == "success" ]; then
-            echo "✅ **All security checks passed!**" >> $GITHUB_STEP_SUMMARY
-          else
-            echo "⚠️ **Some security checks failed. Please review the results above.**" >> $GITHUB_STEP_SUMMARY
-            echo "" >> $GITHUB_STEP_SUMMARY
-            echo "Check the Security tab for detailed SARIF results and uploaded artifacts for logs." >> $GITHUB_STEP_SUMMARY
-          fi
+          set -euo pipefail
+          {
+            echo "## Security Scan Summary"
+            echo ""
+            echo "**Scan completed**: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+            echo ""
+            echo "### Security Scan Results"
+            echo ""
+            echo "| Security Check | Status |"
+            echo "|----------------|--------|"
+            echo "| NuGet Vulnerability Audit | $NUGET_AUDIT_RESULT |"
+            echo "| Microsoft Security DevOps | $MSDO_RESULT |"
+            echo "| CodeQL Analysis | Managed by GitHub default setup |"
+            echo "| Secret Scanning | Managed by GitHub default setup |"
+            echo ""
+            echo "### Scan Details"
+            echo ""
+            echo "- **NuGet Audit**: Scans for vulnerable NuGet packages across .NET Standard 2.0, 2.1, and .NET 8.0–11.0"
+            echo "- **Microsoft Security DevOps**: Runs BinSkim (binary analysis) and CredScan (credential scanning) on both shipped packages"
+            echo "- **CodeQL**: Automated code scanning via GitHub default setup"
+            echo "- **Secret Scanning**: Automated credential leak detection via GitHub"
+            echo ""
+            if [[ "$NUGET_AUDIT_RESULT" == "success" && "$MSDO_RESULT" == "success" ]]; then
+              echo "✅ **All security checks passed!**"
+            else
+              echo "⚠️ **Some security checks failed. Please review the results above.**"
+              echo ""
+              echo "Check the Security tab for detailed SARIF results and uploaded artifacts for logs."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

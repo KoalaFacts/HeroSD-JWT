@@ -28,6 +28,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Extract configuration
         id: extract
@@ -49,6 +51,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         fetch-depth: 0
+        persist-credentials: false
 
     - name: Setup all .NET SDKs
       uses: ./.github/actions/setup-dotnet-sdks
@@ -59,10 +62,16 @@ jobs:
       run: dotnet restore
 
     - name: Build
-      run: dotnet build --configuration Release --no-restore --framework ${{ matrix.framework }}
+      shell: bash
+      env:
+        FRAMEWORK: ${{ matrix.framework }}
+      run: dotnet build --configuration Release --no-restore --framework "$FRAMEWORK"
 
     - name: Run All Tests (with coverage)
-      run: dotnet test --configuration Release --no-build --framework ${{ matrix.framework }} --verbosity normal --logger "trx;LogFileName=test-results.trx" --collect:"XPlat Code Coverage" --results-directory ./TestResults
+      shell: bash
+      env:
+        FRAMEWORK: ${{ matrix.framework }}
+      run: dotnet test --configuration Release --no-build --framework "$FRAMEWORK" --verbosity normal --logger "trx;LogFileName=test-results.trx" --collect:"XPlat Code Coverage" --results-directory ./TestResults
 
     - name: Upload test results
       if: always()

@@ -5,13 +5,24 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9]+)?$/;
+
+function escapeXml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;");
+}
+
 function runDotnet(args: string[]): void {
   execFileSync("dotnet", args, { stdio: "inherit" });
 }
 
 const [version] = process.argv.slice(2);
-if (!version) {
-  console.error("Provide a version");
+if (!version || !VERSION_RE.test(version)) {
+  console.error("Provide a valid semver version (X.Y.Z or X.Y.Z-prerelease)");
   process.exit(1);
 }
 
@@ -38,11 +49,25 @@ try {
   writeFileSync(
     nugetConfig,
     `<?xml version="1.0" encoding="utf-8"?>
-<configuration><packageSources><clear />
-<add key="packed-core" value="${packageDir}" />
-<add key="packed-aspnetcore" value="${aspNetCorePackageDir}" />
-<add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
-</packageSources></configuration>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="packed-core" value="${escapeXml(packageDir)}" />
+    <add key="packed-aspnetcore" value="${escapeXml(aspNetCorePackageDir)}" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="packed-core">
+      <package pattern="HeroSD-JWT" />
+    </packageSource>
+    <packageSource key="packed-aspnetcore">
+      <package pattern="HeroSD-JWT.AspNetCore" />
+    </packageSource>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+  </packageSourceMapping>
+</configuration>
 `,
     "utf8",
   );

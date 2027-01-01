@@ -22,10 +22,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-permissions:
-  contents: write  # For committing baseline
-  pull-requests: write  # For posting comments
-  deployments: write  # For GitHub Pages
+permissions: {}
 
 env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
@@ -37,6 +34,8 @@ jobs:
   setup:
     name: Extract Build Configuration
     runs-on: ubuntu-26.04
+    permissions:
+      contents: read
     outputs:
       versions: ${{ steps.config.outputs.versions }}
       frameworks: ${{ steps.config.outputs.frameworks }}
@@ -45,6 +44,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Extract configuration
         id: config
@@ -54,6 +54,9 @@ jobs:
     name: Run Performance Benchmarks
     needs: setup
     runs-on: ubuntu-26.04  # Consistent environment for comparisons
+    permissions:
+      contents: write  # Required for main gh-pages benchmark history publication
+      pull-requests: write  # Required for benchmark PR comments
     strategy:
       fail-fast: false
       # Publishing frameworks share one branch. Serialize main publishers rather
@@ -71,6 +74,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         ref: ${{ github.event.pull_request.head.sha || github.sha }}
+        persist-credentials: false
 
     - name: Setup all .NET SDKs
       uses: ./.github/actions/setup-dotnet-sdks
@@ -87,17 +91,25 @@ jobs:
       run: dotnet restore
 
     - name: Build benchmarks ${{ matrix.framework }}
+      shell: bash
+      env:
+        FRAMEWORK: ${{ matrix.framework }}
       run: |
+        set -euo pipefail
         dotnet build benchmarks/HeroSdJwt.Benchmarks/HeroSdJwt.Benchmarks.csproj \
           --configuration Release \
-          --framework ${{ matrix.framework }} \
+          --framework "$FRAMEWORK" \
           --no-restore
 
     - name: Run benchmarks ${{ matrix.framework }}
+      shell: bash
+      env:
+        FRAMEWORK: ${{ matrix.framework }}
       run: |
+        set -euo pipefail
         cd benchmarks/HeroSdJwt.Benchmarks
         dotnet run -c Release \
-          --framework ${{ matrix.framework }} \
+          --framework "$FRAMEWORK" \
           --filter "*" \
           --job short \
           --exporters json
@@ -204,12 +216,20 @@ jobs:
     - name: Publish verified benchmark commit
       id: publishbenchmark
       if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.publication.outcome == 'success'
+      shell: bash
       env:
         VERIFIED_COMMIT: ${{ steps.publication.outputs.commit }}
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
-        # Push only the immutable checked commit using checkout's existing auth.
-        # A competing forward/divergent update fails, without force/rebase/retry.
-        git push origin "$VERIFIED_COMMIT:refs/heads/gh-pages"
+        set -euo pipefail
+        # Push only the immutable checked commit using transient environment-scoped auth
+        # (never persisted in .git/config or exposed in argv). A competing forward/divergent
+        # update fails, without force/rebase/retry.
+        AUTH_B64="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+        GIT_CONFIG_COUNT=1 \
+        GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+        GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH_B64}" \
+          git push origin "$VERIFIED_COMMIT:refs/heads/gh-pages"
 
     - name: Upload benchmark artifacts ${{ matrix.framework }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -64,6 +64,38 @@ test("release artifact integrity accepts valid 4-asset set and rejects modified/
     // Malformed digest fails.
     const badDigestArgs = [version, tmp, coreNupkgSha, coreSnupkgSha, `${aspNupkgSha.slice(0, -1)}x`, aspSnupkgSha];
     assert.notEqual(runVerify(badDigestArgs).status, 0, "Malformed hash must be rejected");
+
+    // Unexpected extra file fails.
+    const extraFile = path.join(tmp, "unexpected.nupkg");
+    writeFileSync(extraFile, "extra");
+    assert.notEqual(runVerify(validArgs).status, 0, "Unexpected extra file must be rejected");
+    unlinkSync(extraFile);
+
+    // Symlink in place of an expected artifact fails.
+    const externalTarget = path.join(tmpdir(), `herosdjwt-symlink-target-${process.pid}.nupkg`);
+    writeFileSync(externalTarget, "packed-core");
+    try {
+      unlinkSync(coreNupkg);
+      let symlinkCreated = false;
+      try {
+        symlinkSync(externalTarget, coreNupkg);
+        symlinkCreated = true;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (process.platform === "win32" && (code === "EPERM" || code === "EACCES")) {
+          writeFileSync(coreNupkg, "packed-core");
+        } else {
+          throw error;
+        }
+      }
+      if (symlinkCreated) {
+        assert.notEqual(runVerify(validArgs).status, 0, "Symlink artifact must be rejected");
+        unlinkSync(coreNupkg);
+        writeFileSync(coreNupkg, "packed-core");
+      }
+    } finally {
+      rmSync(externalTarget, { force: true });
+    }
 
     // Missing artifact fails.
     unlinkSync(aspSnupkg);
