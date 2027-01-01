@@ -93,7 +93,7 @@ Task<VerificationResult> asTask = verifier.TryVerifyPresentationAsync(presentati
 
 ## New v3.0.0 APIs (Recommended)
 
-- **Reusable zero-alloc key handles** (powered by `HeroCrypt 1.5.1`):
+- **Reusable zero-alloc key handles** (powered by `HeroCrypt 1.6.0`):
   - `SdJwtSigningKey` (`FromHmac`, `FromRsa`, `FromEcdsa`, `FromEd25519`, `FromMlDsa` on `.NET 10+`)
   - `SdJwtVerificationKey` (`FromHmac`, `FromRsa`, `FromEcdsa`, `FromEd25519`, `FromMlDsa` on `.NET 10+`)
   - Wired into `JwtSigner`, `KeyBindingGenerator`, `SdJwtIssuerBuilder.SignWith(handle)`, `SignatureValidator`, `KeyBindingValidator`, and `SdJwtVerifier`.

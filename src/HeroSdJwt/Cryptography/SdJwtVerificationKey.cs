@@ -8,7 +8,7 @@ namespace HeroSdJwt.Cryptography;
 /// <summary>
 /// Reusable, validated cryptographic verification key handle that amortizes key parsing
 /// and OS key import across repeated JWT and key-binding verifications.
-/// Powered by <c>HeroCrypt 1.5.1</c> handles for zero-allocation RSA/HMAC/Ed25519/ML-DSA
+/// Powered by <c>HeroCrypt 1.6.0</c> handles for zero-allocation RSA/HMAC/Ed25519/ML-DSA
 /// verification and near-zero-allocation ECDSA verification.
 /// </summary>
 public sealed class SdJwtVerificationKey : IDisposable

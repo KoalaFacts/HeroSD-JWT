@@ -20,7 +20,7 @@
       "HeroSD-JWT": {
         "type": "Project",
         "dependencies": {
-          "HeroCrypt": "[1.5.1, )"
+          "HeroCrypt": "[1.6.0, )"
         }
       },
       "HeroSD-JWT.AspNetCore": {
@@ -31,9 +31,9 @@
       },
       "HeroCrypt": {
         "type": "CentralTransitive",
-        "requested": "[1.5.1, )",
-        "resolved": "1.5.1",
-        "contentHash": "9CV82C/XJN/3HoRu05Hp/856droqW8+G9J4e4K/mUVOuvNpOFrl1bdblsPdJI54UV3px7RJz9dvYvsHowYLJVw=="
+        "requested": "[1.6.0, )",
+        "resolved": "1.6.0",
+        "contentHash": "jualDwOmyIcvwtLUI8YM1KxMBCzmtfsxNq9TgkDmmbhzcWHXEa8JVO0Qc+RiNovlCQE5p+makh79PPF6QUnVVA=="
       },
       "Microsoft.OpenApi": {
         "type": "CentralTransitive",
@@ -66,7 +66,7 @@
       "HeroSD-JWT": {
         "type": "Project",
         "dependencies": {
-          "HeroCrypt": "[1.5.1, )"
+          "HeroCrypt": "[1.6.0, )"
         }
       },
       "HeroSD-JWT.AspNetCore": {
@@ -77,9 +77,9 @@
       },
       "HeroCrypt": {
         "type": "CentralTransitive",
-        "requested": "[1.5.1, )",
-        "resolved": "1.5.1",
-        "contentHash": "9CV82C/XJN/3HoRu05Hp/856droqW8+G9J4e4K/mUVOuvNpOFrl1bdblsPdJI54UV3px7RJz9dvYvsHowYLJVw=="
+        "requested": "[1.6.0, )",
+        "resolved": "1.6.0",
+        "contentHash": "jualDwOmyIcvwtLUI8YM1KxMBCzmtfsxNq9TgkDmmbhzcWHXEa8JVO0Qc+RiNovlCQE5p+makh79PPF6QUnVVA=="
       }
     },
     "net8.0": {
@@ -130,7 +130,7 @@
       "HeroSD-JWT": {
         "type": "Project",
         "dependencies": {
-          "HeroCrypt": "[1.5.1, )",
+          "HeroCrypt": "[1.6.0, )",
           "Microsoft.Bcl.Memory": "[10.0.16, )"
         }
       },
@@ -142,9 +142,9 @@
       },
       "HeroCrypt": {
         "type": "CentralTransitive",
-        "requested": "[1.5.1, )",
-        "resolved": "1.5.1",
-        "contentHash": "9CV82C/XJN/3HoRu05Hp/856droqW8+G9J4e4K/mUVOuvNpOFrl1bdblsPdJI54UV3px7RJz9dvYvsHowYLJVw=="
+        "requested": "[1.6.0, )",
+        "resolved": "1.6.0",
+        "contentHash": "jualDwOmyIcvwtLUI8YM1KxMBCzmtfsxNq9TgkDmmbhzcWHXEa8JVO0Qc+RiNovlCQE5p+makh79PPF6QUnVVA=="
       },
       "Microsoft.Bcl.Memory": {
         "type": "CentralTransitive",
@@ -183,7 +183,7 @@
       "HeroSD-JWT": {
         "type": "Project",
         "dependencies": {
-          "HeroCrypt": "[1.5.1, )"
+          "HeroCrypt": "[1.6.0, )"
         }
       },
       "HeroSD-JWT.AspNetCore": {
@@ -194,9 +194,9 @@
       },
       "HeroCrypt": {
         "type": "CentralTransitive",
-        "requested": "[1.5.1, )",
-        "resolved": "1.5.1",
-        "contentHash": "9CV82C/XJN/3HoRu05Hp/856droqW8+G9J4e4K/mUVOuvNpOFrl1bdblsPdJI54UV3px7RJz9dvYvsHowYLJVw=="
+        "requested": "[1.6.0, )",
+        "resolved": "1.6.0",
+        "contentHash": "jualDwOmyIcvwtLUI8YM1KxMBCzmtfsxNq9TgkDmmbhzcWHXEa8JVO0Qc+RiNovlCQE5p+makh79PPF6QUnVVA=="
       }
     }
   }
