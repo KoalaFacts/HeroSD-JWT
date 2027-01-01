@@ -2,6 +2,7 @@ using HeroSdJwt.Cryptography;
 using HeroSdJwt.Issuance;
 using HeroSdJwt.KeyBinding;
 using HeroSdJwt.Presentation;
+using HeroSdJwt.AspNetCore.Verification.Jwks;
 using HeroSdJwt.AspNetCore.Verification.ReplayProtection;
 using HeroSdJwt.AspNetCore.Verification.Revocation;
 using HeroSdJwt.Verification;
@@ -152,6 +153,51 @@ public static class SdJwtServiceCollectionExtensions
         services.TryAddScoped<IRevocationStore>(sp => new DistributedRevocationStore(
             sp.GetRequiredService<IDistributedCache>(),
             keyPrefix));
+        return services;
+    }
+
+    /// <summary>
+    /// Registers an auto-rotating RFC 7517 <see cref="IJwksKeyResolver"/> backed by a hardened
+    /// named <see cref="HttpClient"/> (redirects disabled, SSRF/DNS-rebinding blocked by default).
+    /// </summary>
+    public static IServiceCollection AddSdJwtJwksKeyResolver(
+        this IServiceCollection services,
+        Action<JwksKeyResolverOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configure);
+
+        var options = new JwksKeyResolverOptions();
+        configure(options);
+        options.Validate();
+
+        var httpBuilder = services.AddHttpClient(options.HttpClientName, client =>
+        {
+            client.Timeout = options.RequestTimeout;
+        });
+
+        httpBuilder.ConfigurePrimaryHttpMessageHandler(() =>
+        {
+            var handler = new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+            };
+
+            if (!options.AllowPrivateNetworkAddresses)
+            {
+                handler.ConnectCallback = JwksUriGuard.ConnectPublicOnlyAsync;
+            }
+
+            return handler;
+        });
+
+        services.TryAddSingleton(options);
+        services.TryAddSingleton<IJwksKeyResolver>(sp => new JwksKeyResolver(
+            sp.GetRequiredService<IHttpClientFactory>(),
+            options,
+            sp.GetService<TimeProvider>()));
+
         return services;
     }
 

@@ -103,6 +103,7 @@ try {
   writeFileSync(
     path.join(coreDir, "Program.cs"),
     `using HeroSdJwt.Cryptography;
+using HeroSdJwt.Cryptography.Jwks;
 using HeroSdJwt.Extensions;
 using HeroSdJwt.Issuance;
 using HeroSdJwt.KeyBinding;
@@ -281,6 +282,11 @@ await revStore.RevokeJtiAsync("rev-1", DateTimeOffset.UtcNow.AddMinutes(5), Canc
 if (!await revStore.IsJtiRevokedAsync("rev-1", CancellationToken.None))
     throw new InvalidOperationException("AOT InMemoryRevocationStore check failed");
 
+var edJwks = "{\\"keys\\":[{\\"kty\\":\\"OKP\\",\\"kid\\":\\"jwks-ed\\",\\"use\\":\\"sig\\",\\"alg\\":\\"EdDSA\\",\\"crv\\":\\"Ed25519\\",\\"x\\":\\"" + HeroSdJwt.Encoding.Base64UrlEncoder.Encode(edKp.PublicKey) + "\\"}]}";
+using var jwksDoc = JwksParser.Parse(edJwks);
+if (!jwksDoc.TryGetVerificationKey("jwks-ed".AsSpan(), out var jwksKey) || jwksKey is null)
+    throw new InvalidOperationException("AOT JwksParser check failed");
+
 Console.WriteLine("NATIVE AOT CORE SMOKE TEST PASSED!");
 
 internal sealed record AotProfile(string Tier, int Level);
@@ -327,6 +333,7 @@ internal sealed partial class AotJsonContext : JsonSerializerContext;
   writeFileSync(
     path.join(aspNetDir, "Program.cs"),
     `using HeroSdJwt.AspNetCore.Authentication;
+using HeroSdJwt.AspNetCore.Verification.Jwks;
 using HeroSdJwt.AspNetCore.Verification.ReplayProtection;
 using HeroSdJwt.AspNetCore.Verification.Revocation;
 using HeroSdJwt.Cryptography;
@@ -352,7 +359,12 @@ builder.Services.AddSingleton<IDistributedCache, InMemoryAtomicCache>();
 builder.Services
     .AddSdJwtServices()
     .AddSdJwtDistributedReplayProtection()
-    .AddSdJwtDistributedRevocation();
+    .AddSdJwtDistributedRevocation()
+    .AddSdJwtJwksKeyResolver(opts =>
+    {
+        opts.JwksUri = new Uri("https://issuer.aot.example/.well-known/jwks.json");
+        opts.AllowedHosts = ["issuer.aot.example"];
+    });
 
 builder.Services.AddAuthentication().AddSdJwt(options =>
 {
@@ -420,6 +432,8 @@ if (revokedResult.IsValid || !revokedResult.Errors.Contains(ErrorCode.TokenRevok
 await revocationStore.RevokeKeyAsync("kid-aot-revoked");
 if (!await revocationStore.IsKeyRevokedAsync("kid-aot-revoked"))
     throw new InvalidOperationException("ASP.NET Core AOT permanent key revocation check failed");
+
+_ = scope.ServiceProvider.GetRequiredService<IJwksKeyResolver>();
 
 Console.WriteLine("NATIVE AOT ASP.NET CORE SMOKE TEST PASSED!");
 
