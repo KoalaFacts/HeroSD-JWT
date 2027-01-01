@@ -79,7 +79,7 @@ public class NestedJsonMemberSecurityTests
     private static async Task AssertRejectedAsync(string payloadJson, params string[] disclosures)
     {
         var jwt = SignPayload(payloadJson);
-        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, _issuerKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, _issuerKey, VerificationKeyType.Symmetric));
 
         var presentation = jwt + "~";
         if (disclosures.Length > 0)

@@ -131,7 +131,7 @@ public class ResolverAlgorithmPreflightTests
             return kid == "preflight-key" ? _signingKey : null;
         }
 
-        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, Resolver, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, Resolver, null, VerificationKeyType.Symmetric));
         Assert.Equal(1, resolverCalls);
 
         var verifier = CreateVerifier();

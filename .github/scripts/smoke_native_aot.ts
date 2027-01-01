@@ -417,6 +417,10 @@ var revokedResult = await schemeVerifier.TryVerifyPresentationAsync(presRevoked,
 if (revokedResult.IsValid || !revokedResult.Errors.Contains(ErrorCode.TokenRevoked))
     throw new InvalidOperationException("ASP.NET Core AOT revocation rejection failed");
 
+await revocationStore.RevokeKeyAsync("kid-aot-revoked");
+if (!await revocationStore.IsKeyRevokedAsync("kid-aot-revoked"))
+    throw new InvalidOperationException("ASP.NET Core AOT permanent key revocation check failed");
+
 Console.WriteLine("NATIVE AOT ASP.NET CORE SMOKE TEST PASSED!");
 
 internal sealed class InMemoryAtomicCache : IAtomicDistributedCache, IAtomicRevocationCache
@@ -468,6 +472,12 @@ internal sealed class InMemoryAtomicCache : IAtomicDistributedCache, IAtomicRevo
             key,
             _ => (value, expiresAt),
             (_, existing) => existing.ExpiresAt is { } exp && exp >= expiresAt ? existing : (value, expiresAt));
+        return Task.CompletedTask;
+    }
+
+    public Task SetPermanentAsync(string key, byte[] value, CancellationToken cancellationToken = default)
+    {
+        _entries[key] = (value, null);
         return Task.CompletedTask;
     }
 }

@@ -47,7 +47,7 @@ public sealed class MalformedSignatureResolverPreflightTests
         // A direct caller should receive its existing InvalidInput domain
         // failure without the invalid signature invoking a remote resolver.
         var domainError = Assert.Throws<SdJwtException>(() =>
-            new SignatureValidator().VerifyJwtSignature(invalidJwt, Resolve, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+            new SignatureValidator().VerifyJwtSignature(invalidJwt, Resolve, null, VerificationKeyType.Symmetric));
         Assert.Equal(ErrorCode.InvalidInput, domainError.ErrorCode);
         Assert.Equal(0, resolverCalls);
 
@@ -102,7 +102,7 @@ public sealed class MalformedSignatureResolverPreflightTests
         }
 
         var standaloneError = Assert.Throws<SdJwtException>(() =>
-            new SignatureValidator().VerifyJwtSignature(invalidJwt, Resolve, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+            new SignatureValidator().VerifyJwtSignature(invalidJwt, Resolve, null, VerificationKeyType.Symmetric));
         Assert.Equal(ErrorCode.InvalidInput, standaloneError.ErrorCode);
         Assert.Equal(0, resolverCalls);
 
@@ -133,7 +133,7 @@ public sealed class MalformedSignatureResolverPreflightTests
             return keyId == "signature-preflight-key" ? _issuerKey : null;
         }
 
-        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, Resolve, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, Resolve, null, VerificationKeyType.Symmetric));
         Assert.Equal(1, resolverCalls);
 
         var verifier = SdJwtVerifierBuilder.Create()

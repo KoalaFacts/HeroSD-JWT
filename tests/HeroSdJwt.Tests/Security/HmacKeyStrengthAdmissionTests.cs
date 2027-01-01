@@ -59,7 +59,7 @@ public class HmacKeyStrengthAdmissionTests
 
         // The BCL generated the cryptographically correct MAC. Verification
         // must still enforce RFC 7518's minimum key length.
-        Assert.False(new SignatureValidator().VerifyJwtSignature(jwt, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+        Assert.False(new SignatureValidator().VerifyJwtSignature(jwt, key, VerificationKeyType.Symmetric));
 
         var verifier = TestHelpers.CreateVerifier(new SdJwtVerificationOptions
         {
@@ -104,7 +104,7 @@ public class HmacKeyStrengthAdmissionTests
             key,
             algorithm);
 
-        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, key, VerificationKeyType.Symmetric));
 
         var verifier = TestHelpers.CreateVerifier(new SdJwtVerificationOptions
         {

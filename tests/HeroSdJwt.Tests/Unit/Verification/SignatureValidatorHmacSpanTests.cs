@@ -33,17 +33,17 @@ public sealed class SignatureValidatorHmacSpanTests
             algorithm);
 
         var validator = new SignatureValidator();
-        Assert.True(validator.VerifyJwtSignature(jwt, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+        Assert.True(validator.VerifyJwtSignature(jwt, key, VerificationKeyType.Symmetric));
 
         var parts = jwt.Split('.');
         var signature = Base64UrlEncoder.DecodeBytes(parts[2]);
         signature[^1] ^= 1;
         var tamperedJwt = $"{parts[0]}.{parts[1]}.{Base64UrlEncoder.Encode(signature)}";
-        Assert.False(validator.VerifyJwtSignature(tamperedJwt, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+        Assert.False(validator.VerifyJwtSignature(tamperedJwt, key, VerificationKeyType.Symmetric));
 
         // A truncated signature is invalid independently of the key size.
         var truncatedJwt = $"{parts[0]}.{parts[1]}.{Base64UrlEncoder.Encode(signature[..^1])}";
-        Assert.False(validator.VerifyJwtSignature(truncatedJwt, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+        Assert.False(validator.VerifyJwtSignature(truncatedJwt, key, VerificationKeyType.Symmetric));
     }
 
     [Theory]
@@ -69,14 +69,14 @@ public sealed class SignatureValidatorHmacSpanTests
         Assert.Equal(expectedSignature, Base64UrlEncoder.DecodeBytes(jwt[(separator + 1)..]));
 
         var validator = new SignatureValidator();
-        Assert.True(validator.VerifyJwtSignature(jwt, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+        Assert.True(validator.VerifyJwtSignature(jwt, key, VerificationKeyType.Symmetric));
 
         // A same-length payload mutation must invalidate the original signature.
         var firstDot = jwt.IndexOf('.');
         var mutated = jwt[..(firstDot + 1)] +
             (jwt[firstDot + 1] == 'A' ? "B" : "A") +
             jwt[(firstDot + 2)..];
-        Assert.False(validator.VerifyJwtSignature(mutated, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+        Assert.False(validator.VerifyJwtSignature(mutated, key, VerificationKeyType.Symmetric));
     }
 
 }

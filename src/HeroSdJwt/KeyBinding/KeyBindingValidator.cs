@@ -5,6 +5,7 @@ using HeroSdJwt.Primitives;
 using HeroSdJwt.Verification;
 using System.Buffers;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace HeroSdJwt.KeyBinding;
@@ -18,7 +19,7 @@ namespace HeroSdJwt.KeyBinding;
 /// <param name="timeProvider">The time provider for temporal validation.</param>
 public sealed class KeyBindingValidator(TimeProvider timeProvider) : IKeyBindingValidator
 {
-    private static readonly System.Text.UTF8Encoding _strictUtf8 = new(false, true);
+    private static readonly UTF8Encoding _strictUtf8 = new(false, true);
     private readonly TimeProvider _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
 
     /// <summary>
@@ -744,7 +745,7 @@ public sealed class KeyBindingValidator(TimeProvider timeProvider) : IKeyBinding
                 ArrayPool<byte>.Shared.Return(rentedExpected);
             }
         }
-        catch (System.Text.EncoderFallbackException)
+        catch (EncoderFallbackException)
         {
             return false;
         }

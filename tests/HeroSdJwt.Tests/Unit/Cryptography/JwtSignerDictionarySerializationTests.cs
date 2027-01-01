@@ -35,7 +35,7 @@ public class JwtSignerDictionarySerializationTests
         Assert.Equal(JsonValueKind.Object, scores.ValueKind);
         Assert.Equal(99, scores.GetProperty("maths").GetInt32());
         Assert.Equal(95, scores.GetProperty("english").GetInt32());
-        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, _signingKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, _signingKey, VerificationKeyType.Symmetric));
     }
 
     [Fact]
@@ -81,7 +81,7 @@ public class JwtSignerDictionarySerializationTests
         using var document = ReadPayload(jwt);
         Assert.Equal("Māori 🌿", document.RootElement.GetProperty("name").GetString());
         Assert.Equal("München", document.RootElement.GetProperty("address").GetProperty("city").GetString());
-        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, _signingKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, _signingKey, VerificationKeyType.Symmetric));
     }
 
     private static JsonDocument ReadPayload(string jwt)

@@ -120,12 +120,12 @@ public sealed class SignatureValidator : ISignatureValidator
     }
 
     /// <summary>
-    /// Verifies a JWT signature span using a zero-allocation <see cref="Primitives.VerificationKeyResolver"/>
+    /// Verifies a JWT signature span using a zero-allocation <see cref="VerificationKeyResolver"/>
     /// that receives the <c>kid</c> header as a <see cref="ReadOnlySpan{T}"/> without allocating a string.
     /// </summary>
     public bool VerifyJwtSignature(
         ReadOnlySpan<char> jwt,
-        Primitives.VerificationKeyResolver? keyResolver,
+        VerificationKeyResolver? keyResolver,
         SdJwtVerificationKey? fallbackKey = null)
     {
         if (jwt.Length > Constants.MAX_JWT_SIZE_BYTES)
@@ -247,21 +247,21 @@ public sealed class SignatureValidator : ISignatureValidator
         return VerifyParsedJwtSignatureWithHandle(jwt, secondDot, signatureSpan, validatedAlgorithm, verificationKey);
     }
 
-    private static bool MatchesAlgorithm(string headerAlgorithm, Primitives.SignatureAlgorithm keyAlgorithm) =>
+    private static bool MatchesAlgorithm(string headerAlgorithm, SignatureAlgorithm keyAlgorithm) =>
         keyAlgorithm switch
         {
-            Primitives.SignatureAlgorithm.HS256 => headerAlgorithm == "HS256",
-            Primitives.SignatureAlgorithm.HS384 => headerAlgorithm == "HS384",
-            Primitives.SignatureAlgorithm.HS512 => headerAlgorithm == "HS512",
-            Primitives.SignatureAlgorithm.RS256 => headerAlgorithm == "RS256",
-            Primitives.SignatureAlgorithm.PS256 => headerAlgorithm == "PS256",
-            Primitives.SignatureAlgorithm.ES256 => headerAlgorithm == "ES256",
-            Primitives.SignatureAlgorithm.ES384 => headerAlgorithm == "ES384",
-            Primitives.SignatureAlgorithm.ES512 => headerAlgorithm == "ES512",
-            Primitives.SignatureAlgorithm.EdDSA => headerAlgorithm == "EdDSA",
+            SignatureAlgorithm.HS256 => headerAlgorithm == "HS256",
+            SignatureAlgorithm.HS384 => headerAlgorithm == "HS384",
+            SignatureAlgorithm.HS512 => headerAlgorithm == "HS512",
+            SignatureAlgorithm.RS256 => headerAlgorithm == "RS256",
+            SignatureAlgorithm.PS256 => headerAlgorithm == "PS256",
+            SignatureAlgorithm.ES256 => headerAlgorithm == "ES256",
+            SignatureAlgorithm.ES384 => headerAlgorithm == "ES384",
+            SignatureAlgorithm.ES512 => headerAlgorithm == "ES512",
+            SignatureAlgorithm.EdDSA => headerAlgorithm == "EdDSA",
 #if NET10_0_OR_GREATER
-            Primitives.SignatureAlgorithm.MLDSA65 => headerAlgorithm == "MLDSA65",
-            Primitives.SignatureAlgorithm.MLDSA87 => headerAlgorithm == "MLDSA87",
+            SignatureAlgorithm.MLDSA65 => headerAlgorithm == "MLDSA65",
+            SignatureAlgorithm.MLDSA87 => headerAlgorithm == "MLDSA87",
 #endif
             _ => false
         };
@@ -551,7 +551,7 @@ public sealed class SignatureValidator : ISignatureValidator
     /// <returns>True if signature is valid; otherwise, false.</returns>
     /// <exception cref="SdJwtException">Thrown when JWT contains kid but resolver returns null (KeyIdNotFound), or when kid is present but no resolver/fallback provided (KeyResolverMissing), or when resolver throws an exception other than cancellation (KeyResolverFailed).</exception>
     /// <exception cref="OperationCanceledException">Thrown when the key resolver cancels or times out.</exception>
-    public bool VerifyJwtSignature(string jwt, Primitives.KeyResolver? keyResolver, byte[]? fallbackKey = null)
+    public bool VerifyJwtSignature(string jwt, KeyResolver? keyResolver, byte[]? fallbackKey = null)
         => VerifyJwtSignature(jwt, keyResolver, fallbackKey, VerificationKeyType.Asymmetric);
 
     /// <summary>
@@ -559,7 +559,7 @@ public sealed class SignatureValidator : ISignatureValidator
     /// </summary>
     public bool VerifyJwtSignature(
         string jwt,
-        Primitives.KeyResolver? keyResolver,
+        KeyResolver? keyResolver,
         byte[]? fallbackKey,
         VerificationKeyType expectedKeyType)
     {

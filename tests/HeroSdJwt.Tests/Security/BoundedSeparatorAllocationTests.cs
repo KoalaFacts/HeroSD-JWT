@@ -33,12 +33,12 @@ public class BoundedSeparatorAllocationTests
 
         var directAllocations = MeasureAllocatedBytes(() =>
         {
-            var ex = Assert.Throws<SdJwtException>(() => validator.VerifyJwtSignature(jwt, _signingKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+            var ex = Assert.Throws<SdJwtException>(() => validator.VerifyJwtSignature(jwt, _signingKey, VerificationKeyType.Symmetric));
             Assert.Equal(ErrorCode.InvalidInput, ex.ErrorCode);
         });
         var resolvedAllocations = MeasureAllocatedBytes(() =>
         {
-            var ex = Assert.Throws<SdJwtException>(() => validator.VerifyJwtSignature(jwt, Resolve, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+            var ex = Assert.Throws<SdJwtException>(() => validator.VerifyJwtSignature(jwt, Resolve, null, VerificationKeyType.Symmetric));
             Assert.Equal(ErrorCode.InvalidInput, ex.ErrorCode);
         });
         var presentationAllocations = MeasureAllocatedBytes(() =>
@@ -109,8 +109,8 @@ public class BoundedSeparatorAllocationTests
     {
         var jwt = CreateSignedJwt();
         var validator = new SignatureValidator();
-        Assert.True(validator.VerifyJwtSignature(jwt, _signingKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
-        Assert.True(validator.VerifyJwtSignature(jwt, Resolve, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+        Assert.True(validator.VerifyJwtSignature(jwt, _signingKey, VerificationKeyType.Symmetric));
+        Assert.True(validator.VerifyJwtSignature(jwt, Resolve, null, VerificationKeyType.Symmetric));
 
         var verifier = CreateVerifier();
         var presentation = jwt + "~";

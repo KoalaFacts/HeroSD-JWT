@@ -34,7 +34,7 @@ public class SignatureValidatorKeyResolverTests
         }
 
         // Act
-        var isValid = _validator.VerifyJwtSignature(jwt, resolver, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
+        var isValid = _validator.VerifyJwtSignature(jwt, resolver, null, VerificationKeyType.Symmetric);
 
         // Assert
         Assert.True(isValid);
@@ -55,7 +55,7 @@ public class SignatureValidatorKeyResolverTests
         }
 
         // Act
-        var isValid = _validator.VerifyJwtSignature(jwt, resolver, _hmacKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
+        var isValid = _validator.VerifyJwtSignature(jwt, resolver, _hmacKey, VerificationKeyType.Symmetric);
 
         // Assert
         Assert.True(isValid);
@@ -78,7 +78,7 @@ public class SignatureValidatorKeyResolverTests
 
         // Act & Assert
         var exception = Assert.Throws<SdJwtException>(() =>
-            _validator.VerifyJwtSignature(jwt, resolver, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+            _validator.VerifyJwtSignature(jwt, resolver, null, VerificationKeyType.Symmetric));
 
         Assert.Equal(ErrorCode.KeyIdNotFound, exception.ErrorCode);
     }
@@ -95,7 +95,7 @@ public class SignatureValidatorKeyResolverTests
 
         // Act & Assert
         var exception = Assert.Throws<SdJwtException>(() =>
-            _validator.VerifyJwtSignature(jwt, keyResolver: null, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+            _validator.VerifyJwtSignature(jwt, keyResolver: null, null, VerificationKeyType.Symmetric));
 
         Assert.Equal(ErrorCode.KeyResolverMissing, exception.ErrorCode);
     }
@@ -117,7 +117,7 @@ public class SignatureValidatorKeyResolverTests
 
         // Act & Assert
         var exception = Assert.Throws<SdJwtException>(() =>
-            _validator.VerifyJwtSignature(jwt, resolver, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+            _validator.VerifyJwtSignature(jwt, resolver, null, VerificationKeyType.Symmetric));
 
         Assert.Equal(ErrorCode.KeyResolverFailed, exception.ErrorCode);
         Assert.Contains("resolver", exception.Message, StringComparison.OrdinalIgnoreCase);
@@ -152,7 +152,7 @@ public class SignatureValidatorKeyResolverTests
         }
 
         var actual = Assert.ThrowsAny<OperationCanceledException>(() =>
-            _validator.VerifyJwtSignature(jwt, resolver, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+            _validator.VerifyJwtSignature(jwt, resolver, null, VerificationKeyType.Symmetric));
 
         Assert.Same(expected, actual);
     }
@@ -174,7 +174,7 @@ public class SignatureValidatorKeyResolverTests
         }
 
         // Act
-        var isValid = _validator.VerifyJwtSignature(jwt, resolver, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
+        var isValid = _validator.VerifyJwtSignature(jwt, resolver, null, VerificationKeyType.Symmetric);
 
         // Assert
         Assert.False(isValid);
@@ -190,7 +190,7 @@ public class SignatureValidatorKeyResolverTests
         var jwt = _signer.CreateJwt(payload, _hmacKey, SignatureAlgorithm.HS256);
 
         // Act - No kid, no resolver, but fallback provided (backward compat)
-        var isValid = _validator.VerifyJwtSignature(jwt, keyResolver: null, _hmacKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
+        var isValid = _validator.VerifyJwtSignature(jwt, keyResolver: null, _hmacKey, VerificationKeyType.Symmetric);
 
         // Assert
         Assert.True(isValid);
@@ -214,7 +214,7 @@ public class SignatureValidatorKeyResolverTests
         }
 
         // Act
-        var isValid = _validator.VerifyJwtSignature(jwt, resolver, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
+        var isValid = _validator.VerifyJwtSignature(jwt, resolver, null, VerificationKeyType.Symmetric);
 
         // Assert
         Assert.True(isValid);
@@ -261,8 +261,8 @@ public class SignatureValidatorKeyResolverTests
 
         // Act
         var expectedKeyType = algorithmName.StartsWith("HS", StringComparison.Ordinal)
-            ? HeroSdJwt.Primitives.VerificationKeyType.Symmetric
-            : HeroSdJwt.Primitives.VerificationKeyType.Asymmetric;
+            ? VerificationKeyType.Symmetric
+            : VerificationKeyType.Asymmetric;
         var isValid = _validator.VerifyJwtSignature(jwt, resolver, null, expectedKeyType);
 
         // Assert
@@ -279,7 +279,7 @@ public class SignatureValidatorKeyResolverTests
         var jwt = _signer.CreateJwt(payload, _hmacKey, SignatureAlgorithm.HS256);
 
         // Act - Old method signature (should still work)
-        var isValid = _validator.VerifyJwtSignature(jwt, _hmacKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
+        var isValid = _validator.VerifyJwtSignature(jwt, _hmacKey, VerificationKeyType.Symmetric);
 
         // Assert
         Assert.True(isValid);
@@ -303,7 +303,7 @@ public class SignatureValidatorKeyResolverTests
 
         // Act & Assert
         var exception = Assert.Throws<SdJwtException>(() =>
-            _validator.VerifyJwtSignature(jwt, resolver, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+            _validator.VerifyJwtSignature(jwt, resolver, null, VerificationKeyType.Symmetric));
 
         Assert.Equal(ErrorCode.KeyIdInvalidCharacters, exception.ErrorCode);
         Assert.False(resolverCalled);
@@ -327,7 +327,7 @@ public class SignatureValidatorKeyResolverTests
 
         // Act & Assert
         var exception = Assert.Throws<SdJwtException>(() =>
-            _validator.VerifyJwtSignature(jwt, resolver, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+            _validator.VerifyJwtSignature(jwt, resolver, null, VerificationKeyType.Symmetric));
 
         Assert.Equal(ErrorCode.KeyIdTooLong, exception.ErrorCode);
         Assert.False(resolverCalled);

@@ -47,10 +47,10 @@ public class DuplicateJoseHeaderNamesTests
 
         var validator = new SignatureValidator();
         var directError = Assert.Throws<SdJwtException>(() =>
-            validator.VerifyJwtSignature(jwt, _issuerKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+            validator.VerifyJwtSignature(jwt, _issuerKey, VerificationKeyType.Symmetric));
         Assert.Equal(ErrorCode.InvalidInput, directError.ErrorCode);
         var resolverError = Assert.Throws<SdJwtException>(() =>
-            validator.VerifyJwtSignature(jwt, Resolver, null, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+            validator.VerifyJwtSignature(jwt, Resolver, null, VerificationKeyType.Symmetric));
         Assert.Equal(ErrorCode.InvalidInput, resolverError.ErrorCode);
 
         var verifier = TestHelpers.CreateVerifier(new SdJwtVerificationOptions
@@ -110,7 +110,7 @@ public class DuplicateJoseHeaderNamesTests
         var jwt = SignIssuerJwt(headerJson);
 
         var error = Assert.Throws<SdJwtException>(() =>
-            new SignatureValidator().VerifyJwtSignature(jwt, _issuerKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+            new SignatureValidator().VerifyJwtSignature(jwt, _issuerKey, VerificationKeyType.Symmetric));
         Assert.Equal(ErrorCode.InvalidInput, error.ErrorCode);
     }
 
@@ -142,7 +142,7 @@ public class DuplicateJoseHeaderNamesTests
             kid = "key-1",
             extension = "safe"
         }));
-        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, _issuerKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+        Assert.True(new SignatureValidator().VerifyJwtSignature(jwt, _issuerKey, VerificationKeyType.Symmetric));
 
         using var holder = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var proof = SignKeyBindingJwt(holder, JsonSerializer.Serialize(new

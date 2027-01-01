@@ -25,7 +25,7 @@ public class SignatureValidatorHS384Tests
         var jwt = _signer.CreateJwt(new Dictionary<string, object> { ["sub"] = "user123" }, key, SignatureAlgorithm.HS384);
 
         // Act
-        var result = _validator.VerifyJwtSignature(jwt, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
+        var result = _validator.VerifyJwtSignature(jwt, key, VerificationKeyType.Symmetric);
 
         // Assert
         Assert.True(result, "Valid HS384 signature should verify successfully");
@@ -44,7 +44,7 @@ public class SignatureValidatorHS384Tests
         var tamperedJwt = $"{parts[0]}.{tamperedPayload}.{parts[2]}";
 
         // Act
-        var result = _validator.VerifyJwtSignature(tamperedJwt, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
+        var result = _validator.VerifyJwtSignature(tamperedJwt, key, VerificationKeyType.Symmetric);
 
         // Assert
         Assert.False(result, "Tampered payload should fail signature verification");
@@ -63,7 +63,7 @@ public class SignatureValidatorHS384Tests
         var tamperedJwt = $"{tamperedHeader}.{parts[1]}.{parts[2]}";
 
         // Act
-        var result = _validator.VerifyJwtSignature(tamperedJwt, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
+        var result = _validator.VerifyJwtSignature(tamperedJwt, key, VerificationKeyType.Symmetric);
 
         // Assert
         Assert.False(result, "Tampered header should fail signature verification");
@@ -78,7 +78,7 @@ public class SignatureValidatorHS384Tests
         var jwt = _signer.CreateJwt(new Dictionary<string, object> { ["sub"] = "user123" }, key, SignatureAlgorithm.HS384);
 
         // Act
-        var result = _validator.VerifyJwtSignature(jwt, wrongKey, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
+        var result = _validator.VerifyJwtSignature(jwt, wrongKey, VerificationKeyType.Symmetric);
 
         // Assert
         Assert.False(result, "Invalid HS384 signature with wrong key should fail verification");
@@ -99,7 +99,7 @@ public class SignatureValidatorHS384Tests
         var jwt = $"{headerBase64}.{payloadBase64}.{invalidSignature}";
 
         // Act
-        var result = _validator.VerifyJwtSignature(jwt, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
+        var result = _validator.VerifyJwtSignature(jwt, key, VerificationKeyType.Symmetric);
 
         // Assert
         Assert.False(result, "Signature with incorrect length should fail verification");
@@ -113,7 +113,7 @@ public class SignatureValidatorHS384Tests
 
         // Act & Assert
         _ = Assert.Throws<ArgumentNullException>(() =>
-            _validator.VerifyJwtSignature(null!, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+            _validator.VerifyJwtSignature(null!, key, VerificationKeyType.Symmetric));
     }
 
     [Fact]
@@ -125,7 +125,7 @@ public class SignatureValidatorHS384Tests
 
         // Act & Assert
         _ = Assert.Throws<ArgumentNullException>(() =>
-            _validator.VerifyJwtSignature(jwt, null!, HeroSdJwt.Primitives.VerificationKeyType.Symmetric));
+            _validator.VerifyJwtSignature(jwt, null!, VerificationKeyType.Symmetric));
     }
 
     [Fact]
@@ -143,7 +143,7 @@ public class SignatureValidatorHS384Tests
         // Empty signature should either return false or throw exception
         try
         {
-            var result = _validator.VerifyJwtSignature(jwt, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
+            var result = _validator.VerifyJwtSignature(jwt, key, VerificationKeyType.Symmetric);
             Assert.False(result, "Empty signature should fail verification");
         }
         catch (SdJwtException)
@@ -160,9 +160,9 @@ public class SignatureValidatorHS384Tests
         var jwt = _signer.CreateJwt(new Dictionary<string, object> { ["sub"] = "user123" }, key, SignatureAlgorithm.HS384);
 
         // Act - Verify the same JWT multiple times
-        var result1 = _validator.VerifyJwtSignature(jwt, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
-        var result2 = _validator.VerifyJwtSignature(jwt, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
-        var result3 = _validator.VerifyJwtSignature(jwt, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
+        var result1 = _validator.VerifyJwtSignature(jwt, key, VerificationKeyType.Symmetric);
+        var result2 = _validator.VerifyJwtSignature(jwt, key, VerificationKeyType.Symmetric);
+        var result3 = _validator.VerifyJwtSignature(jwt, key, VerificationKeyType.Symmetric);
 
         // Assert
         Assert.True(result1);
@@ -191,9 +191,9 @@ public class SignatureValidatorHS384Tests
         var jwtLarge = _signer.CreateJwt(new Dictionary<string, object> { ["sub"] = largePayload.sub, ["iss"] = largePayload.iss, ["aud"] = largePayload.aud, ["claims"] = largePayload.claims }, key, SignatureAlgorithm.HS384);
 
         // Act
-        var resultSmall = _validator.VerifyJwtSignature(jwtSmall, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
-        var resultMedium = _validator.VerifyJwtSignature(jwtMedium, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
-        var resultLarge = _validator.VerifyJwtSignature(jwtLarge, key, HeroSdJwt.Primitives.VerificationKeyType.Symmetric);
+        var resultSmall = _validator.VerifyJwtSignature(jwtSmall, key, VerificationKeyType.Symmetric);
+        var resultMedium = _validator.VerifyJwtSignature(jwtMedium, key, VerificationKeyType.Symmetric);
+        var resultLarge = _validator.VerifyJwtSignature(jwtLarge, key, VerificationKeyType.Symmetric);
 
         // Assert
         Assert.True(resultSmall, "Small payload should verify successfully");

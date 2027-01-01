@@ -7,6 +7,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 #if NETSTANDARD2_0
+using System.Security.Cryptography;
 using System.Text;
 #endif
 
@@ -100,7 +101,7 @@ namespace System
         private static int CreateProcessSeed()
         {
             var bytes = new byte[4];
-            using var rng = System.Security.Cryptography.RandomNumberGenerator.Create();
+            using var rng = RandomNumberGenerator.Create();
             rng.GetBytes(bytes);
             return BitConverter.ToInt32(bytes, 0);
         }
