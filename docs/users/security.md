@@ -442,12 +442,14 @@ var presentation = sdJwt.ToPresentationWithKeyBinding(
 Always validate `iat` (issued at) in key binding JWTs:
 
 ```csharp
-var result = verifier.VerifyPresentation(
-    presentation,
-    issuerKey,
-    expectedAudience: "https://verifier.example.com",
-    expectedNonce: "random-nonce"
-);
+var verifier = SdJwtVerifierBuilder.Create()
+    .WithExpectedKeyType(VerificationKeyType.Symmetric)
+    .RequireKeyBinding()
+    .WithExpectedKeyBindingAudience("https://verifier.example.com")
+    .WithExpectedNonce("random-nonce")
+    .Build();
+
+var result = verifier.VerifyPresentation(presentation, issuerKey);
 
 // Library automatically validates iat (must be recent)
 ```
@@ -525,12 +527,12 @@ Use nested objects for fine-grained disclosure:
 
 ```csharp
 var sdJwt = SdJwtIssuerBuilder.Create()
-    .WithClaim("address", new
+    .WithClaim("address", new Dictionary<string, object>
     {
-        street = "123 Main St",
-        city = "Boston",
-        state = "MA",
-        zip = "02101"
+        ["street"] = "123 Main St",
+        ["city"] = "Boston",
+        ["state"] = "MA",
+        ["zip"] = "02101"
     })
     .MakeSelective(
         "address.street",  // Can disclose street separately
@@ -562,11 +564,10 @@ var key = keyGen.GenerateHmacKey();  // 256 bits
 var result = verifier.VerifyPresentation(presentation, key);
 
 // ✅ GOOD - Validate audience
-var result = verifier.VerifyPresentation(
-    presentation,
-    key,
-    expectedAudience: "https://my-service.example.com"
-);
+var verifier = SdJwtVerifierBuilder.Create()
+    .WithExpectedAudience("https://my-service.example.com")
+    .Build();
+var result = verifier.VerifyPresentation(presentation, key);
 ```
 
 ### 3. Ignoring Expiration

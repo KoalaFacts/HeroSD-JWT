@@ -88,17 +88,17 @@ Console.WriteLine($"Birthdate: {result.DisclosedClaims["birthdate"]}"); // Discl
 var sdJwt = SdJwtIssuerBuilder.Create()
     .WithClaim("sub", "user-456")
     .WithClaim("name", "Bob Johnson")
-    .WithClaim("address", new
+    .WithClaim("address", new Dictionary<string, object>
     {
-        street = "123 Main Street",
-        city = "Boston",
-        state = "MA",
-        zip = "02101",
-        country = "USA",
-        geo = new
+        ["street"] = "123 Main Street",
+        ["city"] = "Boston",
+        ["state"] = "MA",
+        ["zip"] = "02101",
+        ["country"] = "USA",
+        ["geo"] = new Dictionary<string, object>
         {
-            lat = 42.3601,
-            lon = -71.0589
+            ["lat"] = 42.3601,
+            ["lon"] = -71.0589
         }
     })
     .MakeSelective(
@@ -129,22 +129,22 @@ var address = result.GetDisclosedObject("address");
 
 ```csharp
 var sdJwt = SdJwtIssuerBuilder.Create()
-    .WithClaim("profile", new
+    .WithClaim("profile", new Dictionary<string, object>
     {
-        personal = new
+        ["personal"] = new Dictionary<string, object>
         {
-            name = "Alice",
-            age = 30,
-            contacts = new
+            ["name"] = "Alice",
+            ["age"] = 30,
+            ["contacts"] = new Dictionary<string, object>
             {
-                email = "alice@example.com",
-                phone = "+1-555-0100"
+                ["email"] = "alice@example.com",
+                ["phone"] = "+1-555-0100"
             }
         },
-        employment = new
+        ["employment"] = new Dictionary<string, object>
         {
-            company = "Acme Corp",
-            position = "Engineer"
+            ["company"] = "Acme Corp",
+            ["position"] = "Engineer"
         }
     })
     .MakeSelective(
@@ -196,9 +196,9 @@ var certs = result.GetDisclosedArray("certifications");
 var sdJwt = SdJwtIssuerBuilder.Create()
     .WithClaim("experiences", new[]
     {
-        new { company = "Acme Corp", years = 3 },
-        new { company = "TechStart", years = 2 },
-        new { company = "BigCo", years = 5 }
+        new Dictionary<string, object> { ["company"] = "Acme Corp", ["years"] = 3 },
+        new Dictionary<string, object> { ["company"] = "TechStart", ["years"] = 2 },
+        new Dictionary<string, object> { ["company"] = "BigCo", ["years"] = 5 }
     })
     .MakeSelective("experiences[0]", "experiences[1]", "experiences[2]")
     .SignWithHmac(key)
@@ -242,13 +242,15 @@ var presentation = sdJwt.ToPresentationWithKeyBinding(
     new[] { "email" }
 );
 
-// Verifier checks key binding
-var result = verifier.VerifyPresentation(
-    presentation,
-    issuerKey,
-    expectedAudience: audience,
-    expectedNonce: nonce
-);
+// Verifier checks key binding (KB-JWT audience is configured independently in v3.0)
+var kbVerifier = SdJwtVerifierBuilder.Create()
+    .WithExpectedKeyType(VerificationKeyType.Symmetric)
+    .RequireKeyBinding()
+    .WithExpectedKeyBindingAudience(audience)
+    .WithExpectedNonce(nonce)
+    .Build();
+
+var result = kbVerifier.VerifyPresentation(presentation, issuerKey);
 
 if (result.KeyBindingVerified)
 {
@@ -367,12 +369,12 @@ var sdJwt = SdJwtIssuerBuilder.Create()
     .WithClaim("sub", "license-123456")
     .WithClaim("name", "Alice Smith")
     .WithClaim("birthdate", "1990-01-01")
-    .WithClaim("address", new
+    .WithClaim("address", new Dictionary<string, object>
     {
-        street = "123 Main St",
-        city = "Boston",
-        state = "MA",
-        zip = "02101"
+        ["street"] = "123 Main St",
+        ["city"] = "Boston",
+        ["state"] = "MA",
+        ["zip"] = "02101"
     })
     .WithClaim("license_class", "D")
     .WithClaim("restrictions", new[] { "CORRECTIVE_LENSES" })
@@ -403,8 +405,8 @@ var sdJwt = SdJwtIssuerBuilder.Create()
     .WithClaim("name", "Bob Johnson")
     .WithClaim("medications", new[]
     {
-        new { name = "Medication A", dosage = "10mg" },
-        new { name = "Medication B", dosage = "20mg" }
+        new Dictionary<string, object> { ["name"] = "Medication A", ["dosage"] = "10mg" },
+        new Dictionary<string, object> { ["name"] = "Medication B", ["dosage"] = "20mg" }
     })
     .WithClaim("allergies", new[] { "penicillin", "peanuts" })
     .WithClaim("blood_type", "O+")
@@ -463,18 +465,18 @@ When working with complex presentations, use `GetReconstructibleClaims()` to dis
 
 ```csharp
 var sdJwt = SdJwtIssuerBuilder.Create()
-    .WithClaim("user", new
+    .WithClaim("user", new Dictionary<string, object>
     {
-        name = "Alice",
-        contact = new
+        ["name"] = "Alice",
+        ["contact"] = new Dictionary<string, object>
         {
-            email = "alice@example.com",
-            phone = "+1-555-0100"
+            ["email"] = "alice@example.com",
+            ["phone"] = "+1-555-0100"
         },
-        addresses = new[]
+        ["addresses"] = new[]
         {
-            new { type = "home", street = "123 Main St" },
-            new { type = "work", street = "456 Office Blvd" }
+            new Dictionary<string, object> { ["type"] = "home", ["street"] = "123 Main St" },
+            new Dictionary<string, object> { ["type"] = "work", ["street"] = "456 Office Blvd" }
         }
     })
     .MakeSelective(
@@ -516,26 +518,26 @@ Combine arrays and objects in hierarchical structures:
 var sdJwt = SdJwtIssuerBuilder.Create()
     .WithClaim("education", new[]
     {
-        new
+        new Dictionary<string, object>
         {
-            degree = "BS",
-            university = "MIT",
-            location = new { city = "Cambridge", state = "MA" },
-            year = 2015
+            ["degree"] = "BS",
+            ["university"] = "MIT",
+            ["location"] = new Dictionary<string, object> { ["city"] = "Cambridge", ["state"] = "MA" },
+            ["year"] = 2015
         },
-        new
+        new Dictionary<string, object>
         {
-            degree = "MS",
-            university = "Stanford",
-            location = new { city = "Stanford", state = "CA" },
-            year = 2017
+            ["degree"] = "MS",
+            ["university"] = "Stanford",
+            ["location"] = new Dictionary<string, object> { ["city"] = "Stanford", ["state"] = "CA" },
+            ["year"] = 2017
         },
-        new
+        new Dictionary<string, object>
         {
-            degree = "PhD",
-            university = "Berkeley",
-            location = new { city = "Berkeley", state = "CA" },
-            year = 2021
+            ["degree"] = "PhD",
+            ["university"] = "Berkeley",
+            ["location"] = new Dictionary<string, object> { ["city"] = "Berkeley", ["state"] = "CA" },
+            ["year"] = 2021
         }
     })
     .MakeSelective(

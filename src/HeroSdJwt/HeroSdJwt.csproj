@@ -26,7 +26,7 @@
     <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageIcon>icon.png</PackageIcon>
-    <Copyright>Copyright (c) 2025-2026 KoalaFacts</Copyright>
+    <Copyright>Copyright (c) 2025-2027 KoalaFacts</Copyright>
 
     <!-- Fallback release notes link for local and CI builds. -->
     <PackageReleaseNotes>See release notes: https://github.com/KoalaFacts/HeroSD-JWT/releases</PackageReleaseNotes>

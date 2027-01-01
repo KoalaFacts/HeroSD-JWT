@@ -484,18 +484,18 @@ on:
 
 jobs:
   check-docs:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4 # pin to full 40-char commit SHA
 
       - name: Check broken links
-        uses: gaurav-nelson/github-action-markdown-link-check@v1
+        uses: gaurav-nelson/github-action-markdown-link-check@v1 # pin to full 40-char commit SHA
 
       - name: Lint markdown
-        uses: avto-dev/markdown-lint@v1
+        uses: avto-dev/markdown-lint@v1 # pin to full 40-char commit SHA
 
       - name: Spell check
-        uses: streetsidesoftware/cspell-action@v2
+        uses: streetsidesoftware/cspell-action@v2 # pin to full 40-char commit SHA
 ```
 
 ### Manual Review Schedule

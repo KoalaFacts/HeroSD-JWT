@@ -141,6 +141,7 @@ var verifier = SdJwtVerifierBuilder.Create()
 
     // Security features
     .RequireKeyBinding()
+    .WithExpectedKeyBindingAudience("https://rp.example.com")
     .WithRevocation(revocationStore, RevocationFailureMode.FailClosed)
     .WithReplayProtection(jtiValidator)
 

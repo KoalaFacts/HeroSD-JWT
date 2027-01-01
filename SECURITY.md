@@ -262,7 +262,7 @@ Security-related changes are documented in [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Date       | CVE ID | Severity | Description |
 |---------|------------|--------|----------|-------------|
-| 3.0.x   | Current    | N/A    | N/A      | Security-first v3 hardening (`Either` removed, strict RFC 7800 JWK, decoupled KB-JWT `aud`, buffer zeroization) |
+| 3.0.x   | 2027-01    | N/A    | N/A      | Security-first v3 hardening (`Either` removed, strict RFC 7800 JWK, decoupled KB-JWT `aud`, buffer zeroization) |
 | 2.0.x   | 2026-10    | N/A    | N/A      | Defaulted `ExpectedKeyType` to `Asymmetric`, atomic replay/revocation contracts |
 
 ---
@@ -294,5 +294,5 @@ For security-related questions (non-vulnerabilities):
 
 ---
 
-**Last Updated:** 2026-12-30
+**Last Updated:** 2027-01-01
 **Version:** 3.0

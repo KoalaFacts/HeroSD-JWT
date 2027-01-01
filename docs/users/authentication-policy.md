@@ -19,7 +19,7 @@ builder.Services.AddAuthentication("credentials")
 
 This example uses `HeroSdJwt.Primitives`, `HeroSdJwt.Verification` and `Microsoft.AspNetCore.Authentication`. `issuerPublicKey` is the issuer's verification key. Use `KeyResolver` when resolving rotating signing keys. Set `ExpectedKeyType = VerificationKeyType.Symmetric` explicitly when accepting HMAC credentials.
 
-If holder key binding is required, also configure `RequireKeyBinding = true`, an expected audience and the expected nonce for the holder challenge. A presentation must then contain a valid holder proof matching that policy.
+If holder key binding is required, also configure `RequireKeyBinding = true`, `ExpectedKeyBindingAudience` (decoupled from issuer `ExpectedAudience` / `ExpectedAudiences` in v3.0) and the expected nonce for the holder challenge. A presentation must then contain a valid holder proof matching that policy.
 
 ## Existing `SdJwtVerifier` registrations
 
