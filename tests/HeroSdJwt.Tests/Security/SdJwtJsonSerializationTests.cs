@@ -166,7 +166,7 @@ public class SdJwtJsonSerializationTests
         Assert.False(wrongCountAttempt.IsValid);
 
         // Tampering secondary signature (index 2) fails closed
-        var tamperedSig = FlipLastChar(doc.Signatures[2].Signature);
+        var tamperedSig = FlipFirstChar(doc.Signatures[2].Signature);
         var tamperedDoc = new SdJwtJsonDocument(
             SdJwtJsonFormat.General,
             doc.Payload,
@@ -243,10 +243,10 @@ public class SdJwtJsonSerializationTests
         Assert.Throws<SdJwtException>(() => SdJwtJsonSerializer.Parse("[]"));
     }
 
-    private static string FlipLastChar(string base64Url)
+    private static string FlipFirstChar(string base64Url)
     {
-        var last = base64Url[^1];
-        var replacement = last == 'A' ? 'B' : 'A';
-        return base64Url[..^1] + replacement;
+        var first = base64Url[0];
+        var replacement = first == 'A' ? 'B' : 'A';
+        return replacement + base64Url[1..];
     }
 }

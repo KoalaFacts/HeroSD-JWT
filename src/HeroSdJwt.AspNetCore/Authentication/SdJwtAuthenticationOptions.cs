@@ -1,4 +1,6 @@
+using HeroSdJwt.Cryptography;
 using HeroSdJwt.Primitives;
+using HeroSdJwt.VerifiableCredentials;
 using HeroSdJwt.Verification;
 using Microsoft.AspNetCore.Authentication;
 
@@ -45,6 +47,29 @@ public class SdJwtAuthenticationOptions : AuthenticationSchemeOptions
     public byte[]? FallbackKey { get; set; }
 
     /// <summary>
+    /// Gets or sets an optional asynchronous key resolver returning a reusable, algorithm-pinned
+    /// <see cref="SdJwtVerificationKey"/> handle for the JWT's <c>kid</c> header without blocking.
+    /// </summary>
+    public Func<string, CancellationToken, ValueTask<SdJwtVerificationKey?>>? AsyncKeyResolver { get; set; }
+
+    /// <summary>
+    /// Gets or sets whether the authentication handler resolves keys asynchronously using the
+    /// DI-registered <c>IJwksKeyResolver</c> (configured via <c>AddSdJwtJwksKeyResolver</c>).
+    /// Defaults to <see langword="false"/>.
+    /// </summary>
+    public bool UseJwksKeyResolver { get; set; } = false;
+
+    /// <summary>
+    /// Gets or sets optional SD-JWT VC (<c>draft-ietf-oauth-sd-jwt-vc</c>) verification settings.
+    /// When configured, incoming tokens are verified via <see cref="SdJwtVcVerifier"/> using
+    /// <see cref="VerificationOptions"/> as <see cref="SdJwtVcVerificationOptions.CoreOptions"/>,
+    /// enforcing JOSE <c>typ</c>, non-selective <c>vct</c>, optional <c>vct#integrity</c>,
+    /// optional <c>x5c</c> chain validation, and optional Token Status List checks via DI-registered
+    /// <see cref="IStatusListProvider"/>.
+    /// </summary>
+    public SdJwtVcVerificationOptions? VerifiableCredential { get; set; }
+
+    /// <summary>
     /// Gets or sets the name of the authorization header scheme.
     /// Default is "Bearer".
     /// The authentication handler will look for tokens in the format: "Bearer {token}".
@@ -89,6 +114,8 @@ public class SdJwtAuthenticationOptions : AuthenticationSchemeOptions
 
         VerificationOptions.Validate();
 
+        VerifiableCredential?.Validate();
+
         // This value is both an Authorization scheme and part of a
         // WWW-Authenticate header. HTTP auth-scheme uses RFC 9110 token syntax.
         if (!IsValidHttpToken(TokenScheme))
@@ -97,7 +124,13 @@ public class SdJwtAuthenticationOptions : AuthenticationSchemeOptions
         }
 
         // Validate key configuration
-        if (KeyResolver == null && FallbackKey == null)
+        var hasKeySource =
+            KeyResolver != null ||
+            FallbackKey != null ||
+            AsyncKeyResolver != null ||
+            UseJwksKeyResolver ||
+            VerifiableCredential?.X5cValidation != null;
+        if (!hasKeySource)
         {
             throw new InvalidOperationException(
                 "Either KeyResolver or FallbackKey must be configured. " +

@@ -1,9 +1,13 @@
+using HeroSdJwt.AspNetCore.Verification.Jwks;
+using HeroSdJwt.Cryptography;
 using HeroSdJwt.Encoding;
 using HeroSdJwt.Internal;
 using HeroSdJwt.Models;
 using HeroSdJwt.Primitives;
+using HeroSdJwt.VerifiableCredentials;
 using HeroSdJwt.Verification;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using System.Globalization;
@@ -146,7 +150,49 @@ public class SdJwtAuthenticationHandler : AuthenticationHandler<SdJwtAuthenticat
             var verifier = factory.CreateVerifier(Options.VerificationOptions);
             var asyncVerifier = verifier as ISdJwtVerifierAsync;
 
-            if (Options.KeyResolver != null)
+            if (Options.VerifiableCredential is not null)
+            {
+                if (asyncVerifier is null)
+                {
+                    return AuthenticateResult.Fail(
+                        "VerifiableCredential authentication requires an ISdJwtVerifierAsync implementation.");
+                }
+
+                var vcResult = await VerifyVerifiableCredentialAsync(
+                    token,
+                    verifier,
+                    asyncVerifier,
+                    Context.RequestAborted).ConfigureAwait(false);
+                if (vcResult is null)
+                {
+                    return AuthenticateResult.Fail("SD-JWT verification failed");
+                }
+
+                if (!vcResult.IsValid)
+                {
+                    Logger.LogWarning(
+                        "SD-JWT VC verification failed. Errors: {Errors}",
+                        string.Join(", ", vcResult.Errors));
+                    return AuthenticateResult.Fail("SD-JWT verification failed");
+                }
+
+                result = vcResult.CoreResult!;
+            }
+            else if (Options.AsyncKeyResolver is not null || Options.UseJwksKeyResolver)
+            {
+                var asyncKeyResult = await VerifyWithAsyncKeyResolverAsync(
+                    token,
+                    verifier,
+                    asyncVerifier,
+                    Context.RequestAborted).ConfigureAwait(false);
+                if (asyncKeyResult is null)
+                {
+                    return AuthenticateResult.Fail("SD-JWT verification failed");
+                }
+
+                result = asyncKeyResult;
+            }
+            else if (Options.KeyResolver != null)
             {
                 result = asyncVerifier is not null
                     ? await asyncVerifier.TryVerifyPresentationAsync(
@@ -243,6 +289,251 @@ public class SdJwtAuthenticationHandler : AuthenticationHandler<SdJwtAuthenticat
                 ex.GetType().Name);
             return AuthenticateResult.Fail("SD-JWT authentication failed");
         }
+    }
+
+    private async Task<SdJwtVcVerificationResult?> VerifyVerifiableCredentialAsync(
+        string token,
+        ISdJwtVerifier verifier,
+        ISdJwtVerifierAsync asyncVerifier,
+        CancellationToken cancellationToken)
+    {
+        if (!TryReadIssuerHeader(token, out var keyId, out var hasKeyId, out var hasX5c))
+        {
+            return null;
+        }
+
+        var configuredVc = Options.VerifiableCredential!;
+        var effectiveVcOptions = new SdJwtVcVerificationOptions
+        {
+            ExpectedMediaType = configuredVc.ExpectedMediaType,
+            AllowLegacyMediaType = configuredVc.AllowLegacyMediaType,
+            ExpectedVct = configuredVc.ExpectedVct,
+            AllowedVcts = configuredVc.AllowedVcts,
+            ExpectedVctIntegrity = configuredVc.ExpectedVctIntegrity,
+            RequireStatusCheck = configuredVc.RequireStatusCheck,
+            RequireStatusListIssuerMatch = configuredVc.RequireStatusListIssuerMatch,
+            ExpectedStatusListIssuer = configuredVc.ExpectedStatusListIssuer,
+            RequireStatusListExpiration = configuredVc.RequireStatusListExpiration,
+            StatusListFailureMode = configuredVc.StatusListFailureMode,
+            MaxStatusListCompressedBytes = configuredVc.MaxStatusListCompressedBytes,
+            MaxStatusListDecompressedBytes = configuredVc.MaxStatusListDecompressedBytes,
+            StatusListReferenceTimeUtc = configuredVc.StatusListReferenceTimeUtc,
+            X5cValidation = configuredVc.X5cValidation,
+            CoreOptions = Options.VerificationOptions
+        };
+
+        var statusListProvider = Context.RequestServices?.GetService<IStatusListProvider>();
+        var vcVerifier = new SdJwtVcVerifier(effectiveVcOptions, statusListProvider, asyncVerifier);
+
+        // Prefer x5c when explicitly configured and present in the header (or when x5c is the sole key source).
+        var onlyX5cConfigured =
+            Options.KeyResolver is null &&
+            Options.FallbackKey is null &&
+            Options.AsyncKeyResolver is null &&
+            !Options.UseJwksKeyResolver;
+        if (effectiveVcOptions.X5cValidation is not null && (hasX5c || onlyX5cConfigured))
+        {
+            return await vcVerifier
+                .TryVerifyWithX5cAsync(token, statusListVerificationKey: null, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        if (Options.AsyncKeyResolver is not null || Options.UseJwksKeyResolver)
+        {
+            if (hasKeyId)
+            {
+                var resolvedKey = await ResolveAsyncVerificationKeyAsync(keyId!, cancellationToken)
+                    .ConfigureAwait(false);
+                if (resolvedKey is not null)
+                {
+                    if (verifier is not SdJwtVerifier)
+                    {
+                        return null;
+                    }
+
+                    return await vcVerifier
+                        .TryVerifyAsync(token, resolvedKey, cancellationToken: cancellationToken)
+                        .ConfigureAwait(false);
+                }
+
+                if (Options.UseJwksKeyResolver && Options.AsyncKeyResolver is null)
+                {
+                    return null;
+                }
+
+                return null;
+            }
+
+            return Options.FallbackKey is not null
+                ? await vcVerifier.TryVerifyAsync(token, Options.FallbackKey, cancellationToken: cancellationToken).ConfigureAwait(false)
+                : null;
+        }
+
+        if (Options.KeyResolver is not null)
+        {
+            var keyBytes = hasKeyId
+                ? Options.KeyResolver(keyId!)
+                : Options.FallbackKey;
+
+            return keyBytes is not null
+                ? await vcVerifier.TryVerifyAsync(token, keyBytes, cancellationToken: cancellationToken).ConfigureAwait(false)
+                : null;
+        }
+
+        return Options.FallbackKey is not null
+            ? await vcVerifier.TryVerifyAsync(token, Options.FallbackKey, cancellationToken: cancellationToken).ConfigureAwait(false)
+            : null;
+    }
+
+    private async Task<VerificationResult?> VerifyWithAsyncKeyResolverAsync(
+        string token,
+        ISdJwtVerifier verifier,
+        ISdJwtVerifierAsync? asyncVerifier,
+        CancellationToken cancellationToken)
+    {
+        if (!TryReadIssuerHeader(token, out var keyId, out var hasKeyId, out _))
+        {
+            return null;
+        }
+
+        if (!hasKeyId)
+        {
+            if (Options.FallbackKey is null)
+            {
+                return new VerificationResult(ErrorCode.KeyResolverMissing, "JWT has no 'kid' parameter and no fallback key was provided");
+            }
+
+            return asyncVerifier is not null
+                ? await asyncVerifier.TryVerifyPresentationAsync(
+                    token,
+                    Options.FallbackKey,
+                    Options.VerificationOptions.ExpectedHashAlgorithm,
+                    cancellationToken).ConfigureAwait(false)
+                : verifier.TryVerifyPresentation(
+                    token,
+                    Options.FallbackKey,
+                    Options.VerificationOptions.ExpectedHashAlgorithm);
+        }
+
+        if (verifier is SdJwtVerifier concreteVerifier)
+        {
+            var resolvedKey = await ResolveAsyncVerificationKeyAsync(keyId!, cancellationToken).ConfigureAwait(false);
+            if (resolvedKey is null)
+            {
+                return new VerificationResult(ErrorCode.KeyIdNotFound, "Key resolver could not find key for the requested kid");
+            }
+
+            return await concreteVerifier.TryVerifyPresentationAsync(
+                token,
+                resolvedKey,
+                Options.VerificationOptions.ExpectedHashAlgorithm,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        if (Options.UseJwksKeyResolver && asyncVerifier is not null)
+        {
+            var jwksResolver = Context.RequestServices?.GetService<IJwksKeyResolver>();
+            if (jwksResolver is null)
+            {
+                Logger.LogError("UseJwksKeyResolver is enabled but no IJwksKeyResolver is registered in DI");
+                return null;
+            }
+
+            var keyBytes = await jwksResolver.ResolveKeyBytesAsync(keyId!, cancellationToken).ConfigureAwait(false);
+            if (keyBytes is null)
+            {
+                return new VerificationResult(ErrorCode.KeyIdNotFound, "JWKS resolver could not find key for the requested kid");
+            }
+
+            return await asyncVerifier.TryVerifyPresentationAsync(
+                token,
+                keyBytes,
+                Options.VerificationOptions.ExpectedHashAlgorithm,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        return null;
+    }
+
+    private async ValueTask<SdJwtVerificationKey?> ResolveAsyncVerificationKeyAsync(
+        string keyId,
+        CancellationToken cancellationToken)
+    {
+        if (Options.AsyncKeyResolver is not null)
+        {
+            return await Options.AsyncKeyResolver(keyId, cancellationToken).ConfigureAwait(false);
+        }
+
+        var jwksResolver = Context.RequestServices?.GetService<IJwksKeyResolver>();
+        if (jwksResolver is null)
+        {
+            Logger.LogError("UseJwksKeyResolver is enabled but no IJwksKeyResolver is registered in DI");
+            return null;
+        }
+
+        return await jwksResolver.ResolveVerificationKeyAsync(keyId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private bool TryReadIssuerHeader(
+        string presentation,
+        out string? keyId,
+        out bool hasKeyId,
+        out bool hasX5c)
+    {
+        keyId = null;
+        hasKeyId = false;
+        hasX5c = false;
+
+        var tildeIndex = presentation.IndexOf(Constants.COMBINED_FORMAT_SEPARATOR);
+        var issuerJwt = tildeIndex < 0 ? presentation.AsSpan() : presentation.AsSpan(0, tildeIndex);
+        if (!CompactJwtSplitter.TryFindSeparators(issuerJwt, out var firstDot, out _))
+        {
+            return false;
+        }
+
+        byte[] headerBytes;
+        try
+        {
+            headerBytes = Base64UrlEncoder.DecodeBytes(issuerJwt[..firstDot]);
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException)
+        {
+            return false;
+        }
+
+        if (!JoseHeaderReader.TryParse(
+                headerBytes,
+                extractKeyId: true,
+                extractMediaType: false,
+                extractX5c: false,
+                out var header) ||
+            header.HasInvalidOrUnsupportedParameters)
+        {
+            return false;
+        }
+
+        hasKeyId = header.HasKeyId;
+        hasX5c = header.HasX509CertificateChain;
+        if (hasKeyId)
+        {
+            if (header.KeyIdTooLong || header.KeyId is null)
+            {
+                return false;
+            }
+
+            try
+            {
+                KeyIdGuard.EnsureValid(header.KeyId.AsSpan());
+            }
+            catch (Exceptions.SdJwtException)
+            {
+                return false;
+            }
+
+            keyId = header.KeyId;
+        }
+
+        return true;
     }
 
     // Check a compact JWS without splitting/allocating its segments.

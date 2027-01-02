@@ -479,6 +479,19 @@ builder.Services.AddAuthentication().AddSdJwt(options =>
         ExpectedKeyBindingAudience = "https://rp.aot.example",
         ExpectedNonce = "nonce-aspnetcore-aot"
     };
+}).AddSdJwt("SdJwtVc", options =>
+{
+    options.UseJwksKeyResolver = true;
+    options.VerifiableCredential = new SdJwtVcVerificationOptions
+    {
+        ExpectedVct = "https://credentials.aot.example/id",
+        RequireStatusCheck = true
+    };
+    options.VerificationOptions = new SdJwtVerificationOptions
+    {
+        ExpectedKeyType = VerificationKeyType.Asymmetric,
+        ExpectedIssuer = "https://issuer.aot.example"
+    };
 });
 
 await using var app = builder.Build();
