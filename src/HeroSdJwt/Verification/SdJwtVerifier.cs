@@ -1,4 +1,5 @@
 using HeroSdJwt.Cryptography;
+using HeroSdJwt.Diagnostics;
 using HeroSdJwt.Encoding;
 using HeroSdJwt.Exceptions;
 using HeroSdJwt.Internal;
@@ -219,7 +220,8 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
 
     /// <summary>
     /// Verifies an SD-JWT presentation span using a reusable, algorithm-pinned <see cref="SdJwtVerificationKey"/> handle.
-    /// Rejects oversized inputs before allocating a string.
+    /// Validates presentation framing, disclosure slots, and base64url payload syntax on the span
+    /// before allocating a string.
     /// </summary>
     public VerificationResult VerifyPresentation(
         ReadOnlySpan<char> presentation,
@@ -229,8 +231,9 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         ArgumentNullException.ThrowIfNull(verificationKey);
         verificationKey.ThrowIfDisposed();
 
-        if (presentation.Length > Constants.MAX_JWT_SIZE_BYTES)
+        if (!TryPreflightPresentationSpan(presentation, out _))
         {
+            SdJwtTelemetry.RecordVerification("sd-jwt", startTimestamp: 0, isValid: false, ErrorCode.InvalidInput);
             throw new SdJwtException("SD-JWT verification failed", ErrorCode.InvalidInput);
         }
 
@@ -239,7 +242,8 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
 
     /// <summary>
     /// Attempts to verify an SD-JWT presentation span using a reusable <see cref="SdJwtVerificationKey"/> handle.
-    /// Rejects oversized inputs before allocating a string.
+    /// Validates presentation framing, disclosure slots, and base64url payload syntax on the span
+    /// before allocating a string.
     /// </summary>
     public VerificationResult TryVerifyPresentation(
         ReadOnlySpan<char> presentation,
@@ -249,9 +253,10 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         ArgumentNullException.ThrowIfNull(verificationKey);
         verificationKey.ThrowIfDisposed();
 
-        if (presentation.Length > Constants.MAX_JWT_SIZE_BYTES)
+        if (!TryPreflightPresentationSpan(presentation, out var errorDetail))
         {
-            return new VerificationResult(ErrorCode.InvalidInput, "Presentation exceeds maximum allowed size");
+            SdJwtTelemetry.RecordVerification("sd-jwt", startTimestamp: 0, isValid: false, ErrorCode.InvalidInput);
+            return new VerificationResult(ErrorCode.InvalidInput, errorDetail);
         }
 
         return TryVerifyPresentation(presentation.ToString(), verificationKey, expectedHashAlgorithm);
@@ -259,7 +264,8 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
 
     /// <summary>
     /// Verifies an SD-JWT presentation span using raw key bytes.
-    /// Rejects oversized inputs before allocating a string.
+    /// Validates presentation framing, disclosure slots, and base64url payload syntax on the span
+    /// before allocating a string.
     /// </summary>
     public VerificationResult VerifyPresentation(
         ReadOnlySpan<char> presentation,
@@ -268,8 +274,9 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
     {
         ArgumentNullException.ThrowIfNull(publicKey);
 
-        if (presentation.Length > Constants.MAX_JWT_SIZE_BYTES)
+        if (!TryPreflightPresentationSpan(presentation, out _))
         {
+            SdJwtTelemetry.RecordVerification("sd-jwt", startTimestamp: 0, isValid: false, ErrorCode.InvalidInput);
             throw new SdJwtException("SD-JWT verification failed", ErrorCode.InvalidInput);
         }
 
@@ -278,7 +285,8 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
 
     /// <summary>
     /// Attempts to verify an SD-JWT presentation span using raw key bytes.
-    /// Rejects oversized inputs before allocating a string.
+    /// Validates presentation framing, disclosure slots, and base64url payload syntax on the span
+    /// before allocating a string.
     /// </summary>
     public VerificationResult TryVerifyPresentation(
         ReadOnlySpan<char> presentation,
@@ -287,12 +295,79 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
     {
         ArgumentNullException.ThrowIfNull(publicKey);
 
-        if (presentation.Length > Constants.MAX_JWT_SIZE_BYTES)
+        if (!TryPreflightPresentationSpan(presentation, out var errorDetail))
         {
-            return new VerificationResult(ErrorCode.InvalidInput, "Presentation exceeds maximum allowed size");
+            SdJwtTelemetry.RecordVerification("sd-jwt", startTimestamp: 0, isValid: false, ErrorCode.InvalidInput);
+            return new VerificationResult(ErrorCode.InvalidInput, errorDetail);
         }
 
         return TryVerifyPresentation(presentation.ToString(), publicKey, expectedHashAlgorithm);
+    }
+
+    private static bool TryPreflightPresentationSpan(ReadOnlySpan<char> presentation, out string errorDetail)
+    {
+        if (presentation.Length > Constants.MAX_JWT_SIZE_BYTES ||
+            (presentation.Length > Constants.MAX_JWT_SIZE_BYTES / 3 &&
+             System.Text.Encoding.UTF8.GetByteCount(presentation) > Constants.MAX_JWT_SIZE_BYTES))
+        {
+            errorDetail = "Presentation exceeds maximum allowed size";
+            return false;
+        }
+
+        var firstTilde = presentation.IndexOf(Constants.COMBINED_FORMAT_SEPARATOR);
+        if (firstTilde < 0)
+        {
+            errorDetail = "Invalid presentation format: expected at least JWT and empty slots";
+            return false;
+        }
+
+        var jwt = presentation[..firstTilde];
+        if (!CompactJwtSplitter.TryFindSeparators(jwt, out var firstDot, out var secondDot))
+        {
+            errorDetail = "Invalid JWT format";
+            return false;
+        }
+
+        if (!SignatureValidator.HasCanonicalBase64UrlEncoding(jwt.Slice(firstDot + 1, secondDot - firstDot - 1)))
+        {
+            errorDetail = "JWT payload has invalid base64url encoding";
+            return false;
+        }
+
+        var remaining = presentation[(firstTilde + 1)..];
+        var disclosureSlots = 0;
+        while (true)
+        {
+            var nextTilde = remaining.IndexOf(Constants.COMBINED_FORMAT_SEPARATOR);
+            if (nextTilde < 0)
+            {
+                break;
+            }
+
+            if (++disclosureSlots > Constants.MAX_DISCLOSURES)
+            {
+                errorDetail = $"Presentation exceeds maximum of {Constants.MAX_DISCLOSURES} disclosure slots";
+                return false;
+            }
+
+            var slot = remaining[..nextTilde];
+            if (slot.IsEmpty || slot.IsWhiteSpace())
+            {
+                errorDetail = "Invalid presentation format: empty Disclosure or whitespace-only component";
+                return false;
+            }
+
+            remaining = remaining[(nextTilde + 1)..];
+        }
+
+        if (!remaining.IsEmpty && remaining.IsWhiteSpace())
+        {
+            errorDetail = "Invalid presentation format: empty Disclosure or whitespace-only component";
+            return false;
+        }
+
+        errorDetail = string.Empty;
+        return true;
     }
 
     /// <summary>
@@ -629,6 +704,39 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         HashAlgorithm? expectedHashAlgorithm,
         CancellationToken cancellationToken)
     {
+        var startTimestamp = SdJwtTelemetry.StartTimestamp();
+#if !NETSTANDARD
+        using var activity = SdJwtTelemetry.StartActivity("herosdjwt.verify");
+#endif
+        try
+        {
+            var result = await VerifyPresentationInternalWithResolverCoreAsync(
+                presentation,
+                keyResolver,
+                fallbackKey,
+                expectedHashAlgorithm,
+                cancellationToken).ConfigureAwait(false);
+            SdJwtTelemetry.RecordVerification(
+                "sd-jwt",
+                startTimestamp,
+                result.IsValid,
+                result.Errors.Count > 0 ? result.Errors[0] : null);
+            return result;
+        }
+        catch (SdJwtException ex)
+        {
+            SdJwtTelemetry.RecordVerification("sd-jwt", startTimestamp, isValid: false, ex.ErrorCode);
+            throw;
+        }
+    }
+
+    private async ValueTask<VerificationResult> VerifyPresentationInternalWithResolverCoreAsync(
+        string presentation,
+        KeyResolver? keyResolver,
+        byte[]? fallbackKey,
+        HashAlgorithm? expectedHashAlgorithm,
+        CancellationToken cancellationToken)
+    {
         var errors = new List<ErrorCode>();
         var errorDetails = new List<string>();
 
@@ -942,6 +1050,39 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         HashAlgorithm? expectedHashAlgorithm,
         CancellationToken cancellationToken)
     {
+        var startTimestamp = SdJwtTelemetry.StartTimestamp();
+#if !NETSTANDARD
+        using var activity = SdJwtTelemetry.StartActivity("herosdjwt.verify");
+#endif
+        try
+        {
+            var result = await VerifyPresentationInternalCoreAsync(
+                presentation,
+                publicKey,
+                verificationKeyHandle,
+                expectedHashAlgorithm,
+                cancellationToken).ConfigureAwait(false);
+            SdJwtTelemetry.RecordVerification(
+                "sd-jwt",
+                startTimestamp,
+                result.IsValid,
+                result.Errors.Count > 0 ? result.Errors[0] : null);
+            return result;
+        }
+        catch (SdJwtException ex)
+        {
+            SdJwtTelemetry.RecordVerification("sd-jwt", startTimestamp, isValid: false, ex.ErrorCode);
+            throw;
+        }
+    }
+
+    private async ValueTask<VerificationResult> VerifyPresentationInternalCoreAsync(
+        string presentation,
+        byte[]? publicKey,
+        SdJwtVerificationKey? verificationKeyHandle,
+        HashAlgorithm? expectedHashAlgorithm,
+        CancellationToken cancellationToken)
+    {
         var errors = new List<ErrorCode>();
         var errorDetails = new List<string>();
         var expectedAudiences = _expectedAudiences;
@@ -991,7 +1132,7 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
 
             var jwt = parts[0];
 
-            var disclosures = new List<string>();
+            var disclosures = new List<string>(Math.Max(0, parts.Length - 2));
             HashSet<string>? seenDisclosures = null;
             var keyBindingJwt = parts.Length > 1 ? parts[^1] : null;
 

@@ -1,3 +1,4 @@
+using HeroSdJwt.Diagnostics;
 using HeroSdJwt.Exceptions;
 using HeroSdJwt.Primitives;
 using System.Security.Cryptography;
@@ -21,6 +22,25 @@ public static class X5cCertificateValidator
     /// the validated leaf public key pinned to <paramref name="joseAlgorithm"/>.
     /// </summary>
     public static X5cValidationResult ValidateChain(
+        IReadOnlyList<string> x5cBase64Chain,
+        SignatureAlgorithm joseAlgorithm,
+        string? expectedIssuer,
+        X5cValidationOptions options)
+    {
+        try
+        {
+            var result = ValidateChainCore(x5cBase64Chain, joseAlgorithm, expectedIssuer, options);
+            SdJwtTelemetry.RecordX5cValidation(isValid: true);
+            return result;
+        }
+        catch
+        {
+            SdJwtTelemetry.RecordX5cValidation(isValid: false);
+            throw;
+        }
+    }
+
+    private static X5cValidationResult ValidateChainCore(
         IReadOnlyList<string> x5cBase64Chain,
         SignatureAlgorithm joseAlgorithm,
         string? expectedIssuer,

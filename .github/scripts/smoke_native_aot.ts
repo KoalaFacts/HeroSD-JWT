@@ -104,6 +104,7 @@ try {
     path.join(coreDir, "Program.cs"),
     `using HeroSdJwt.Cryptography;
 using HeroSdJwt.Cryptography.Jwks;
+using HeroSdJwt.Diagnostics;
 using HeroSdJwt.Extensions;
 using HeroSdJwt.Issuance;
 using HeroSdJwt.KeyBinding;
@@ -114,6 +115,7 @@ using HeroSdJwt.VerifiableCredentials;
 using HeroSdJwt.Verification;
 using HeroSdJwt.Verification.ReplayProtection;
 using HeroSdJwt.Verification.Revocation;
+using System.Diagnostics.Metrics;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
@@ -377,6 +379,34 @@ var x5cRes = await x5cVerifier.VerifyWithX5cAsync(x5cPres);
 if (!x5cRes.IsValid)
     throw new InvalidOperationException("AOT x5c verification failed");
 
+// Zero-dependency BCL Meter telemetry under Native AOT.
+long aotVerificationCount = 0;
+using (var listener = new MeterListener())
+{
+    listener.InstrumentPublished = (instrument, l) =>
+    {
+        if (instrument.Meter.Name == SdJwtTelemetry.METER_NAME && instrument.Name == "herosdjwt.verification.total")
+            l.EnableMeasurementEvents(instrument);
+    };
+    listener.SetMeasurementEventCallback<long>((_, measurement, _, _) => Interlocked.Add(ref aotVerificationCount, measurement));
+    listener.Start();
+    if (!verifierAotCheck(coreVerifier: null))
+        throw new InvalidOperationException("AOT telemetry check failed");
+}
+if (aotVerificationCount < 1)
+    throw new InvalidOperationException("Expected at least one herosdjwt.verification.total measurement under Native AOT");
+
+bool verifierAotCheck(object? coreVerifier)
+{
+    _ = coreVerifier;
+    var tPres = presenter.FormatPresentation(presenter.CreatePresentation(vcSdJwt, ["given_name"]));
+    var tVerifier = SdJwtVerifierBuilder.Create()
+        .WithExpectedKeyType(VerificationKeyType.Asymmetric)
+        .WithExpectedIssuer("https://issuer.aot.example")
+        .Build();
+    return tVerifier.VerifyPresentation(tPres.AsSpan(), esVerify).IsValid;
+}
+
 Console.WriteLine("NATIVE AOT CORE SMOKE TEST PASSED!");
 
 internal sealed class StaticStatusListProvider(string token) : IStatusListProvider
@@ -446,6 +476,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Options;
 using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using System.Security.Cryptography;
 
 var keyGen = KeyGenerator.Instance;

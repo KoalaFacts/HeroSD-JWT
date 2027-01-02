@@ -1,5 +1,6 @@
 using HeroSdJwt.Cryptography;
 using HeroSdJwt.Cryptography.Jwks;
+using HeroSdJwt.Diagnostics;
 
 namespace HeroSdJwt.AspNetCore.Verification.Jwks;
 
@@ -113,6 +114,7 @@ public sealed class JwksKeyResolver : IJwksKeyResolver
         // Fast path: cached snapshot is still fresh and contains the requested key.
         if (snapshot is not null && now < _expiresAtUtc && snapshot.TryGetKey(keyId, out _))
         {
+            SdJwtTelemetry.RecordJwksCache("hit");
             return snapshot;
         }
 
@@ -121,6 +123,7 @@ public sealed class JwksKeyResolver : IJwksKeyResolver
             now < _expiresAtUtc &&
             now - _lastRefreshUtc < _options.MinRefreshInterval)
         {
+            SdJwtTelemetry.RecordJwksCache("rate_limited");
             return snapshot;
         }
 
@@ -134,6 +137,7 @@ public sealed class JwksKeyResolver : IJwksKeyResolver
             // Re-check after acquiring the single-flight lock.
             if (snapshot is not null && now < _expiresAtUtc && snapshot.TryGetKey(keyId, out _))
             {
+                SdJwtTelemetry.RecordJwksCache("hit");
                 return snapshot;
             }
 
@@ -141,6 +145,7 @@ public sealed class JwksKeyResolver : IJwksKeyResolver
                 now < _expiresAtUtc &&
                 now - _lastRefreshUtc < _options.MinRefreshInterval)
             {
+                SdJwtTelemetry.RecordJwksCache("rate_limited");
                 return snapshot;
             }
 
@@ -148,6 +153,7 @@ public sealed class JwksKeyResolver : IJwksKeyResolver
                 now >= _expiresAtUtc &&
                 now - _lastRefreshUtc < _options.MinRefreshInterval)
             {
+                SdJwtTelemetry.RecordJwksCache("rate_limited");
                 return snapshot;
             }
 
@@ -169,41 +175,65 @@ public sealed class JwksKeyResolver : IJwksKeyResolver
         timeoutCts.CancelAfter(_options.RequestTimeout);
 
         using var request = new HttpRequestMessage(HttpMethod.Get, jwksUri);
-        using var response = await client.SendAsync(
-            request,
-            HttpCompletionOption.ResponseHeadersRead,
-            timeoutCts.Token).ConfigureAwait(false);
-
-        if (!response.IsSuccessStatusCode)
+        HttpResponseMessage response;
+        try
         {
-            throw new HttpRequestException(
-                $"JWKS endpoint returned non-success status code {(int)response.StatusCode}.");
+            response = await client.SendAsync(
+                request,
+                HttpCompletionOption.ResponseHeadersRead,
+                timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch
+        {
+            SdJwtTelemetry.RecordJwksCache("error");
+            throw;
         }
 
-        if (response.Content.Headers.ContentLength is { } contentLength &&
-            contentLength > _options.MaxResponseBytes)
+        using (response)
         {
-            throw new InvalidOperationException(
-                $"JWKS response Content-Length ({contentLength}) exceeds MaxResponseBytes ({_options.MaxResponseBytes}).");
+            if (!response.IsSuccessStatusCode)
+            {
+                SdJwtTelemetry.RecordJwksCache("error");
+                throw new HttpRequestException(
+                    $"JWKS endpoint returned non-success status code {(int)response.StatusCode}.");
+            }
+
+            if (response.Content.Headers.ContentLength is { } contentLength &&
+                contentLength > _options.MaxResponseBytes)
+            {
+                SdJwtTelemetry.RecordJwksCache("error");
+                throw new InvalidOperationException(
+                    $"JWKS response Content-Length ({contentLength}) exceeds MaxResponseBytes ({_options.MaxResponseBytes}).");
+            }
+
+            JwksDocument nextDocument;
+            try
+            {
+                var bytes = await ReadBoundedAsync(response.Content, _options.MaxResponseBytes, timeoutCts.Token)
+                    .ConfigureAwait(false);
+                nextDocument = JwksParser.Parse(bytes, _options.ParserOptions);
+            }
+            catch
+            {
+                SdJwtTelemetry.RecordJwksCache("error");
+                throw;
+            }
+
+            var now = _timeProvider.GetUtcNow();
+            var cacheDuration = ComputeCacheDuration(response);
+
+            var previous = Interlocked.Exchange(ref _currentDocument, nextDocument);
+            _lastRefreshUtc = now;
+            _expiresAtUtc = now + cacheDuration;
+
+            if (previous is not null)
+            {
+                RetireAndReap(previous, now);
+            }
+
+            SdJwtTelemetry.RecordJwksCache("refresh");
+            return nextDocument;
         }
-
-        var bytes = await ReadBoundedAsync(response.Content, _options.MaxResponseBytes, timeoutCts.Token)
-            .ConfigureAwait(false);
-        var nextDocument = JwksParser.Parse(bytes, _options.ParserOptions);
-
-        var now = _timeProvider.GetUtcNow();
-        var cacheDuration = ComputeCacheDuration(response);
-
-        var previous = Interlocked.Exchange(ref _currentDocument, nextDocument);
-        _lastRefreshUtc = now;
-        _expiresAtUtc = now + cacheDuration;
-
-        if (previous is not null)
-        {
-            RetireAndReap(previous, now);
-        }
-
-        return nextDocument;
     }
 
     private TimeSpan ComputeCacheDuration(HttpResponseMessage response)

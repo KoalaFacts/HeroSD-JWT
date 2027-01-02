@@ -1,4 +1,5 @@
 using HeroSdJwt.Cryptography;
+using HeroSdJwt.Diagnostics;
 using HeroSdJwt.Encoding;
 using HeroSdJwt.Exceptions;
 using HeroSdJwt.KeyBinding;
@@ -347,6 +348,29 @@ public sealed class SdJwtVcVerifier
         Func<string, StatusListValidationOptions, StatusListToken> verifyStatusListToken,
         CancellationToken cancellationToken)
     {
+        var startTimestamp = SdJwtTelemetry.StartTimestamp();
+#if !NETSTANDARD
+        using var activity = SdJwtTelemetry.StartActivity("herosdjwt.verify_vc");
+#endif
+        var result = await VerifyCoreInnerAsync(
+            presentation,
+            runCoreVerification,
+            verifyStatusListToken,
+            cancellationToken).ConfigureAwait(false);
+        SdJwtTelemetry.RecordVerification(
+            "sd-jwt-vc",
+            startTimestamp,
+            result.IsValid,
+            result.Errors.Count > 0 ? result.Errors[0] : null);
+        return result;
+    }
+
+    private async ValueTask<SdJwtVcVerificationResult> VerifyCoreInnerAsync(
+        string presentation,
+        Func<ValueTask<VerificationResult>> runCoreVerification,
+        Func<string, StatusListValidationOptions, StatusListToken> verifyStatusListToken,
+        CancellationToken cancellationToken)
+    {
         if (presentation.Length > Constants.MAX_JWT_SIZE_BYTES)
         {
             return SdJwtVcVerificationResult.Failure(ErrorCode.InvalidInput, "Presentation exceeds the maximum allowed size.");
@@ -609,6 +633,7 @@ public sealed class SdJwtVcVerifier
             }
             catch (Exception ex)
             {
+                SdJwtTelemetry.RecordStatusListCheck("error");
                 if (_options.StatusListFailureMode == RevocationFailureMode.FailOpen)
                 {
                     return new SdJwtVcVerificationResult(
@@ -652,6 +677,7 @@ public sealed class SdJwtVcVerifier
             }
             catch (SdJwtException ex)
             {
+                SdJwtTelemetry.RecordStatusListCheck("error");
                 return SdJwtVcVerificationResult.Failure(
                     ex.ErrorCode,
                     $"Status list token verification failed: {ex.Message}",
@@ -664,6 +690,7 @@ public sealed class SdJwtVcVerifier
 
             if (!statusListToken.Bitstring.TryGetStatus(statusReference.Index, out var tokenStatus))
             {
+                SdJwtTelemetry.RecordStatusListCheck("error");
                 return SdJwtVcVerificationResult.Failure(
                     ErrorCode.InvalidInput,
                     $"Status list index {statusReference.Index} is out of bounds.",
@@ -675,6 +702,13 @@ public sealed class SdJwtVcVerifier
             }
 
             resolvedStatus = tokenStatus;
+            SdJwtTelemetry.RecordStatusListCheck(tokenStatus.Kind switch
+            {
+                TokenStatusKind.Valid => "valid",
+                TokenStatusKind.Invalid => "invalid",
+                TokenStatusKind.Suspended => "suspended",
+                _ => "application_specific"
+            });
             if (!tokenStatus.IsValid)
             {
                 return SdJwtVcVerificationResult.Failure(

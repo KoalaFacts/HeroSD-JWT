@@ -1,4 +1,5 @@
 using HeroSdJwt.AspNetCore.Verification.Jwks;
+using HeroSdJwt.Diagnostics;
 using HeroSdJwt.VerifiableCredentials;
 using System.Collections.Concurrent;
 using System.Net.Http.Headers;
@@ -55,6 +56,7 @@ public sealed class HttpStatusListProvider : IStatusListProvider, IDisposable
         var now = _timeProvider.GetUtcNow();
         if (_cache.TryGetValue(cacheKey, out var cached) && cached.ExpiresAtUtc > now)
         {
+            SdJwtTelemetry.RecordStatusListCache("hit");
             return cached.Token;
         }
 
@@ -67,19 +69,32 @@ public sealed class HttpStatusListProvider : IStatusListProvider, IDisposable
             now = _timeProvider.GetUtcNow();
             if (_cache.TryGetValue(cacheKey, out cached) && cached.ExpiresAtUtc > now)
             {
+                SdJwtTelemetry.RecordStatusListCache("hit");
                 return cached.Token;
             }
 
-            var (token, cacheDuration) = await FetchStatusListAsync(statusListUri, cancellationToken)
-                .ConfigureAwait(false);
+            string token;
+            TimeSpan cacheDuration;
+            try
+            {
+                (token, cacheDuration) = await FetchStatusListAsync(statusListUri, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch
+            {
+                SdJwtTelemetry.RecordStatusListCache("error");
+                throw;
+            }
 
             if (cacheDuration > TimeSpan.Zero)
             {
                 StoreInBoundedCache(cacheKey, new CacheEntry(token, _timeProvider.GetUtcNow() + cacheDuration));
+                SdJwtTelemetry.RecordStatusListCache("fetch");
             }
             else
             {
                 _ = _cache.TryRemove(cacheKey, out _);
+                SdJwtTelemetry.RecordStatusListCache("no_store");
             }
 
             return token;
