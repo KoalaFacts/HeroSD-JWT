@@ -56,6 +56,7 @@ public sealed class SdJwtVcVerifier
             MaxStatusListCompressedBytes = options.MaxStatusListCompressedBytes,
             MaxStatusListDecompressedBytes = options.MaxStatusListDecompressedBytes,
             StatusListReferenceTimeUtc = options.StatusListReferenceTimeUtc,
+            X5cValidation = options.X5cValidation,
             CoreOptions = options.CoreOptions
         };
 
@@ -201,6 +202,143 @@ public sealed class SdJwtVcVerifier
                 statusListKeyResolver ?? keyResolver,
                 validationOptions),
             cancellationToken);
+    }
+
+    /// <summary>
+    /// Verifies an SD-JWT VC presentation using the JOSE <c>x5c</c> certificate chain configured
+    /// in <see cref="SdJwtVcVerificationOptions.X5cValidation"/>.
+    /// Throws <see cref="SdJwtException"/> on failure.
+    /// </summary>
+    public async ValueTask<SdJwtVcVerificationResult> VerifyWithX5cAsync(
+        string presentation,
+        SdJwtVerificationKey? statusListVerificationKey = null,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await TryVerifyWithX5cAsync(presentation, statusListVerificationKey, cancellationToken)
+            .ConfigureAwait(false);
+        return ThrowIfInvalid(result);
+    }
+
+    /// <summary>
+    /// Attempts to verify an SD-JWT VC presentation using the JOSE <c>x5c</c> certificate chain
+    /// configured in <see cref="SdJwtVcVerificationOptions.X5cValidation"/> without throwing.
+    /// </summary>
+    public async ValueTask<SdJwtVcVerificationResult> TryVerifyWithX5cAsync(
+        string presentation,
+        SdJwtVerificationKey? statusListVerificationKey = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(presentation);
+        statusListVerificationKey?.ThrowIfDisposed();
+
+        if (_options.X5cValidation is null)
+        {
+            return SdJwtVcVerificationResult.Failure(
+                ErrorCode.InvalidInput,
+                "X5cValidation options must be configured on SdJwtVcVerificationOptions.");
+        }
+
+        if (presentation.Length > Constants.MAX_JWT_SIZE_BYTES)
+        {
+            return SdJwtVcVerificationResult.Failure(ErrorCode.InvalidInput, "Presentation exceeds the maximum allowed size.");
+        }
+
+        var issuerJwt = ExtractIssuerJwt(presentation);
+        if (issuerJwt is null || !CompactJwtSplitter.TryFindSeparators(issuerJwt.AsSpan(), out var firstDot, out var secondDot))
+        {
+            return SdJwtVcVerificationResult.Failure(ErrorCode.InvalidInput, "Presentation does not contain a valid compact issuer JWT.");
+        }
+
+        JoseHeaderReader.ParsedJoseHeader header;
+        try
+        {
+            var headerBytes = Base64UrlEncoder.DecodeBytes(issuerJwt[..firstDot]);
+            if (!JoseHeaderReader.TryParse(headerBytes, extractKeyId: false, extractMediaType: true, extractX5c: true, out header) ||
+                header.HasInvalidOrUnsupportedParameters)
+            {
+                return SdJwtVcVerificationResult.Failure(ErrorCode.InvalidInput, "Issuer JWT has an invalid or unsupported JOSE header.");
+            }
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException)
+        {
+            return SdJwtVcVerificationResult.Failure(ErrorCode.InvalidInput, "Issuer JWT header is not valid base64url.");
+        }
+
+        if (!header.HasX509CertificateChain || header.X509CertificateChain is not { Count: > 0 })
+        {
+            return SdJwtVcVerificationResult.Failure(ErrorCode.InvalidInput, "Issuer JWT header is missing a valid 'x5c' certificate chain.");
+        }
+
+        if (!header.HasAlgorithm || !TryParseSignatureAlgorithm(header.Algorithm, out var signatureAlgorithm))
+        {
+            return SdJwtVcVerificationResult.Failure(ErrorCode.UnsupportedAlgorithm, "Issuer JWT header specifies an unsupported 'alg' value.");
+        }
+
+        string? issuerClaim = null;
+        try
+        {
+            var payloadBytes = Base64UrlEncoder.DecodeBytes(issuerJwt[(firstDot + 1)..secondDot]);
+            using var payloadDoc = ParsePayloadSafely(payloadBytes);
+            if (payloadDoc is not null &&
+                payloadDoc.RootElement.ValueKind == JsonValueKind.Object &&
+                payloadDoc.RootElement.TryGetProperty("iss", out var issElement) &&
+                issElement.ValueKind == JsonValueKind.String)
+            {
+                issuerClaim = issElement.GetString();
+            }
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException)
+        {
+            return SdJwtVcVerificationResult.Failure(ErrorCode.InvalidInput, "Issuer JWT payload is not valid base64url.");
+        }
+
+        var expectedIssuerForSan = _options.CoreOptions.ExpectedIssuer ?? issuerClaim;
+
+        X5cValidationResult x5cResult;
+        try
+        {
+            x5cResult = X5cCertificateValidator.ValidateChain(
+                header.X509CertificateChain,
+                signatureAlgorithm,
+                expectedIssuerForSan,
+                _options.X5cValidation);
+        }
+        catch (SdJwtException ex)
+        {
+            return SdJwtVcVerificationResult.Failure(ex.ErrorCode, ex.Message);
+        }
+
+        using (x5cResult)
+        {
+            return await TryVerifyAsync(
+                presentation,
+                x5cResult.VerificationKey,
+                statusListVerificationKey,
+                cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static bool TryParseSignatureAlgorithm(string? algName, out SignatureAlgorithm algorithm)
+    {
+        switch (algName)
+        {
+            case "HS256": algorithm = SignatureAlgorithm.HS256; return true;
+            case "HS384": algorithm = SignatureAlgorithm.HS384; return true;
+            case "HS512": algorithm = SignatureAlgorithm.HS512; return true;
+            case "RS256": algorithm = SignatureAlgorithm.RS256; return true;
+            case "PS256": algorithm = SignatureAlgorithm.PS256; return true;
+            case "ES256": algorithm = SignatureAlgorithm.ES256; return true;
+            case "ES384": algorithm = SignatureAlgorithm.ES384; return true;
+            case "ES512": algorithm = SignatureAlgorithm.ES512; return true;
+            case "EdDSA": algorithm = SignatureAlgorithm.EdDSA; return true;
+#if NET10_0_OR_GREATER
+            case "MLDSA65": algorithm = SignatureAlgorithm.MLDSA65; return true;
+            case "MLDSA87": algorithm = SignatureAlgorithm.MLDSA87; return true;
+#endif
+            default:
+                algorithm = default;
+                return false;
+        }
     }
 
     private async ValueTask<SdJwtVcVerificationResult> VerifyCoreAsync(

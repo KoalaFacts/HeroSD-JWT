@@ -25,7 +25,9 @@ internal static class JoseHeaderReader
             bool hasInvalidOrUnsupportedParameters,
             bool keyIdTooLong = false,
             string? mediaType = null,
-            bool hasMediaType = false)
+            bool hasMediaType = false,
+            IReadOnlyList<string>? x509CertificateChain = null,
+            bool hasX509CertificateChain = false)
         {
             Algorithm = algorithm;
             HasAlgorithm = hasAlgorithm;
@@ -37,6 +39,8 @@ internal static class JoseHeaderReader
             KeyIdTooLong = keyIdTooLong;
             MediaType = mediaType;
             HasMediaType = hasMediaType;
+            X509CertificateChain = x509CertificateChain;
+            HasX509CertificateChain = hasX509CertificateChain;
         }
 
         internal string? Algorithm { get; }
@@ -58,32 +62,45 @@ internal static class JoseHeaderReader
         internal string? MediaType { get; }
 
         internal bool HasMediaType { get; }
+
+        internal IReadOnlyList<string>? X509CertificateChain { get; }
+
+        internal bool HasX509CertificateChain { get; }
     }
 
     internal static bool TryParse(
         ReadOnlySpan<byte> headerUtf8,
         bool extractKeyId,
         out ParsedJoseHeader result) =>
-        TryParseCore(headerUtf8, extractKeyId, extractMediaType: false, [], out _, out result);
+        TryParseCore(headerUtf8, extractKeyId, extractMediaType: false, extractX5c: false, [], out _, out result);
 
     internal static bool TryParse(
         ReadOnlySpan<byte> headerUtf8,
         bool extractKeyId,
         bool extractMediaType,
         out ParsedJoseHeader result) =>
-        TryParseCore(headerUtf8, extractKeyId, extractMediaType, [], out _, out result);
+        TryParseCore(headerUtf8, extractKeyId, extractMediaType, extractX5c: false, [], out _, out result);
+
+    internal static bool TryParse(
+        ReadOnlySpan<byte> headerUtf8,
+        bool extractKeyId,
+        bool extractMediaType,
+        bool extractX5c,
+        out ParsedJoseHeader result) =>
+        TryParseCore(headerUtf8, extractKeyId, extractMediaType, extractX5c, [], out _, out result);
 
     internal static bool TryParse(
         ReadOnlySpan<byte> headerUtf8,
         Span<char> keyIdDestination,
         out int keyIdLength,
         out ParsedJoseHeader result) =>
-        TryParseCore(headerUtf8, extractKeyId: true, extractMediaType: false, keyIdDestination, out keyIdLength, out result);
+        TryParseCore(headerUtf8, extractKeyId: true, extractMediaType: false, extractX5c: false, keyIdDestination, out keyIdLength, out result);
 
     private static bool TryParseCore(
         ReadOnlySpan<byte> headerUtf8,
         bool extractKeyId,
         bool extractMediaType,
+        bool extractX5c,
         Span<char> keyIdDestination,
         out int keyIdLength,
         out ParsedJoseHeader result)
@@ -108,6 +125,8 @@ internal static class JoseHeaderReader
             var hasKeyId = false;
             string? mediaType = null;
             var hasMediaType = false;
+            List<string>? x5cChain = null;
+            var hasX5cChain = false;
             var invalidOrUnsupported = false;
             var keyIdTooLong = false;
 
@@ -184,6 +203,7 @@ internal static class JoseHeaderReader
                 var isKid = false;
                 var isTyp = false;
                 var isCty = false;
+                var isX5c = false;
 
                 try
                 {
@@ -193,6 +213,7 @@ internal static class JoseHeaderReader
                     isKid = !isCrit && !isB64 && !isAlg && reader.ValueTextEquals("kid"u8);
                     isTyp = !isCrit && !isB64 && !isAlg && !isKid && reader.ValueTextEquals("typ"u8);
                     isCty = !isCrit && !isB64 && !isAlg && !isKid && !isTyp && reader.ValueTextEquals("cty"u8);
+                    isX5c = !isCrit && !isB64 && !isAlg && !isKid && !isTyp && !isCty && reader.ValueTextEquals("x5c"u8);
                 }
                 catch (InvalidOperationException)
                 {
@@ -381,6 +402,69 @@ internal static class JoseHeaderReader
                         }
                     }
                 }
+                else if (isX5c)
+                {
+                    hasX5cChain = true;
+                    if (reader.TokenType != JsonTokenType.StartArray)
+                    {
+                        invalidOrUnsupported = true;
+                    }
+                    else
+                    {
+                        var certCount = 0;
+                        if (extractX5c)
+                        {
+                            x5cChain = [];
+                        }
+
+                        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+                        {
+                            if (reader.TokenType != JsonTokenType.String || certCount >= 10)
+                            {
+                                invalidOrUnsupported = true;
+                                if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray &&
+                                    !TryValidateNestedValue(ref reader, headerUtf8, depth: 2))
+                                {
+                                    result = new ParsedJoseHeader(null, false, false, false, null, false, hasInvalidOrUnsupportedParameters: true);
+                                    return true;
+                                }
+
+                                continue;
+                            }
+
+                            try
+                            {
+                                if (extractX5c)
+                                {
+                                    var cert = reader.GetString();
+                                    if (cert is null || string.IsNullOrEmpty(cert))
+                                    {
+                                        invalidOrUnsupported = true;
+                                    }
+                                    else
+                                    {
+                                        x5cChain!.Add(cert);
+                                    }
+                                }
+                                else if (reader.ValueIsEscaped)
+                                {
+                                    _ = reader.GetString();
+                                }
+                            }
+                            catch (InvalidOperationException)
+                            {
+                                invalidOrUnsupported = true;
+                            }
+
+                            certCount++;
+                        }
+
+                        if (reader.TokenType != JsonTokenType.EndArray || certCount == 0)
+                        {
+                            invalidOrUnsupported = true;
+                        }
+                    }
+                }
 
                 else if (reader.TokenType == JsonTokenType.String && !TryValidateNestedValue(ref reader, headerUtf8, depth: 1))
                 {
@@ -412,7 +496,9 @@ internal static class JoseHeaderReader
                 invalidOrUnsupported,
                 keyIdTooLong,
                 mediaType,
-                hasMediaType);
+                hasMediaType,
+                x5cChain,
+                hasX5cChain);
             return true;
         }
         catch (JsonException)

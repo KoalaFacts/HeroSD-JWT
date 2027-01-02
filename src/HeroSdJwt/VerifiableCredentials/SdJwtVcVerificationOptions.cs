@@ -83,6 +83,12 @@ public sealed class SdJwtVcVerificationOptions
     public DateTimeOffset? StatusListReferenceTimeUtc { get; init; }
 
     /// <summary>
+    /// Gets or sets optional X.509 <c>x5c</c> certificate chain validation options used by
+    /// <see cref="SdJwtVcVerifier.VerifyWithX5cAsync"/> and <see cref="SdJwtVcVerifier.TryVerifyWithX5cAsync"/>.
+    /// </summary>
+    public X5cValidationOptions? X5cValidation { get; init; }
+
+    /// <summary>
     /// Gets or sets the underlying RFC 9901 SD-JWT verification options.
     /// </summary>
     public SdJwtVerificationOptions CoreOptions { get; init; } = new();
@@ -130,6 +136,8 @@ public sealed class SdJwtVcVerificationOptions
 
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxStatusListCompressedBytes, nameof(MaxStatusListCompressedBytes));
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxStatusListDecompressedBytes, nameof(MaxStatusListDecompressedBytes));
+
+        X5cValidation?.Validate();
 
         if (CoreOptions is null)
         {

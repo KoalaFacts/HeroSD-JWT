@@ -109,11 +109,13 @@ using HeroSdJwt.Issuance;
 using HeroSdJwt.KeyBinding;
 using HeroSdJwt.Presentation;
 using HeroSdJwt.Primitives;
+using HeroSdJwt.Serialization;
 using HeroSdJwt.VerifiableCredentials;
 using HeroSdJwt.Verification;
 using HeroSdJwt.Verification.ReplayProtection;
 using HeroSdJwt.Verification.Revocation;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -321,6 +323,59 @@ var vcVerifier = new SdJwtVcVerifier(
 var vcResult = await vcVerifier.VerifyAsync(vcPres, esVerify);
 if (!vcResult.IsValid || vcResult.TokenStatus != TokenStatus.Valid || vcResult.DisclosedClaims["given_name"].GetString() != "Ada")
     throw new InvalidOperationException("AOT SD-JWT VC / StatusList verification failed");
+
+// RFC 9901 §8 Flattened & General multi-signature JSON serialization under Native AOT.
+var jsonPres = presenter.CreatePresentation(vcSdJwt, ["given_name"]);
+var flattenedJson = SdJwtJsonSerializer.SerializeFlattened(jsonPres);
+var generalJson = SdJwtJsonSerializer.CreateGeneral(jsonPres, [edSign]);
+var jsonCoreVerifier = SdJwtVerifierBuilder.Create()
+    .WithExpectedKeyType(VerificationKeyType.Asymmetric)
+    .WithExpectedIssuer("https://issuer.aot.example")
+    .Build();
+var flatRes = await SdJwtJsonSerializer.VerifyAsync(flattenedJson, jsonCoreVerifier, esVerify);
+var genRes = await SdJwtJsonSerializer.VerifyAsync(generalJson, jsonCoreVerifier, [esVerify, edVerify]);
+if (!flatRes.IsValid || !genRes.IsValid)
+    throw new InvalidOperationException("AOT RFC 9901 JSON serialization verification failed");
+
+// JOSE x5c X.509 certificate chain validation under Native AOT.
+var nowAot = DateTimeOffset.UtcNow;
+using var rootKeyAot = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+var rootReqAot = new CertificateRequest("CN=AOT Root CA", rootKeyAot, HashAlgorithmName.SHA256);
+rootReqAot.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+rootReqAot.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+using var rootCertAot = rootReqAot.CreateSelfSigned(nowAot.AddDays(-1), nowAot.AddDays(30));
+
+using var leafKeyAot = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+var leafReqAot = new CertificateRequest("CN=issuer.aot.example", leafKeyAot, HashAlgorithmName.SHA256);
+leafReqAot.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+leafReqAot.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+var sanAot = new SubjectAlternativeNameBuilder();
+sanAot.AddUri(new Uri("https://issuer.aot.example"));
+leafReqAot.CertificateExtensions.Add(sanAot.Build());
+var serialAot = RandomNumberGenerator.GetBytes(16);
+serialAot[0] &= 0x7F;
+using var leafCertAot = leafReqAot.Create(rootCertAot, nowAot.AddHours(-1), nowAot.AddDays(7), serialAot);
+
+using var leafSignAot = SdJwtSigningKey.FromEcdsa(leafKeyAot.ExportPkcs8PrivateKey(), SignatureAlgorithm.ES256);
+var x5cSdJwt = SdJwtIssuerBuilder.Create()
+    .WithClaim("iss", "https://issuer.aot.example")
+    .WithVerifiableCredentialType("https://credentials.aot.example/x5c")
+    .WithX509CertificateChain([leafCertAot])
+    .SignWith(leafSignAot)
+    .Build();
+var x5cPres = presenter.FormatPresentation(presenter.CreatePresentation(x5cSdJwt, []));
+var x5cVerifier = new SdJwtVcVerifier(new SdJwtVcVerificationOptions
+{
+    ExpectedVct = "https://credentials.aot.example/x5c",
+    X5cValidation = new X5cValidationOptions
+    {
+        TrustedRootCertificates = [rootCertAot],
+        ReferenceTimeUtc = nowAot
+    }
+});
+var x5cRes = await x5cVerifier.VerifyWithX5cAsync(x5cPres);
+if (!x5cRes.IsValid)
+    throw new InvalidOperationException("AOT x5c verification failed");
 
 Console.WriteLine("NATIVE AOT CORE SMOKE TEST PASSED!");
 

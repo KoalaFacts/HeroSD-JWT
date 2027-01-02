@@ -116,7 +116,8 @@ public sealed class SdJwtIssuer(
         int decoyDigestCount,
         string? keyId,
         bool addDefaultExpiration,
-        string? mediaType)
+        string? mediaType,
+        IReadOnlyList<string>? x5cChain = null)
     {
         ArgumentNullException.ThrowIfNull(signingKey);
         return CreateSdJwtCore(
@@ -130,7 +131,8 @@ public sealed class SdJwtIssuer(
             decoyDigestCount,
             keyId,
             addDefaultExpiration,
-            mediaType);
+            mediaType,
+            x5cChain);
     }
 
     internal SdJwt CreateSdJwt(
@@ -142,7 +144,8 @@ public sealed class SdJwtIssuer(
         int decoyDigestCount,
         string? keyId,
         bool addDefaultExpiration,
-        string? mediaType = null)
+        string? mediaType = null,
+        IReadOnlyList<string>? x5cChain = null)
     {
         ArgumentNullException.ThrowIfNull(signingKeyHandle);
         return CreateSdJwtCore(
@@ -156,7 +159,8 @@ public sealed class SdJwtIssuer(
             decoyDigestCount,
             keyId,
             addDefaultExpiration,
-            mediaType);
+            mediaType,
+            x5cChain);
     }
 
     private SdJwt CreateSdJwtCore(
@@ -170,7 +174,8 @@ public sealed class SdJwtIssuer(
         int decoyDigestCount,
         string? keyId,
         bool addDefaultExpiration,
-        string? mediaType = null)
+        string? mediaType = null,
+        IReadOnlyList<string>? x5cChain = null)
     {
         ArgumentNullException.ThrowIfNull(claims);
         ArgumentNullException.ThrowIfNull(selectivelyDisclosableClaims);
@@ -607,18 +612,16 @@ public sealed class SdJwtIssuer(
                     throw new NotSupportedException("Custom IJwtSigner implementations do not support SdJwtSigningKey handles.");
                 }
 
-                jwt = mediaType is not null
-                    ? concreteSigner.CreateJwt(payload, signingKeyHandle, keyId, mediaType)
-                    : concreteSigner.CreateJwt(payload, signingKeyHandle, keyId);
+                jwt = concreteSigner.CreateJwt(payload, signingKeyHandle, keyId, mediaType, x5cChain);
             }
-            else if (mediaType is not null)
+            else if (mediaType is not null || x5cChain is { Count: > 0 })
             {
                 if (_jwtSigner is not JwtSigner concreteSigner)
                 {
-                    throw new NotSupportedException("Custom IJwtSigner implementations do not support custom JOSE 'typ' media types.");
+                    throw new NotSupportedException("Custom IJwtSigner implementations do not support custom JOSE 'typ' or 'x5c' parameters.");
                 }
 
-                jwt = concreteSigner.CreateJwt(payload, signingKey!, signatureAlgorithm, keyId, mediaType);
+                jwt = concreteSigner.CreateJwt(payload, signingKey!, signatureAlgorithm, keyId, mediaType, x5cChain);
             }
             else
             {

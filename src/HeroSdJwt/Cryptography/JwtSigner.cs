@@ -63,7 +63,16 @@ public sealed class JwtSigner : IJwtSigner
         byte[] signingKey,
         SignatureAlgorithm algorithm,
         string? keyId,
-        string? mediaType)
+        string? mediaType) =>
+        CreateJwt(payload, signingKey, algorithm, keyId, mediaType, x5cChain: null);
+
+    internal string CreateJwt(
+        Dictionary<string, object> payload,
+        byte[] signingKey,
+        SignatureAlgorithm algorithm,
+        string? keyId,
+        string? mediaType,
+        IReadOnlyList<string>? x5cChain)
     {
         ArgumentNullException.ThrowIfNull(payload);
         ArgumentNullException.ThrowIfNull(signingKey);
@@ -115,9 +124,9 @@ public sealed class JwtSigner : IJwtSigner
         }
 
         // Encode header and payload using AOT-compatible serialization.
-        // Cache standard kid-less JWT headers once; serialize kid-bearing or custom-typ
-        // headers directly into a pooled buffer with no intermediate Dictionary.
-        var headerBase64 = ResolveHeaderBase64Url(algorithm, algName, keyId, mediaType);
+        // Cache standard kid-less JWT headers once; serialize kid-bearing, custom-typ,
+        // or x5c-bearing headers directly into a pooled buffer with no intermediate Dictionary.
+        var headerBase64 = ResolveHeaderBase64Url(algorithm, algName, keyId, mediaType, x5cChain);
 
         // Utf8JsonWriter already produces the exact UTF-8 JSON bytes. Encode
         // those bytes directly, avoiding a temporary UTF-16 JSON string and
@@ -206,7 +215,15 @@ public sealed class JwtSigner : IJwtSigner
         Dictionary<string, object> payload,
         SdJwtSigningKey signingKey,
         string? keyId,
-        string? mediaType)
+        string? mediaType) =>
+        CreateJwt(payload, signingKey, keyId, mediaType, x5cChain: null);
+
+    internal string CreateJwt(
+        Dictionary<string, object> payload,
+        SdJwtSigningKey signingKey,
+        string? keyId,
+        string? mediaType,
+        IReadOnlyList<string>? x5cChain)
     {
         ArgumentNullException.ThrowIfNull(payload);
         ArgumentNullException.ThrowIfNull(signingKey);
@@ -236,7 +253,7 @@ public sealed class JwtSigner : IJwtSigner
             _ => throw new ArgumentException($"Unsupported algorithm: {algorithm}", nameof(signingKey))
         };
 
-        var headerBase64 = ResolveHeaderBase64Url(algorithm, algName, keyId, mediaType);
+        var headerBase64 = ResolveHeaderBase64Url(algorithm, algName, keyId, mediaType, x5cChain);
 
         var payloadBase64 = SerializeDictionaryBase64Url(payload);
         var encodedWireLengthWithoutSignature = (long)headerBase64.Length + payloadBase64.Length + 2;
@@ -539,7 +556,8 @@ public sealed class JwtSigner : IJwtSigner
         SignatureAlgorithm algorithm,
         string algName,
         string? keyId,
-        string? mediaType)
+        string? mediaType,
+        IReadOnlyList<string>? x5cChain = null)
     {
         var hasKeyId = keyId is not null && !string.IsNullOrWhiteSpace(keyId);
         if (hasKeyId)
@@ -548,18 +566,23 @@ public sealed class JwtSigner : IJwtSigner
             KeyIdValidator.Validate(keyId!);
         }
 
+        var hasX5c = x5cChain is { Count: > 0 };
         var effectiveMediaType = mediaType ?? "JWT";
-        if (!hasKeyId && string.Equals(effectiveMediaType, "JWT", StringComparison.Ordinal))
+        if (!hasKeyId && !hasX5c && string.Equals(effectiveMediaType, "JWT", StringComparison.Ordinal))
         {
             return GetCachedHeaderBase64Url(algorithm);
         }
 
-        return SerializeHeaderBase64Url(algName, hasKeyId ? keyId : null, effectiveMediaType);
+        return SerializeHeaderBase64Url(algName, hasKeyId ? keyId : null, effectiveMediaType, hasX5c ? x5cChain : null);
     }
 
-    private static string SerializeHeaderBase64Url(string algName, string? keyId, string mediaType = "JWT")
+    private static string SerializeHeaderBase64Url(
+        string algName,
+        string? keyId,
+        string mediaType = "JWT",
+        IReadOnlyList<string>? x5cChain = null)
     {
-        using var buffer = PooledByteBufferWriter.Rent(128);
+        using var buffer = PooledByteBufferWriter.Rent(x5cChain is { Count: > 0 } ? 2048 : 128);
         using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { MaxDepth = MAX_VERIFIER_JSON_DEPTH }))
         {
             writer.WriteStartObject();
@@ -568,6 +591,18 @@ public sealed class JwtSigner : IJwtSigner
             if (keyId is not null)
             {
                 writer.WriteString("kid", keyId);
+            }
+
+            if (x5cChain is { Count: > 0 })
+            {
+                writer.WritePropertyName("x5c");
+                writer.WriteStartArray();
+                foreach (var certBase64 in x5cChain)
+                {
+                    writer.WriteStringValue(certBase64);
+                }
+
+                writer.WriteEndArray();
             }
 
             writer.WriteEndObject();

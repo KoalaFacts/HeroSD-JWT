@@ -1,6 +1,7 @@
 using HeroSdJwt.Cryptography;
 using HeroSdJwt.Models;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using HashAlgorithm = HeroSdJwt.Primitives.HashAlgorithm;
@@ -44,6 +45,7 @@ public sealed class SdJwtIssuerBuilder : IDisposable
     private bool _addDefaultExpiration = true;
     private string? _keyId;
     private string? _mediaType;
+    private List<string>? _x5cChain;
 
     // Capture caller-owned collections at configuration time. The issuer signs
     // this exact JSON representation, so a later mutation must not change the
@@ -508,6 +510,76 @@ public sealed class SdJwtIssuerBuilder : IDisposable
     }
 
     /// <summary>
+    /// Includes an X.509 certificate chain (<c>x5c</c>) in the JOSE protected header per RFC 7515 §4.1.6.
+    /// The leaf (signing) certificate must appear first.
+    /// </summary>
+    /// <param name="certificates">Ordered chain of 1 to 10 X.509 certificates (leaf first).</param>
+    /// <returns>This builder for method chaining.</returns>
+    public SdJwtIssuerBuilder WithX509CertificateChain(IEnumerable<X509Certificate2> certificates)
+    {
+        ArgumentNullException.ThrowIfNull(certificates);
+
+        var encoded = new List<string>();
+        foreach (var cert in certificates)
+        {
+            if (cert is null)
+            {
+                throw new ArgumentException("X.509 certificate chain cannot contain null entries.", nameof(certificates));
+            }
+
+            if (encoded.Count >= 10)
+            {
+                throw new ArgumentException("X.509 certificate chain cannot exceed 10 certificates.", nameof(certificates));
+            }
+
+            encoded.Add(Convert.ToBase64String(cert.RawData));
+        }
+
+        if (encoded.Count == 0)
+        {
+            throw new ArgumentException("X.509 certificate chain cannot be empty.", nameof(certificates));
+        }
+
+        _x5cChain = encoded;
+        return this;
+    }
+
+    /// <summary>
+    /// Includes a DER-encoded X.509 certificate chain (<c>x5c</c>) in the JOSE protected header per RFC 7515 §4.1.6.
+    /// The leaf (signing) certificate must appear first.
+    /// </summary>
+    /// <param name="derCertificates">Ordered chain of 1 to 10 DER-encoded certificates (leaf first).</param>
+    /// <returns>This builder for method chaining.</returns>
+    public SdJwtIssuerBuilder WithX509CertificateChain(IEnumerable<byte[]> derCertificates)
+    {
+        ArgumentNullException.ThrowIfNull(derCertificates);
+
+        var encoded = new List<string>();
+        foreach (var der in derCertificates)
+        {
+            if (der is null || der.Length == 0)
+            {
+                throw new ArgumentException("X.509 certificate chain cannot contain null or empty DER buffers.", nameof(derCertificates));
+            }
+
+            if (encoded.Count >= 10)
+            {
+                throw new ArgumentException("X.509 certificate chain cannot exceed 10 certificates.", nameof(derCertificates));
+            }
+
+            encoded.Add(Convert.ToBase64String(der));
+        }
+
+        if (encoded.Count == 0)
+        {
+            throw new ArgumentException("X.509 certificate chain cannot be empty.", nameof(derCertificates));
+        }
+
+        _x5cChain = encoded;
+        return this;
+    }
+
+    /// <summary>
     /// Builds the SD-JWT with the configured options.
     /// </summary>
     /// <returns>The created SD-JWT.</returns>
@@ -555,7 +627,8 @@ public sealed class SdJwtIssuerBuilder : IDisposable
                 _decoyDigestCount,
                 _keyId,
                 _addDefaultExpiration,
-                _mediaType)
+                _mediaType,
+                _x5cChain)
             : issuer.CreateSdJwt(
                 _claims,
                 _selectiveClaims,
@@ -566,6 +639,7 @@ public sealed class SdJwtIssuerBuilder : IDisposable
                 _decoyDigestCount,
                 _keyId,
                 _addDefaultExpiration,
-                _mediaType);
+                _mediaType,
+                _x5cChain);
     }
 }
