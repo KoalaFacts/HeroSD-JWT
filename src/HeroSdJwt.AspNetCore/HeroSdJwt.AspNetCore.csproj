@@ -14,8 +14,8 @@
     <Authors>KoalaFacts</Authors>
     <Company>KoalaFacts</Company>
     <Product>HeroSD-JWT.AspNetCore</Product>
-    <Description>ASP.NET Core integration for HeroSD-JWT. Provides authentication middleware, dependency injection extensions, and automatic JWT verification for ASP.NET Core applications using SD-JWT (Selective Disclosure for JSON Web Tokens).</Description>
-    <PackageTags>sd-jwt;aspnetcore;authentication;middleware;jwt;selective-disclosure;verifiable-credentials;security</PackageTags>
+    <Description>ASP.NET Core authentication middleware and dependency injection for HeroSD-JWT (IETF RFC 9901 SD-JWT and SD-JWT VC). Includes auto-rotating SSRF-hardened JWKS key resolution, HTTP Token Status List verification, JOSE x5c certificate chain validation, atomic distributed replay protection and revocation, OpenTelemetry-compatible observability, and 100% Native AOT support on .NET 8-11.</Description>
+    <PackageTags>sd-jwt;rfc9901;sd-jwt-vc;aspnetcore;authentication;middleware;jwks;status-list;x5c;native-aot;verifiable-credentials;security;opentelemetry</PackageTags>
     <PackageProjectUrl>https://github.com/KoalaFacts/HeroSD-JWT</PackageProjectUrl>
     <RepositoryUrl>https://github.com/KoalaFacts/HeroSD-JWT</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
@@ -50,7 +50,7 @@
 
   <!-- Include README and icon in NuGet package -->
   <ItemGroup>
-    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    <None Include="README.md" Pack="true" PackagePath="\" />
     <None Include="..\..\icon.png" Pack="true" PackagePath="\" />
   </ItemGroup>
 

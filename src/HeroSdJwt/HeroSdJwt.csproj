@@ -17,8 +17,8 @@
     <Authors>KoalaFacts</Authors>
     <Company>KoalaFacts</Company>
     <Product>HeroSD-JWT</Product>
-    <Description>A production-ready .NET library implementing SD-JWT (Selective Disclosure for JSON Web Tokens) according to IETF RFC 9901. Supports .NET Standard 2.0/2.1 through .NET 8-11, array element disclosure, nested claims, key binding, and multiple signature algorithms (HS256/384/512, RS256, PS256, ES256/384/512, EdDSA/Ed25519, and MLDSA65/MLDSA87 on .NET 10+ when supported by the OS). Powered by HeroCrypt (Apache-2.0) with Microsoft.Bcl.Memory on .NET 8 and official Microsoft BCL polyfills on .NET Standard 2.0/2.1.</Description>
-    <PackageTags>sd-jwt;selective-disclosure;jwt;verifiable-credentials;privacy;zero-knowledge;cryptography;security;json-web-token</PackageTags>
+    <Description>100% Native AOT, near-zero-allocation .NET implementation of IETF RFC 9901 (SD-JWT), SD-JWT VC (dc+sd-jwt), Token Status List (statuslist+jwt), RFC 7517 JWKS, JOSE x5c chains, RFC 9901 §8 JSON Serialization, and RFC 7800 Key Binding. Supports HS256/384/512, RS256/PS256, ES256/384/512, EdDSA/Ed25519, and post-quantum MLDSA65/87 (.NET 10+) across .NET Standard 2.0/2.1 through .NET 8-11 with OpenTelemetry-compatible BCL observability.</Description>
+    <PackageTags>sd-jwt;rfc9901;sd-jwt-vc;verifiable-credentials;status-list;jwks;x5c;selective-disclosure;jwt;native-aot;post-quantum;ml-dsa;cryptography;security;opentelemetry</PackageTags>
     <PackageProjectUrl>https://github.com/KoalaFacts/HeroSD-JWT</PackageProjectUrl>
     <RepositoryUrl>https://github.com/KoalaFacts/HeroSD-JWT</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
