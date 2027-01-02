@@ -10,6 +10,17 @@ namespace HeroSdJwt.Models;
 /// </summary>
 public sealed class VerificationResult
 {
+    private static readonly IReadOnlyDictionary<string, JsonElement> _emptyClaims =
+        new ReadOnlyDictionary<string, JsonElement>(new Dictionary<string, JsonElement>(0, StringComparer.Ordinal));
+
+    /// <summary>
+    /// Shared immutable empty provenance set (distinct from <see langword="null"/>, which marks
+    /// results constructed via the public constructor without structural provenance tracking).
+    /// </summary>
+    internal static readonly HashSet<string> EmptyProvenanceSet = [with(StringComparer.Ordinal)];
+
+    private static readonly VerificationResult _validEmpty =
+        new(_emptyClaims, EmptyProvenanceSet, EmptyProvenanceSet, cloneClaims: false);
     /// <summary>
     /// Gets a value indicating whether the verification succeeded.
     /// </summary>
@@ -58,26 +69,83 @@ public sealed class VerificationResult
         IReadOnlyDictionary<string, JsonElement> disclosedClaims,
         HashSet<string>? structuralNestedPaths,
         HashSet<string>? structuralArrayElementPaths)
+        : this(disclosedClaims, structuralNestedPaths, structuralArrayElementPaths, cloneClaims: true)
+    {
+    }
+
+    private VerificationResult(
+        IReadOnlyDictionary<string, JsonElement> disclosedClaims,
+        HashSet<string>? structuralNestedPaths,
+        HashSet<string>? structuralArrayElementPaths,
+        bool cloneClaims)
     {
         ArgumentNullException.ThrowIfNull(disclosedClaims);
 
-        // A successful result must be a stable record of what was actually
-        // verified. Do not expose the caller's mutable dictionary (even through
-        // an IReadOnlyDictionary property, which can be cast back to IDictionary).
-        var verifiedClaims = new Dictionary<string, JsonElement>(disclosedClaims.Count, StringComparer.Ordinal);
-        foreach (var (name, value) in disclosedClaims)
+        IReadOnlyDictionary<string, JsonElement> readOnlyClaims;
+        if (cloneClaims)
         {
-            // Clone borrowed JsonElement values so disposing the source document
-            // cannot invalidate a previously successful verification result.
-            verifiedClaims.Add(name, value.Clone());
+            // A successful result must be a stable record of what was actually
+            // verified. Do not expose the caller's mutable dictionary (even through
+            // an IReadOnlyDictionary property, which can be cast back to IDictionary).
+            var verifiedClaims = new Dictionary<string, JsonElement>(disclosedClaims.Count, StringComparer.Ordinal);
+            foreach (var (name, value) in disclosedClaims)
+            {
+                // Clone borrowed JsonElement values so disposing the source document
+                // cannot invalidate a previously successful verification result.
+                verifiedClaims.Add(name, value.Clone());
+            }
+
+            readOnlyClaims = new ReadOnlyDictionary<string, JsonElement>(verifiedClaims);
+        }
+        else
+        {
+            if (disclosedClaims is ReadOnlyDictionary<string, JsonElement> ro)
+            {
+                readOnlyClaims = ro;
+            }
+            else if (disclosedClaims is IDictionary<string, JsonElement> dict)
+            {
+                readOnlyClaims = new ReadOnlyDictionary<string, JsonElement>(dict);
+            }
+            else
+            {
+                var copy = new Dictionary<string, JsonElement>(disclosedClaims.Count, StringComparer.Ordinal);
+                foreach (var (k, v) in disclosedClaims)
+                {
+                    copy[k] = v;
+                }
+
+                readOnlyClaims = new ReadOnlyDictionary<string, JsonElement>(copy);
+            }
         }
 
         IsValid = true;
         Errors = [];
-        DisclosedClaims = new ReadOnlyDictionary<string, JsonElement>(verifiedClaims);
+        DisclosedClaims = readOnlyClaims;
         ErrorDetails = null;
         StructuralNestedPaths = structuralNestedPaths;
         StructuralArrayElementPaths = structuralArrayElementPaths;
+    }
+
+    internal static VerificationResult CreateVerifiedEmpty() => _validEmpty;
+
+    internal static VerificationResult CreateVerifiedOwned(
+        Dictionary<string, JsonElement> ownedClonedClaims,
+        HashSet<string> structuralNestedPaths,
+        HashSet<string> structuralArrayElementPaths)
+    {
+        if (ownedClonedClaims.Count == 0 &&
+            structuralNestedPaths.Count == 0 &&
+            structuralArrayElementPaths.Count == 0)
+        {
+            return _validEmpty;
+        }
+
+        return new VerificationResult(
+            new ReadOnlyDictionary<string, JsonElement>(ownedClonedClaims),
+            structuralNestedPaths,
+            structuralArrayElementPaths,
+            cloneClaims: false);
     }
 
     /// <summary>
@@ -97,7 +165,7 @@ public sealed class VerificationResult
 
         IsValid = false;
         Errors = new ReadOnlyCollection<ErrorCode>(errorList);
-        DisclosedClaims = new ReadOnlyDictionary<string, JsonElement>(new Dictionary<string, JsonElement>());
+        DisclosedClaims = _emptyClaims;
         ErrorDetails = errorDetails;
     }
 

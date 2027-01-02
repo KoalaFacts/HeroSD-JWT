@@ -383,7 +383,7 @@ public sealed class SignatureValidator : ISignatureValidator
     }
 
     internal static bool VerifyPreValidatedJwtSignature(
-        string jwt,
+        ReadOnlySpan<char> jwt,
         int secondDot,
         ReadOnlySpan<char> signatureSpan,
         string algorithm,
@@ -428,7 +428,7 @@ public sealed class SignatureValidator : ISignatureValidator
     }
 
     private static bool VerifyParsedJwtSignature(
-        string jwt,
+        ReadOnlySpan<char> jwt,
         int secondDot,
         ReadOnlySpan<char> signatureSpan,
         string algorithm,
@@ -473,7 +473,7 @@ public sealed class SignatureValidator : ISignatureValidator
     }
 
     private static bool VerifyWithDecodedSignature(
-        string jwt,
+        ReadOnlySpan<char> jwt,
         int secondDot,
         ReadOnlySpan<byte> signatureBytes,
         string algorithm,
@@ -491,7 +491,7 @@ public sealed class SignatureValidator : ISignatureValidator
         // Encode the exact compact header.payload prefix into stack or pooled
         // storage without allocating an intermediate string or byte[].
         const int StackSigningInputLimit = 1024;
-        var signingInputText = jwt.AsSpan(0, secondDot);
+        var signingInputText = jwt[..secondDot];
         if (secondDot <= StackSigningInputLimit)
         {
             Span<byte> signingInputScratch = stackalloc byte[StackSigningInputLimit * 3];
@@ -504,7 +504,7 @@ public sealed class SignatureValidator : ISignatureValidator
         var rentedSigningInput = ArrayPool<byte>.Shared.Rent(byteCount);
         try
         {
-            bytesWritten = System.Text.Encoding.UTF8.GetBytes(jwt, 0, secondDot, rentedSigningInput, 0);
+            bytesWritten = System.Text.Encoding.UTF8.GetBytes(signingInputText, rentedSigningInput);
             return VerifyWithSpans(rentedSigningInput.AsSpan(0, bytesWritten), signatureBytes, algorithm, publicKey);
         }
         finally

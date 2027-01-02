@@ -122,15 +122,13 @@ public sealed class ClaimValidator : IClaimValidator
             return false;
         }
 
-        // Decode even when there is no matching policy. A signed issuer with
-        // a lone escaped surrogate is malformed, and GetString can throw.
-        if (!TryGetRegisteredString(issElement, out var actualIssuer))
+        // Validate without allocating a string when no escape sequences exist.
+        if (!Internal.JsonElementValidation.IsValidJsonString(issElement))
         {
             return false;
         }
 
-        return !requiresIssuer ||
-               string.Equals(actualIssuer, expectedIssuer, StringComparison.Ordinal);
+        return !requiresIssuer || issElement.ValueEquals(expectedIssuer);
     }
 
     /// <summary>
@@ -203,7 +201,7 @@ public sealed class ClaimValidator : IClaimValidator
         // thousands of configured audiences for each verification.
         if (audElement.ValueKind == JsonValueKind.String)
         {
-            if (!TryGetRegisteredString(audElement, out var actualAudience))
+            if (!Internal.JsonElementValidation.IsValidJsonString(audElement))
             {
                 return false;
             }
@@ -218,7 +216,7 @@ public sealed class ClaimValidator : IClaimValidator
                     }
 
                     hasExpectedAudience = true;
-                    if (string.Equals(actualAudience, expectedAudience, StringComparison.Ordinal))
+                    if (audElement.ValueEquals(expectedAudience))
                     {
                         return true;
                     }
@@ -234,7 +232,7 @@ public sealed class ClaimValidator : IClaimValidator
             // StringOrURI entries acceptable. Decode every array member.
             foreach (var audience in audElement.EnumerateArray())
             {
-                if (!TryGetRegisteredString(audience, out _))
+                if (!Internal.JsonElementValidation.IsValidJsonString(audience))
                 {
                     return false;
                 }
@@ -254,15 +252,14 @@ public sealed class ClaimValidator : IClaimValidator
                 var singleAudienceMatched = false;
                 foreach (var audience in audElement.EnumerateArray())
                 {
-                    if (!TryGetRegisteredString(audience, out var actualAudience))
+                    if (!Internal.JsonElementValidation.IsValidJsonString(audience))
                     {
                         return false;
                     }
 
                     // Do not short-circuit after a match: a later audience
                     // can contain invalid escaped Unicode.
-                    if (!unconstrained &&
-                        string.Equals(actualAudience, expectedAudience, StringComparison.Ordinal))
+                    if (!unconstrained && audience.ValueEquals(expectedAudience))
                     {
                         singleAudienceMatched = true;
                     }

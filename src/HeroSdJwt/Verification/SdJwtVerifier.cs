@@ -148,13 +148,14 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         ArgumentNullException.ThrowIfNull(presentation);
         ArgumentNullException.ThrowIfNull(publicKey);
 
-        // Synchronous API is retained for compatibility; it bridges to the async pipeline and blocks.
-        var result = VerifyPresentationInternalAsync(
-            presentation,
+        var result = VerifyPresentationSpanWithTelemetry(
+            presentation.AsSpan(),
             publicKey,
             verificationKeyHandle: null,
-            expectedHashAlgorithm,
-            CancellationToken.None).GetAwaiter().GetResult();
+            keyResolver: null,
+            fallbackKey: null,
+            useResolver: false,
+            expectedHashAlgorithm);
 
         // Throw exception if verification failed
         // Note: Error details are sanitized to prevent information disclosure
@@ -186,13 +187,14 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
 
         try
         {
-            // Synchronous API is retained for compatibility; it bridges to the async pipeline and blocks.
-            return VerifyPresentationInternalAsync(
-                presentation,
+            return VerifyPresentationSpanWithTelemetry(
+                presentation.AsSpan(),
                 publicKey,
                 verificationKeyHandle: null,
-                expectedHashAlgorithm,
-                CancellationToken.None).GetAwaiter().GetResult();
+                keyResolver: null,
+                fallbackKey: null,
+                useResolver: false,
+                expectedHashAlgorithm);
         }
         catch (TokenRevokedException ex) { return new VerificationResult(ex.ErrorCode, ex.Message); }
         catch (ReplayAttackException ex)
@@ -219,9 +221,8 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
     }
 
     /// <summary>
-    /// Verifies an SD-JWT presentation span using a reusable, algorithm-pinned <see cref="SdJwtVerificationKey"/> handle.
-    /// Validates presentation framing, disclosure slots, and base64url payload syntax on the span
-    /// before allocating a string.
+    /// Verifies an SD-JWT presentation span end-to-end without allocating a copy of the presentation string,
+    /// using a reusable, algorithm-pinned <see cref="SdJwtVerificationKey"/> handle.
     /// </summary>
     public VerificationResult VerifyPresentation(
         ReadOnlySpan<char> presentation,
@@ -231,19 +232,26 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         ArgumentNullException.ThrowIfNull(verificationKey);
         verificationKey.ThrowIfDisposed();
 
-        if (!TryPreflightPresentationSpan(presentation, out _))
+        var result = VerifyPresentationSpanWithTelemetry(
+            presentation,
+            publicKey: null,
+            verificationKey,
+            keyResolver: null,
+            fallbackKey: null,
+            useResolver: false,
+            expectedHashAlgorithm);
+
+        if (!result.IsValid)
         {
-            SdJwtTelemetry.RecordVerification("sd-jwt", startTimestamp: 0, isValid: false, ErrorCode.InvalidInput);
-            throw new SdJwtException("SD-JWT verification failed", ErrorCode.InvalidInput);
+            throw new SdJwtException("SD-JWT verification failed", result.Errors.FirstOrDefault());
         }
 
-        return VerifyPresentation(presentation.ToString(), verificationKey, expectedHashAlgorithm);
+        return result;
     }
 
     /// <summary>
-    /// Attempts to verify an SD-JWT presentation span using a reusable <see cref="SdJwtVerificationKey"/> handle.
-    /// Validates presentation framing, disclosure slots, and base64url payload syntax on the span
-    /// before allocating a string.
+    /// Attempts to verify an SD-JWT presentation span end-to-end without allocating a copy of the presentation string,
+    /// using a reusable <see cref="SdJwtVerificationKey"/> handle.
     /// </summary>
     public VerificationResult TryVerifyPresentation(
         ReadOnlySpan<char> presentation,
@@ -253,19 +261,29 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         ArgumentNullException.ThrowIfNull(verificationKey);
         verificationKey.ThrowIfDisposed();
 
-        if (!TryPreflightPresentationSpan(presentation, out var errorDetail))
+        try
         {
-            SdJwtTelemetry.RecordVerification("sd-jwt", startTimestamp: 0, isValid: false, ErrorCode.InvalidInput);
-            return new VerificationResult(ErrorCode.InvalidInput, errorDetail);
+            return VerifyPresentationSpanWithTelemetry(
+                presentation,
+                publicKey: null,
+                verificationKey,
+                keyResolver: null,
+                fallbackKey: null,
+                useResolver: false,
+                expectedHashAlgorithm);
         }
-
-        return TryVerifyPresentation(presentation.ToString(), verificationKey, expectedHashAlgorithm);
+        catch (TokenRevokedException ex) { return new VerificationResult(ex.ErrorCode, ex.Message); }
+        catch (ReplayAttackException ex) { return new VerificationResult(ErrorCode.ReplayAttack, ex.Message); }
+        catch (AlgorithmConfusionException ex) { return new VerificationResult(ErrorCode.AlgorithmConfusion, ex.Message); }
+        catch (AlgorithmNotSupportedException ex) { return new VerificationResult(ErrorCode.UnsupportedAlgorithm, ex.Message); }
+        catch (ObjectDisposedException) { throw; }
+        catch (SdJwtException ex) { return new VerificationResult(ex.ErrorCode, $"Verification failed: {ex.Message}"); }
+        catch (Exception) { return new VerificationResult(ErrorCode.InvalidInput, "Verification failed"); }
     }
 
     /// <summary>
-    /// Verifies an SD-JWT presentation span using raw key bytes.
-    /// Validates presentation framing, disclosure slots, and base64url payload syntax on the span
-    /// before allocating a string.
+    /// Verifies an SD-JWT presentation span end-to-end without allocating a copy of the presentation string,
+    /// using raw key bytes.
     /// </summary>
     public VerificationResult VerifyPresentation(
         ReadOnlySpan<char> presentation,
@@ -274,19 +292,26 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
     {
         ArgumentNullException.ThrowIfNull(publicKey);
 
-        if (!TryPreflightPresentationSpan(presentation, out _))
+        var result = VerifyPresentationSpanWithTelemetry(
+            presentation,
+            publicKey,
+            verificationKeyHandle: null,
+            keyResolver: null,
+            fallbackKey: null,
+            useResolver: false,
+            expectedHashAlgorithm);
+
+        if (!result.IsValid)
         {
-            SdJwtTelemetry.RecordVerification("sd-jwt", startTimestamp: 0, isValid: false, ErrorCode.InvalidInput);
-            throw new SdJwtException("SD-JWT verification failed", ErrorCode.InvalidInput);
+            throw new SdJwtException("SD-JWT verification failed", result.Errors.FirstOrDefault());
         }
 
-        return VerifyPresentation(presentation.ToString(), publicKey, expectedHashAlgorithm);
+        return result;
     }
 
     /// <summary>
-    /// Attempts to verify an SD-JWT presentation span using raw key bytes.
-    /// Validates presentation framing, disclosure slots, and base64url payload syntax on the span
-    /// before allocating a string.
+    /// Attempts to verify an SD-JWT presentation span end-to-end without allocating a copy of the presentation string,
+    /// using raw key bytes.
     /// </summary>
     public VerificationResult TryVerifyPresentation(
         ReadOnlySpan<char> presentation,
@@ -295,79 +320,80 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
     {
         ArgumentNullException.ThrowIfNull(publicKey);
 
-        if (!TryPreflightPresentationSpan(presentation, out var errorDetail))
+        try
         {
-            SdJwtTelemetry.RecordVerification("sd-jwt", startTimestamp: 0, isValid: false, ErrorCode.InvalidInput);
-            return new VerificationResult(ErrorCode.InvalidInput, errorDetail);
+            return VerifyPresentationSpanWithTelemetry(
+                presentation,
+                publicKey,
+                verificationKeyHandle: null,
+                keyResolver: null,
+                fallbackKey: null,
+                useResolver: false,
+                expectedHashAlgorithm);
         }
-
-        return TryVerifyPresentation(presentation.ToString(), publicKey, expectedHashAlgorithm);
+        catch (TokenRevokedException ex) { return new VerificationResult(ex.ErrorCode, ex.Message); }
+        catch (ReplayAttackException ex) { return new VerificationResult(ErrorCode.ReplayAttack, ex.Message); }
+        catch (AlgorithmConfusionException ex) { return new VerificationResult(ErrorCode.AlgorithmConfusion, ex.Message); }
+        catch (AlgorithmNotSupportedException ex) { return new VerificationResult(ErrorCode.UnsupportedAlgorithm, ex.Message); }
+        catch (SdJwtException ex) { return new VerificationResult(ex.ErrorCode, $"Verification failed: {ex.Message}"); }
+        catch (Exception) { return new VerificationResult(ErrorCode.InvalidInput, "Verification failed"); }
     }
 
-    private static bool TryPreflightPresentationSpan(ReadOnlySpan<char> presentation, out string errorDetail)
+    /// <summary>
+    /// Verifies an SD-JWT presentation span end-to-end using a zero-allocation <see cref="VerificationKeyResolver"/>
+    /// that receives the JOSE <c>kid</c> header as a <see cref="ReadOnlySpan{T}"/> without allocating strings.
+    /// </summary>
+    public VerificationResult VerifyPresentation(
+        ReadOnlySpan<char> presentation,
+        VerificationKeyResolver? keyResolver,
+        SdJwtVerificationKey? fallbackKey = null,
+        HashAlgorithm? expectedHashAlgorithm = null)
     {
-        if (presentation.Length > Constants.MAX_JWT_SIZE_BYTES ||
-            (presentation.Length > Constants.MAX_JWT_SIZE_BYTES / 3 &&
-             System.Text.Encoding.UTF8.GetByteCount(presentation) > Constants.MAX_JWT_SIZE_BYTES))
+        var result = VerifyPresentationSpanWithTelemetry(
+            presentation,
+            publicKey: null,
+            verificationKeyHandle: null,
+            keyResolver,
+            fallbackKey,
+            useResolver: true,
+            expectedHashAlgorithm);
+
+        if (!result.IsValid)
         {
-            errorDetail = "Presentation exceeds maximum allowed size";
-            return false;
+            throw new SdJwtException("SD-JWT verification failed", result.Errors.FirstOrDefault());
         }
 
-        var firstTilde = presentation.IndexOf(Constants.COMBINED_FORMAT_SEPARATOR);
-        if (firstTilde < 0)
+        return result;
+    }
+
+    /// <summary>
+    /// Attempts to verify an SD-JWT presentation span end-to-end using a zero-allocation <see cref="VerificationKeyResolver"/>
+    /// without throwing exceptions (except <see cref="ObjectDisposedException"/> on disposed key handles).
+    /// </summary>
+    public VerificationResult TryVerifyPresentation(
+        ReadOnlySpan<char> presentation,
+        VerificationKeyResolver? keyResolver,
+        SdJwtVerificationKey? fallbackKey = null,
+        HashAlgorithm? expectedHashAlgorithm = null)
+    {
+        try
         {
-            errorDetail = "Invalid presentation format: expected at least JWT and empty slots";
-            return false;
+            return VerifyPresentationSpanWithTelemetry(
+                presentation,
+                publicKey: null,
+                verificationKeyHandle: null,
+                keyResolver,
+                fallbackKey,
+                useResolver: true,
+                expectedHashAlgorithm);
         }
-
-        var jwt = presentation[..firstTilde];
-        if (!CompactJwtSplitter.TryFindSeparators(jwt, out var firstDot, out var secondDot))
-        {
-            errorDetail = "Invalid JWT format";
-            return false;
-        }
-
-        if (!SignatureValidator.HasCanonicalBase64UrlEncoding(jwt.Slice(firstDot + 1, secondDot - firstDot - 1)))
-        {
-            errorDetail = "JWT payload has invalid base64url encoding";
-            return false;
-        }
-
-        var remaining = presentation[(firstTilde + 1)..];
-        var disclosureSlots = 0;
-        while (true)
-        {
-            var nextTilde = remaining.IndexOf(Constants.COMBINED_FORMAT_SEPARATOR);
-            if (nextTilde < 0)
-            {
-                break;
-            }
-
-            if (++disclosureSlots > Constants.MAX_DISCLOSURES)
-            {
-                errorDetail = $"Presentation exceeds maximum of {Constants.MAX_DISCLOSURES} disclosure slots";
-                return false;
-            }
-
-            var slot = remaining[..nextTilde];
-            if (slot.IsEmpty || slot.IsWhiteSpace())
-            {
-                errorDetail = "Invalid presentation format: empty Disclosure or whitespace-only component";
-                return false;
-            }
-
-            remaining = remaining[(nextTilde + 1)..];
-        }
-
-        if (!remaining.IsEmpty && remaining.IsWhiteSpace())
-        {
-            errorDetail = "Invalid presentation format: empty Disclosure or whitespace-only component";
-            return false;
-        }
-
-        errorDetail = string.Empty;
-        return true;
+        catch (TokenRevokedException ex) { return new VerificationResult(ex.ErrorCode, ex.Message); }
+        catch (ReplayAttackException ex) { return new VerificationResult(ErrorCode.ReplayAttack, ex.Message); }
+        catch (AlgorithmConfusionException ex) { return new VerificationResult(ErrorCode.AlgorithmConfusion, ex.Message); }
+        catch (AlgorithmNotSupportedException ex) { return new VerificationResult(ErrorCode.UnsupportedAlgorithm, ex.Message); }
+        catch (ObjectDisposedException) { throw; }
+        catch (SdJwtException ex) { return new VerificationResult(ex.ErrorCode, $"Verification failed: {ex.Message}"); }
+        catch (Exception) { return new VerificationResult(ErrorCode.InvalidInput, "Verification failed"); }
     }
 
     /// <summary>
@@ -383,12 +409,14 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
         ArgumentNullException.ThrowIfNull(verificationKey);
         verificationKey.ThrowIfDisposed();
 
-        var result = VerifyPresentationInternalAsync(
-            presentation,
+        var result = VerifyPresentationSpanWithTelemetry(
+            presentation.AsSpan(),
             publicKey: null,
             verificationKey,
-            expectedHashAlgorithm,
-            CancellationToken.None).GetAwaiter().GetResult();
+            keyResolver: null,
+            fallbackKey: null,
+            useResolver: false,
+            expectedHashAlgorithm);
 
         if (!result.IsValid)
         {
@@ -412,12 +440,14 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
 
         try
         {
-            return VerifyPresentationInternalAsync(
-                presentation,
+            return VerifyPresentationSpanWithTelemetry(
+                presentation.AsSpan(),
                 publicKey: null,
                 verificationKey,
-                expectedHashAlgorithm,
-                CancellationToken.None).GetAwaiter().GetResult();
+                keyResolver: null,
+                fallbackKey: null,
+                useResolver: false,
+                expectedHashAlgorithm);
         }
         catch (TokenRevokedException ex) { return new VerificationResult(ex.ErrorCode, ex.Message); }
         catch (ReplayAttackException ex) { return new VerificationResult(ErrorCode.ReplayAttack, ex.Message); }
@@ -2493,4 +2523,1432 @@ public class SdJwtVerifier : ISdJwtVerifier, ISdJwtVerifierAsync, ISdJwtVerifier
     /// </summary>
     private static void ValidateAlgorithmAgainstKeyType(string alg, VerificationKeyType expectedKeyType)
         => SignatureValidator.ValidateAlgorithmMatchesKeyType(alg, expectedKeyType);
+
+    private struct RawDigestEntry(RawDigest digest, bool isArray)
+    {
+        public RawDigest Digest = digest;
+        public bool IsArray = isArray;
+    }
+
+    private struct ParsedDisclosureSlot
+    {
+        public int Start;
+        public int Length;
+        public RawDigest Digest;
+        public Base64UrlEncoder.PooledUtf8Lease JsonLease;
+        public JsonDocument? Document;
+        public bool IsArrayElement;
+        public bool HasValidStructure;
+    }
+
+    private static uint ComputeSpanFnv1a(ReadOnlySpan<char> value)
+    {
+        const uint offsetBasis = 2166136261u;
+        const uint prime = 16777619u;
+        var hash = offsetBasis;
+        for (var i = 0; i < value.Length; i++)
+        {
+            hash ^= value[i];
+            hash *= prime;
+        }
+
+        return hash;
+    }
+
+    private static bool ExceedsPresentationByteLimit(ReadOnlySpan<char> presentation)
+    {
+        if (presentation.Length > Constants.MAX_JWT_SIZE_BYTES)
+        {
+            return true;
+        }
+
+        return presentation.Length > Constants.MAX_JWT_SIZE_BYTES / 3 &&
+            System.Text.Encoding.UTF8.GetByteCount(presentation) > Constants.MAX_JWT_SIZE_BYTES;
+    }
+
+    private static void AddLazyError(
+        ref List<ErrorCode>? errors,
+        ref List<string>? errorDetails,
+        ErrorCode code,
+        string detail)
+    {
+        errors ??= [with(capacity: 2)];
+        errorDetails ??= [with(capacity: 2)];
+        errors.Add(code);
+        errorDetails.Add(detail);
+    }
+
+    private static VerificationResult SingleFailure(ErrorCode code, string detail) =>
+        new(code, detail);
+
+    private VerificationResult VerifyPresentationSpanWithTelemetry(
+        ReadOnlySpan<char> presentation,
+        byte[]? publicKey,
+        SdJwtVerificationKey? verificationKeyHandle,
+        VerificationKeyResolver? keyResolver,
+        SdJwtVerificationKey? fallbackKey,
+        bool useResolver,
+        HashAlgorithm? expectedHashAlgorithm)
+    {
+        var startTimestamp = SdJwtTelemetry.StartTimestamp();
+#if !NETSTANDARD
+        using var activity = SdJwtTelemetry.StartActivity("herosdjwt.verify");
+#endif
+        try
+        {
+            var result = VerifyPresentationSpanCore(
+                presentation,
+                publicKey,
+                verificationKeyHandle,
+                keyResolver,
+                fallbackKey,
+                useResolver,
+                expectedHashAlgorithm);
+            SdJwtTelemetry.RecordVerification(
+                "sd-jwt",
+                startTimestamp,
+                result.IsValid,
+                result.Errors.Count > 0 ? result.Errors[0] : null);
+            return result;
+        }
+        catch (SdJwtException ex)
+        {
+            SdJwtTelemetry.RecordVerification("sd-jwt", startTimestamp, isValid: false, ex.ErrorCode);
+            throw;
+        }
+    }
+
+    private VerificationResult VerifyPresentationSpanCore(
+        ReadOnlySpan<char> presentation,
+        byte[]? publicKey,
+        SdJwtVerificationKey? verificationKeyHandle,
+        VerificationKeyResolver? keyResolver,
+        SdJwtVerificationKey? fallbackKey,
+        bool useResolver,
+        HashAlgorithm? expectedHashAlgorithm)
+    {
+        if (ExceedsPresentationByteLimit(presentation))
+        {
+            return SingleFailure(ErrorCode.InvalidInput, $"Presentation exceeds maximum allowed size of {Constants.MAX_JWT_SIZE_BYTES} bytes");
+        }
+
+        // Single-pass '~' framing with zero-allocation duplicate detection.
+        var firstTilde = presentation.IndexOf(Constants.COMBINED_FORMAT_SEPARATOR);
+        if (firstTilde < 0)
+        {
+            return SingleFailure(ErrorCode.InvalidInput, "Invalid presentation format: expected at least JWT and empty slots");
+        }
+
+        Span<int> discStarts = stackalloc int[Constants.MAX_DISCLOSURES];
+        Span<int> discLengths = stackalloc int[Constants.MAX_DISCLOSURES];
+        Span<uint> discHashes = stackalloc uint[Constants.MAX_DISCLOSURES];
+        var disclosureCount = 0;
+        var cursor = firstTilde + 1;
+
+        while (true)
+        {
+            var nextOffset = presentation[cursor..].IndexOf(Constants.COMBINED_FORMAT_SEPARATOR);
+            if (nextOffset < 0)
+            {
+                break;
+            }
+
+            if (disclosureCount >= Constants.MAX_DISCLOSURES)
+            {
+                return SingleFailure(ErrorCode.InvalidInput, $"Presentation exceeds maximum of {Constants.MAX_DISCLOSURES} disclosure slots");
+            }
+
+            var slot = presentation.Slice(cursor, nextOffset);
+            if (slot.IsEmpty || slot.IsWhiteSpace())
+            {
+                return SingleFailure(ErrorCode.InvalidInput, "Invalid presentation format: empty Disclosure or whitespace-only component");
+            }
+
+            var slotHash = ComputeSpanFnv1a(slot);
+            for (var prev = 0; prev < disclosureCount; prev++)
+            {
+                if (discLengths[prev] == nextOffset &&
+                    discHashes[prev] == slotHash &&
+                    presentation.Slice(discStarts[prev], discLengths[prev]).SequenceEqual(slot))
+                {
+                    return SingleFailure(ErrorCode.InvalidInput, "The same Disclosure must not appear more than once");
+                }
+            }
+
+            discStarts[disclosureCount] = cursor;
+            discLengths[disclosureCount] = nextOffset;
+            discHashes[disclosureCount] = slotHash;
+            disclosureCount++;
+            cursor += nextOffset + 1;
+        }
+
+        var kbStart = cursor;
+        var kbJwtSpan = presentation[kbStart..];
+        if (!kbJwtSpan.IsEmpty && kbJwtSpan.IsWhiteSpace())
+        {
+            return SingleFailure(ErrorCode.InvalidInput, "Invalid presentation format: empty Disclosure or whitespace-only component");
+        }
+
+        var jwtSpan = presentation[..firstTilde];
+        if (!CompactJwtSplitter.TryFindSeparators(jwtSpan, out var firstDot, out var secondDot))
+        {
+            return SingleFailure(ErrorCode.InvalidInput, "Invalid JWT format");
+        }
+
+        if (!SignatureValidator.HasCanonicalBase64UrlEncoding(jwtSpan.Slice(firstDot + 1, secondDot - firstDot - 1)))
+        {
+            return SingleFailure(ErrorCode.InvalidInput, "JWT payload has invalid base64url encoding");
+        }
+
+        // Parse header once directly from stack/pooled UTF-8 bytes; only extract kid when needed.
+        var needKeyId = useResolver || _revocationStore is not null;
+        Span<char> kidBuffer = stackalloc char[256];
+        var kidLength = 0;
+        JoseHeaderReader.ParsedJoseHeader header;
+        try
+        {
+            const int StackHeaderLimit = 512;
+            Span<byte> headerScratch = stackalloc byte[StackHeaderLimit];
+            bool parsed;
+            if (Base64UrlEncoder.TryDecodeUtf8Bytes(jwtSpan[..firstDot], headerScratch, out var headerLen))
+            {
+                parsed = needKeyId
+                    ? JoseHeaderReader.TryParse(headerScratch[..headerLen], kidBuffer, out kidLength, out header)
+                    : JoseHeaderReader.TryParse(headerScratch[..headerLen], extractKeyId: false, out header);
+            }
+            else
+            {
+                using var headerLease = Base64UrlEncoder.DecodeUtf8Pooled(jwtSpan[..firstDot]);
+                parsed = needKeyId
+                    ? JoseHeaderReader.TryParse(headerLease.Span, kidBuffer, out kidLength, out header)
+                    : JoseHeaderReader.TryParse(headerLease.Span, extractKeyId: false, out header);
+            }
+
+            if (!parsed)
+            {
+                return SingleFailure(ErrorCode.InvalidInput, "Failed to parse JWT header: Invalid JWT header JSON");
+            }
+        }
+        catch (Exception ex)
+        {
+            return SingleFailure(ErrorCode.InvalidInput, $"Failed to parse JWT header: {ex.Message}");
+        }
+
+        if (header.HasInvalidOrUnsupportedParameters)
+        {
+            return SingleFailure(ErrorCode.InvalidInput, "JWT protected header has invalid or unsupported parameters");
+        }
+
+        if (header.IsKeyBindingJwtType)
+        {
+            return SingleFailure(ErrorCode.InvalidInput, "Key binding JWT cannot be verified as an issuer-signed SD-JWT");
+        }
+
+        if (!header.HasAlgorithm || header.Algorithm is null)
+        {
+            return SingleFailure(ErrorCode.InvalidInput, "JWT header missing required 'alg' claim");
+        }
+
+        var alg = header.Algorithm;
+        if (useResolver && alg.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new AlgorithmConfusionException("The 'none' algorithm is not allowed for security reasons");
+        }
+
+        if (useResolver && _signatureValidator.GetType() == typeof(SignatureValidator))
+        {
+            _ = SignatureValidator.ValidateSupportedAlgorithm(header.HasAlgorithm, alg);
+        }
+
+        try
+        {
+            ValidateAlgorithmAgainstKeyType(alg, _options.ExpectedKeyType);
+        }
+        catch (AlgorithmConfusionException)
+        {
+            throw;
+        }
+        catch (SdJwtException ex)
+        {
+            return SingleFailure(ex.ErrorCode, ex.Message);
+        }
+
+        var isBuiltInSignature = _signatureValidator.GetType() == typeof(SignatureValidator);
+        var activeHandle = verificationKeyHandle;
+        ReadOnlySpan<char> kidSpan = header.HasKeyId && !header.KeyIdTooLong ? kidBuffer[..kidLength] : default;
+
+        if (useResolver)
+        {
+            if (header.HasKeyId)
+            {
+                if (header.KeyIdTooLong)
+                {
+                    throw new SdJwtException(
+                        "JWT 'kid' length exceeds maximum allowed length of 256 characters",
+                        ErrorCode.KeyIdTooLong);
+                }
+
+                KeyIdGuard.EnsureValid(kidSpan);
+                if (keyResolver is null)
+                {
+                    throw new SdJwtException(
+                        "JWT contains 'kid' parameter but no key resolver was provided",
+                        ErrorCode.KeyResolverMissing);
+                }
+
+                if (isBuiltInSignature && !SignatureValidator.HasCanonicalBase64UrlEncoding(jwtSpan[(secondDot + 1)..]))
+                {
+                    return SingleFailure(ErrorCode.InvalidInput, "JWT signature has invalid base64url encoding");
+                }
+
+                if (isBuiltInSignature &&
+                    SignatureValidator.HasImpossibleEncodedSignatureLength(alg, jwtSpan.Length - secondDot - 1))
+                {
+                    return SingleFailure(ErrorCode.InvalidInput, "JWT signature has invalid length for its algorithm");
+                }
+
+                SdJwtVerificationKey? resolved;
+                try
+                {
+                    resolved = keyResolver(kidSpan);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception)
+                {
+                    throw new SdJwtException(
+                        "Key resolver failed while resolving a key identifier",
+                        ErrorCode.KeyResolverFailed);
+                }
+
+                activeHandle = resolved ?? throw new SdJwtException(
+                    "Key resolver could not find key for the requested kid",
+                    ErrorCode.KeyIdNotFound);
+            }
+            else
+            {
+                activeHandle = fallbackKey ?? throw new SdJwtException(
+                    "JWT has no 'kid' parameter and no fallback key was provided",
+                    ErrorCode.KeyResolverMissing);
+            }
+        }
+
+        if (activeHandle is not null)
+        {
+            activeHandle.ThrowIfDisposed();
+            if (activeHandle.KeyType != _options.ExpectedKeyType)
+            {
+                return SingleFailure(ErrorCode.AlgorithmConfusion, "Verification key type does not match expected key type policy");
+            }
+        }
+
+        if (isBuiltInSignature &&
+            jwtSpan.Length - secondDot - 1 > 0 &&
+            !SignatureValidator.HasCanonicalBase64UrlEncoding(jwtSpan[(secondDot + 1)..]))
+        {
+            return SingleFailure(ErrorCode.InvalidInput, "JWT signature has invalid base64url encoding");
+        }
+
+        // Step 1: Verify JWT signature directly on ReadOnlySpan<char> (no jwt string allocation).
+        List<ErrorCode>? errors = null;
+        List<string>? errorDetails = null;
+        bool signatureValid = false;
+        try
+        {
+            signatureValid = activeHandle is not null
+                ? SignatureValidator.VerifyPreValidatedJwtSignatureWithHandle(jwtSpan, secondDot, jwtSpan[(secondDot + 1)..], alg, activeHandle)
+                : isBuiltInSignature
+                    ? SignatureValidator.VerifyPreValidatedJwtSignature(jwtSpan, secondDot, jwtSpan[(secondDot + 1)..], alg, publicKey!)
+                    : _signatureValidator.VerifyJwtSignature(jwtSpan.ToString(), publicKey!);
+        }
+        catch (AlgorithmConfusionException) when (!isBuiltInSignature)
+        {
+            AddLazyError(ref errors, ref errorDetails, ErrorCode.AlgorithmConfusion, "Signature validator reported algorithm confusion");
+        }
+        catch (AlgorithmConfusionException)
+        {
+            throw;
+        }
+        catch (AlgorithmNotSupportedException) when (!isBuiltInSignature)
+        {
+            AddLazyError(ref errors, ref errorDetails, ErrorCode.UnsupportedAlgorithm, "Signature validator reported an unsupported algorithm");
+        }
+        catch (AlgorithmNotSupportedException)
+        {
+            throw;
+        }
+        catch (ObjectDisposedException)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            AddLazyError(ref errors, ref errorDetails, ErrorCode.InvalidSignature, "Signature validation failed");
+        }
+
+        if (!signatureValid)
+        {
+            if (errors is null)
+            {
+                return SingleFailure(ErrorCode.InvalidSignature, "JWT signature is invalid");
+            }
+
+            return new VerificationResult(errors, string.Join("; ", errorDetails!));
+        }
+
+        Base64UrlEncoder.PooledUtf8Lease payloadLease = default;
+        JsonDocument? payloadDocument = null;
+        ParsedDisclosureSlot[]? rentedSlots = null;
+        List<RawDigestEntry>? rentedDigestEntries = null;
+
+        try
+        {
+            // Step 2: Parse JWT payload
+            JsonElement payload;
+            try
+            {
+                payloadLease = Base64UrlEncoder.DecodeUtf8Pooled(jwtSpan.Slice(firstDot + 1, secondDot - firstDot - 1));
+                payloadDocument = JsonDocument.Parse(payloadLease.Memory);
+                payload = payloadDocument.RootElement;
+            }
+            catch (Exception ex)
+            {
+                return SingleFailure(ErrorCode.InvalidInput, $"Failed to parse JWT payload: {ex.Message}");
+            }
+
+            if (payload.ValueKind != JsonValueKind.Object)
+            {
+                return SingleFailure(ErrorCode.InvalidInput, "JWT payload must be a JSON object");
+            }
+
+            if (JsonObjectMemberGuard.HasInvalidOrDuplicateNames(payload))
+            {
+                return SingleFailure(ErrorCode.InvalidInput, "JWT payload contains duplicate or invalid claim names");
+            }
+
+            if ((payload.TryGetProperty("sub", out var subject) && !JsonElementValidation.IsValidJsonString(subject)) ||
+                (payload.TryGetProperty("jti", out var jwtId) && !JsonElementValidation.IsValidJsonString(jwtId)))
+            {
+                return SingleFailure(ErrorCode.InvalidInput, "JWT subject (sub) and ID (jti) must be valid strings when present");
+            }
+
+            // Step 3: Validate temporal claims, issuer, and audience
+            try
+            {
+                if (!_claimValidator.ValidateTemporalClaims(payload, _options))
+                {
+                    AddLazyError(ref errors, ref errorDetails, ErrorCode.TokenExpired, "Temporal claims validation failed");
+                }
+
+                if (!_claimValidator.ValidateIssuer(payload, _options.ExpectedIssuer))
+                {
+                    AddLazyError(ref errors, ref errorDetails, ErrorCode.InvalidInput, "Issuer validation failed");
+                }
+
+                if (!_claimValidator.ValidateAudience(payload, _expectedAudiences))
+                {
+                    AddLazyError(ref errors, ref errorDetails, ErrorCode.InvalidInput, "Audience validation failed");
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                return SingleFailure(ErrorCode.InvalidInput, "Claim validation failed");
+            }
+
+            // Step 4: Validate disclosure digests (zero-copy single-decode fast path for built-in validator)
+            HashAlgorithm algorithm;
+            try
+            {
+                algorithm = GetHashAlgorithm(payload, expectedHashAlgorithm);
+            }
+            catch (SdJwtException ex) when (ex.ErrorCode == ErrorCode.AlgorithmConfusion)
+            {
+                return SingleFailure(ErrorCode.HashAlgorithmMismatch, ex.Message);
+            }
+
+            var useZeroCopyDigests = _digestValidator is DigestValidator { IsBuiltInCalculator: true };
+            List<string>? fallbackDisclosures = null;
+
+            if (useZeroCopyDigests)
+            {
+                rentedDigestEntries = [];
+                bool payloadDigestsValid;
+                try
+                {
+                    payloadDigestsValid = CollectAllRawSdDigests(
+                        payload, rentedDigestEntries, algorithm, allowTopLevelSdAlg: true);
+                }
+                catch (ArgumentException)
+                {
+                    payloadDigestsValid = false;
+                }
+
+                if (!payloadDigestsValid || HasDuplicateRawDigests(rentedDigestEntries))
+                {
+                    return SingleFailure(ErrorCode.InvalidInput, "Invalid or repeated SD-JWT disclosure digest reference");
+                }
+
+                if (disclosureCount > 0)
+                {
+                    rentedSlots = ArrayPool<ParsedDisclosureSlot>.Shared.Rent(disclosureCount);
+                    Array.Clear(rentedSlots, 0, disclosureCount);
+                    Span<byte> hashScratch = stackalloc byte[64];
+
+                    for (var i = 0; i < disclosureCount; i++)
+                    {
+                        var slotStart = discStarts[i];
+                        var slotLen = discLengths[i];
+                        var discSpan = presentation.Slice(slotStart, slotLen);
+
+                        int hashLen;
+                        try
+                        {
+                            hashLen = Issuance.DigestCalculator.ComputeHashBytes(discSpan, algorithm, hashScratch);
+                        }
+                        catch (Exception)
+                        {
+                            AddLazyError(ref errors, ref errorDetails, ErrorCode.DigestMismatch, "Disclosure digest validation failed");
+                            continue;
+                        }
+
+                        ref var slot = ref rentedSlots[i];
+                        slot.Start = slotStart;
+                        slot.Length = slotLen;
+                        slot.Digest = RawDigest.FromSpan(hashScratch[..hashLen]);
+
+                        try
+                        {
+                            slot.JsonLease = Base64UrlEncoder.DecodeUtf8Pooled(discSpan);
+                            slot.Document = JsonDocument.Parse(slot.JsonLease.Memory);
+                            var array = slot.Document.RootElement;
+                            if (array.ValueKind == JsonValueKind.Array)
+                            {
+                                var len = array.GetArrayLength();
+                                if (len is 2 or 3)
+                                {
+                                    slot.HasValidStructure = true;
+                                    slot.IsArrayElement = len == 2;
+                                    var value = array[len == 3 ? 2 : 1];
+                                    if (!CollectAllRawSdDigests(value, rentedDigestEntries, algorithm))
+                                    {
+                                        return SingleFailure(ErrorCode.InvalidInput, "Invalid or repeated SD-JWT disclosure digest reference");
+                                    }
+                                }
+                            }
+                        }
+                        catch (ArgumentException)
+                        {
+                            return SingleFailure(ErrorCode.InvalidInput, "Disclosure nested digest depth limit exceeded");
+                        }
+                        catch (Exception ex) when (ex is SdJwtException or JsonException or FormatException)
+                        {
+                            // Keep Document null so tampered disclosures still report DigestMismatch below.
+                            slot.Document?.Dispose();
+                            slot.Document = null;
+                            slot.JsonLease.Dispose();
+                            slot.JsonLease = default;
+                        }
+                    }
+
+                    // Validate uniqueness across all collected signed digests in payload + disclosures.
+                    if (HasDuplicateRawDigests(rentedDigestEntries))
+                    {
+                        return SingleFailure(ErrorCode.InvalidInput, "Invalid or repeated SD-JWT disclosure digest reference");
+                    }
+
+                    // Check arity mismatches and full digest membership using constant-time comparison.
+                    for (var i = 0; i < disclosureCount; i++)
+                    {
+                        ref var slot = ref rentedSlots[i];
+                        var matched = false;
+                        for (var j = 0; j < rentedDigestEntries.Count; j++)
+                        {
+                            var entry = rentedDigestEntries[j];
+                            if (slot.Digest.FixedTimeEquals(in entry.Digest))
+                            {
+                                if (slot.HasValidStructure)
+                                {
+                                    if (!slot.IsArrayElement && entry.IsArray)
+                                    {
+                                        return SingleFailure(ErrorCode.InvalidInput, "Array placeholders require two-element disclosures");
+                                    }
+
+                                    if (slot.IsArrayElement && !entry.IsArray)
+                                    {
+                                        return SingleFailure(ErrorCode.InvalidInput, "Object disclosure digests require three-element disclosures");
+                                    }
+                                }
+
+                                matched = true;
+                                break;
+                            }
+                        }
+
+                        if (!matched)
+                        {
+                            AddLazyError(ref errors, ref errorDetails, ErrorCode.DigestMismatch, "Disclosure digest validation failed");
+                            break;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                // Custom IDigestValidator / custom IDigestCalculator fallback preserving 100% parity.
+                fallbackDisclosures = [with(capacity: disclosureCount)];
+                for (var i = 0; i < disclosureCount; i++)
+                {
+                    fallbackDisclosures.Add(presentation.Slice(discStarts[i], discLengths[i]).ToString());
+                }
+
+                var expectedDigests = new List<Digest>();
+                var objectDigests = new List<Digest>();
+                var arrayDigests = new List<Digest>();
+                var seenDigests = new HashSet<string>(StringComparer.Ordinal);
+                var nonArrayDisclosures = new List<string>();
+                var arrayDisclosures = new List<string>();
+                bool payloadDigestsValid;
+                try
+                {
+                    payloadDigestsValid = CollectAllSdDigests(
+                        payload, expectedDigests, objectDigests, arrayDigests, algorithm, seenDigests, allowTopLevelSdAlg: true);
+                }
+                catch (ArgumentException)
+                {
+                    payloadDigestsValid = false;
+                }
+
+                if (!payloadDigestsValid)
+                {
+                    return SingleFailure(ErrorCode.InvalidInput, "Invalid or repeated SD-JWT disclosure digest reference");
+                }
+
+                foreach (var disclosure in fallbackDisclosures)
+                {
+                    nonArrayDisclosures.Add(disclosure);
+                    try
+                    {
+                        using var disclosureLease = Base64UrlEncoder.DecodeUtf8Pooled(disclosure.AsSpan());
+                        using var document = JsonDocument.Parse(disclosureLease.Memory);
+                        var array = document.RootElement;
+                        if (array.ValueKind == JsonValueKind.Array && array.GetArrayLength() >= 2)
+                        {
+                            var valueIndex = array.GetArrayLength() == 3 ? 2 : 1;
+                            if (array.GetArrayLength() == 2)
+                            {
+                                _ = nonArrayDisclosures.Remove(disclosure);
+                                arrayDisclosures.Add(disclosure);
+                            }
+
+                            if (!CollectAllSdDigests(array[valueIndex], expectedDigests, objectDigests, arrayDigests, algorithm, seenDigests))
+                            {
+                                return SingleFailure(ErrorCode.InvalidInput, "Invalid or repeated SD-JWT disclosure digest reference");
+                            }
+                        }
+                    }
+                    catch (ArgumentException)
+                    {
+                        return SingleFailure(ErrorCode.InvalidInput, "Disclosure nested digest depth limit exceeded");
+                    }
+                    catch (Exception ex) when (ex is SdJwtException or JsonException or FormatException)
+                    {
+                    }
+                }
+
+                try
+                {
+                    var arrayPlaceholderMismatch = _digestValidator is DigestValidator builtInForArray
+                        && _digestValidator.GetType() == typeof(DigestValidator)
+                        ? builtInForArray.ContainsAnyMatchingDigest(nonArrayDisclosures, arrayDigests, algorithm)
+                        : nonArrayDisclosures.Any(d => arrayDigests.Any(dig => _digestValidator.ValidateDigest(d, dig, algorithm)));
+                    if (arrayPlaceholderMismatch)
+                    {
+                        return SingleFailure(ErrorCode.InvalidInput, "Array placeholders require two-element disclosures");
+                    }
+
+                    var objectDigestMismatch = _digestValidator is DigestValidator builtInForObject
+                        && _digestValidator.GetType() == typeof(DigestValidator)
+                        ? builtInForObject.ContainsAnyMatchingDigest(arrayDisclosures, objectDigests, algorithm)
+                        : arrayDisclosures.Any(d => objectDigests.Any(dig => _digestValidator.ValidateDigest(d, dig, algorithm)));
+                    if (objectDigestMismatch)
+                    {
+                        return SingleFailure(ErrorCode.InvalidInput, "Object disclosure digests require three-element disclosures");
+                    }
+
+                    if (fallbackDisclosures.Count > 0 &&
+                        !_digestValidator.ValidateAllDigests(fallbackDisclosures, expectedDigests, algorithm))
+                    {
+                        AddLazyError(ref errors, ref errorDetails, ErrorCode.DigestMismatch, "Disclosure digest validation failed");
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception)
+                {
+                    return SingleFailure(ErrorCode.DigestMismatch, "Disclosure digest validation failed");
+                }
+            }
+
+            // Step 5: Validate key binding if present or required (zero-copy sd_hash + span validator)
+            if (!kbJwtSpan.IsEmpty)
+            {
+                if (!payload.TryGetProperty("cnf", out var cnfElement) ||
+                    cnfElement.ValueKind != JsonValueKind.Object ||
+                    !cnfElement.TryGetProperty("jwk", out var jwkElement))
+                {
+                    return SingleFailure(ErrorCode.InvalidInput, "Key binding JWT present but cnf claim missing from SD-JWT");
+                }
+
+                if (cnfElement.TryGetProperty("jwe", out _) ||
+                    cnfElement.TryGetProperty("jku", out _) ||
+                    cnfElement.TryGetProperty("kid", out _) ||
+                    cnfElement.TryGetProperty("jkt", out _) ||
+                    cnfElement.TryGetProperty("x5t#S256", out _))
+                {
+                    return SingleFailure(ErrorCode.InvalidInput, "cnf must contain only one holder key confirmation method");
+                }
+
+                byte[] holderPublicKey;
+                try
+                {
+                    if (jwkElement.ValueKind != JsonValueKind.Object)
+                    {
+                        return SingleFailure(ErrorCode.InvalidInput, "Invalid cnf claim: jwk must be a JSON object per RFC 7800");
+                    }
+
+                    holderPublicKey = _ecPublicKeyConverter.FromJwk(jwkElement);
+                    Span<byte> holderX = stackalloc byte[32];
+                    Span<byte> holderY = stackalloc byte[32];
+                    CryptoBackend.ExtractEcdsaP256Coordinates(holderPublicKey, holderX, holderY);
+                }
+                catch (FormatException)
+                {
+                    return SingleFailure(ErrorCode.InvalidInput, "Invalid cnf claim: jwk encoding error");
+                }
+                catch (CryptographicException ex) when (CryptoBackend.IsEcCurveMismatch(ex))
+                {
+                    return SingleFailure(ErrorCode.UnsupportedAlgorithm, "Unsupported elliptic curve: ES256 requires the named NIST P-256 curve.");
+                }
+                catch (CryptographicException)
+                {
+                    return SingleFailure(ErrorCode.InvalidInput, "Invalid cnf claim: jwk is not a valid ECDSA public key");
+                }
+                catch (PlatformNotSupportedException)
+                {
+                    return SingleFailure(ErrorCode.UnsupportedAlgorithm, "Invalid cnf claim: holder key curve is unsupported on this platform");
+                }
+                catch (ArgumentException)
+                {
+                    return SingleFailure(ErrorCode.InvalidInput, "Invalid cnf claim JWK");
+                }
+
+                Span<char> sdHashChars = stackalloc char[88];
+                int sdHashLen;
+                try
+                {
+                    var prefixSpan = presentation[..kbStart];
+                    Span<byte> hashBytes = stackalloc byte[64];
+                    int hashLength;
+                    const int StackPrefixLimit = 512;
+                    if (prefixSpan.Length <= StackPrefixLimit)
+                    {
+                        Span<byte> prefixBytes = stackalloc byte[StackPrefixLimit * 3];
+                        var written = System.Text.Encoding.UTF8.GetBytes(prefixSpan, prefixBytes);
+                        hashLength = HashPrefixBytes(prefixBytes[..written], algorithm, hashBytes);
+                    }
+                    else
+                    {
+                        var byteCount = System.Text.Encoding.UTF8.GetByteCount(prefixSpan);
+                        var bytesWritten = 0;
+                        var rented = ArrayPool<byte>.Shared.Rent(byteCount);
+                        try
+                        {
+                            bytesWritten = System.Text.Encoding.UTF8.GetBytes(prefixSpan, rented);
+                            hashLength = HashPrefixBytes(rented.AsSpan(0, bytesWritten), algorithm, hashBytes);
+                        }
+                        finally
+                        {
+                            if (bytesWritten > 0)
+                            {
+                                CryptographicOperations.ZeroMemory(rented.AsSpan(0, bytesWritten));
+                            }
+
+                            ArrayPool<byte>.Shared.Return(rented);
+                        }
+                    }
+
+                    if (!Base64UrlEncoder.TryEncode(hashBytes[..hashLength], sdHashChars, out sdHashLen))
+                    {
+                        return SingleFailure(ErrorCode.InvalidInput, "Failed to compute SD-JWT hash");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    return SingleFailure(ErrorCode.InvalidInput, $"Failed to compute SD-JWT hash: {ex.Message}");
+                }
+
+                bool keyBindingValid;
+                if (_options.ExpectedKeyBindingAudience is not { } kbAudience ||
+                    string.IsNullOrWhiteSpace(kbAudience))
+                {
+                    keyBindingValid = false;
+                }
+                else
+                {
+                    try
+                    {
+                        keyBindingValid = _keyBindingValidator is KeyBindingValidator builtInKbValidator &&
+                            _keyBindingValidator.GetType() == typeof(KeyBindingValidator)
+                            ? builtInKbValidator.ValidateKeyBinding(
+                                kbJwtSpan,
+                                holderPublicKey,
+                                sdHashChars[..sdHashLen],
+                                kbAudience.AsSpan(),
+                                _options.ExpectedNonce.AsSpan(),
+                                _options.ClockSkew)
+                            : _keyBindingValidator.ValidateKeyBinding(
+                                kbJwtSpan.ToString(),
+                                holderPublicKey,
+                                sdHashChars[..sdHashLen].ToString(),
+                                [kbAudience],
+                                _options.ExpectedNonce);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception)
+                    {
+                        keyBindingValid = false;
+                    }
+                }
+
+                if (!keyBindingValid)
+                {
+                    AddLazyError(ref errors, ref errorDetails, ErrorCode.InvalidSignature, "Key binding JWT validation failed");
+                }
+            }
+            else if (_options.RequireKeyBinding)
+            {
+                return SingleFailure(ErrorCode.InvalidInput, "Key binding is required but not present");
+            }
+
+            if (errors is { Count: > 0 })
+            {
+                return new VerificationResult(errors, string.Join("; ", errorDetails!));
+            }
+
+            // Step 5b: Reconstruct disclosed claims (zero-copy for 0 disclosures; single-decode for >0).
+            VerificationResult successResult;
+            if (disclosureCount == 0)
+            {
+                successResult = VerificationResult.CreateVerifiedEmpty();
+            }
+            else if (useZeroCopyDigests && rentedSlots is not null)
+            {
+                var (claims, nestedPaths, arrayPaths) =
+                    ExtractDisclosedClaimsFromParsedSlots(payload, rentedSlots, disclosureCount);
+                successResult = VerificationResult.CreateVerifiedOwned(claims, nestedPaths, arrayPaths);
+            }
+            else
+            {
+                var (claims, nestedPaths, arrayPaths) =
+                    ExtractDisclosedClaimsWithProvenance(jwtSpan.ToString(), fallbackDisclosures!, algorithm);
+                successResult = new VerificationResult(claims, nestedPaths, arrayPaths);
+            }
+
+            // Step 6: Revocation & Replay protection (only when configured)
+            if (_revocationStore is not null)
+            {
+                if (header.HasKeyId && header.KeyIdTooLong)
+                {
+                    throw new SdJwtException(
+                        "JWT 'kid' length exceeds maximum allowed length of 256 characters",
+                        ErrorCode.KeyIdTooLong);
+                }
+
+                errors ??= [with(capacity: 1)];
+                errorDetails ??= [with(capacity: 1)];
+                var headerKeyId = header.HasKeyId ? kidSpan.ToString() : null;
+                CheckRevocationAsync(payload, headerKeyId, errors, errorDetails, CancellationToken.None)
+                    .GetAwaiter().GetResult();
+                if (errors.Count > 0)
+                {
+                    return new VerificationResult(errors, string.Join("; ", errorDetails));
+                }
+            }
+
+            if (_jtiValidator is not null)
+            {
+                try
+                {
+                    var claimsDict = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+                    foreach (var property in payload.EnumerateObject())
+                    {
+                        claimsDict[property.Name] = property.Value;
+                    }
+
+                    _jtiValidator.ValidateAsync(claimsDict, _options.ClockSkew, CancellationToken.None)
+                        .GetAwaiter().GetResult();
+                }
+                catch (ReplayAttackException)
+                {
+                    throw;
+                }
+                catch (SdJwtException)
+                {
+                    throw;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception)
+                {
+                    return SingleFailure(ErrorCode.InvalidInput, "Replay protection validation failed");
+                }
+            }
+
+            return successResult;
+        }
+        finally
+        {
+            if (rentedSlots is not null)
+            {
+                for (var i = 0; i < disclosureCount; i++)
+                {
+                    rentedSlots[i].Document?.Dispose();
+                    rentedSlots[i].JsonLease.Dispose();
+                }
+
+                ArrayPool<ParsedDisclosureSlot>.Shared.Return(rentedSlots, clearArray: true);
+            }
+
+            payloadDocument?.Dispose();
+            payloadLease.Dispose();
+        }
+    }
+
+    private static int HashPrefixBytes(ReadOnlySpan<byte> sdJwtBytes, HashAlgorithm algorithm, Span<byte> hashBytes) =>
+        algorithm switch
+        {
+            HashAlgorithm.Sha256 => SHA256.HashData(sdJwtBytes, hashBytes),
+            HashAlgorithm.Sha384 => SHA384.HashData(sdJwtBytes, hashBytes),
+            HashAlgorithm.Sha512 => SHA512.HashData(sdJwtBytes, hashBytes),
+            _ => throw new SdJwtException("Unsupported SD-JWT hash algorithm", ErrorCode.UnsupportedAlgorithm)
+        };
+
+    private static bool HasDuplicateRawDigests(List<RawDigestEntry> entries)
+    {
+        if (entries.Count < 8)
+        {
+            for (var i = 1; i < entries.Count; i++)
+            {
+                var current = entries[i].Digest;
+                for (var j = 0; j < i; j++)
+                {
+                    var prevDigest = entries[j].Digest;
+                    if (current.FixedTimeEquals(in prevDigest))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+#if NETSTANDARD2_0
+        var seen = new HashSet<RawDigest>();
+#else
+        var seen = new HashSet<RawDigest>(entries.Count);
+#endif
+        for (var i = 0; i < entries.Count; i++)
+        {
+            if (!seen.Add(entries[i].Digest))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool CollectAllRawSdDigests(
+        JsonElement element,
+        List<RawDigestEntry> entries,
+        HashAlgorithm algorithm,
+        int depth = 0,
+        bool allowTopLevelSdAlg = false)
+    {
+        const int MAX_NESTING_DEPTH = 10;
+        if (depth > MAX_NESTING_DEPTH)
+        {
+            throw new ArgumentException($"Maximum nesting depth of {MAX_NESTING_DEPTH} exceeded during digest collection");
+        }
+
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            if ((!allowTopLevelSdAlg || depth > 0) &&
+                JsonObjectMemberGuard.HasInvalidOrDuplicateNames(element))
+            {
+                return false;
+            }
+
+            foreach (var property in element.EnumerateObject())
+            {
+                if (property.NameEquals("_sd"u8))
+                {
+                    if (property.Value.ValueKind != JsonValueKind.Array)
+                    {
+                        return false;
+                    }
+
+                    foreach (var digestValue in property.Value.EnumerateArray())
+                    {
+                        if (!RawDigest.TryDecodeCanonical(digestValue, algorithm, out var rawDigest))
+                        {
+                            return false;
+                        }
+
+                        entries.Add(new RawDigestEntry(rawDigest, isArray: false));
+                    }
+                }
+                else if (property.NameEquals("_sd_alg"u8))
+                {
+                    if (!allowTopLevelSdAlg)
+                    {
+                        return false;
+                    }
+                }
+                else if (property.NameEquals("..."u8))
+                {
+                    return false;
+                }
+                else
+                {
+                    if (!CollectAllRawSdDigests(property.Value, entries, algorithm, depth + 1))
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.Object &&
+                    item.TryGetProperty("..."u8, out var arrayDigest))
+                {
+                    var propCount = 0;
+                    foreach (var _ in item.EnumerateObject())
+                    {
+                        propCount++;
+                        if (propCount > 1)
+                        {
+                            return false;
+                        }
+                    }
+
+                    if (propCount != 1 || !RawDigest.TryDecodeCanonical(arrayDigest, algorithm, out var rawDigest))
+                    {
+                        return false;
+                    }
+
+                    entries.Add(new RawDigestEntry(rawDigest, isArray: true));
+                    continue;
+                }
+
+                if (!CollectAllRawSdDigests(item, entries, algorithm, depth + 1))
+                {
+                    return false;
+                }
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.String)
+        {
+            return JsonElementValidation.IsValidJsonString(element);
+        }
+
+        return true;
+    }
+
+    private static (Dictionary<string, JsonElement> Claims, HashSet<string> StructuralNestedPaths, HashSet<string> StructuralArrayElementPaths)
+        ExtractDisclosedClaimsFromParsedSlots(
+            JsonElement payload,
+            ParsedDisclosureSlot[] slots,
+            int disclosureCount)
+    {
+        var claims = new Dictionary<string, JsonElement>(disclosureCount, StringComparer.Ordinal);
+        HashSet<string>? nestedPaths = null;
+        HashSet<string>? arrayPaths = null;
+        var mapped = new bool[disclosureCount];
+        var pathByIndex = new string[disclosureCount];
+
+        // Validate every disclosure structure upfront (matching DisclosureParser invariants).
+        for (var i = 0; i < disclosureCount; i++)
+        {
+            ref var slot = ref slots[i];
+            if (!slot.HasValidStructure || slot.Document is null)
+            {
+                throw new SdJwtException("Disclosure reconstruction failed", ErrorCode.MalformedDisclosure);
+            }
+
+            var array = slot.Document.RootElement;
+            if (!IsValidDisclosureSalt(array[0]))
+            {
+                throw new SdJwtException("Disclosure reconstruction failed", ErrorCode.MalformedDisclosure);
+            }
+
+            if (array.GetArrayLength() == 3)
+            {
+                _ = TryReadValidDisclosureClaimName(array[1])
+                    ?? throw new SdJwtException("Disclosure reconstruction failed", ErrorCode.MalformedDisclosure);
+
+                if (JsonObjectMemberGuard.HasInvalidOrDuplicateNamesRecursively(array[2]))
+                {
+                    throw new SdJwtException("Disclosure reconstruction failed", ErrorCode.MalformedDisclosure);
+                }
+            }
+            else
+            {
+                if (JsonObjectMemberGuard.HasInvalidOrDuplicateNamesRecursively(array[1]))
+                {
+                    throw new SdJwtException("Disclosure reconstruction failed", ErrorCode.MalformedDisclosure);
+                }
+            }
+        }
+
+        // Map signed object/array placeholders recursively to disclosure indices.
+        MapSlotPathsRecursive(
+            payload,
+            currentPath: string.Empty,
+            depth: 0,
+            slots,
+            disclosureCount,
+            mapped,
+            pathByIndex,
+            ref nestedPaths,
+            ref arrayPaths);
+
+        for (var i = 0; i < disclosureCount; i++)
+        {
+            if (!mapped[i])
+            {
+                throw new SdJwtException("Disclosure reconstruction failed", ErrorCode.MalformedDisclosure);
+            }
+        }
+
+        // Populate disclosed claim values with SD controls stripped in a single pass.
+        for (var i = 0; i < disclosureCount; i++)
+        {
+            var fullPath = pathByIndex[i];
+            var array = slots[i].Document!.RootElement;
+            if (array.GetArrayLength() == 3)
+            {
+                var claimValue = array[2];
+                var isIntermediateObject = claimValue.ValueKind == JsonValueKind.Object &&
+                                           claimValue.TryGetProperty("_sd"u8, out _);
+                if (isIntermediateObject)
+                {
+                    var childPrefix = fullPath + ".";
+                    var hasDisclosedChild = false;
+                    for (var k = 0; k < disclosureCount; k++)
+                    {
+                        if (pathByIndex[k].StartsWith(childPrefix, StringComparison.Ordinal))
+                        {
+                            hasDisclosedChild = true;
+                            break;
+                        }
+                    }
+
+                    if (hasDisclosedChild)
+                    {
+                        foreach (var prop in claimValue.EnumerateObject())
+                        {
+                            if (prop.NameEquals("_sd"u8) || prop.NameEquals("_sd_alg"u8))
+                            {
+                                continue;
+                            }
+
+                            var siblingPath = $"{childPrefix}{prop.Name}";
+                            claims[siblingPath] = StripSdControls(prop.Value);
+                            nestedPaths ??= [with(StringComparer.Ordinal)];
+                            _ = nestedPaths.Add(siblingPath);
+                        }
+                    }
+                    else
+                    {
+                        claims[fullPath] = StripSdControls(claimValue);
+                    }
+                }
+                else
+                {
+                    claims[fullPath] = StripSdControls(claimValue);
+                }
+            }
+            else
+            {
+                claims[fullPath] = StripSdControls(array[1]);
+            }
+        }
+
+        return (
+            claims,
+            nestedPaths ?? VerificationResult.EmptyProvenanceSet,
+            arrayPaths ?? VerificationResult.EmptyProvenanceSet);
+    }
+
+    private static bool IsValidDisclosureSalt(JsonElement saltElement)
+    {
+        if (saltElement.ValueKind != JsonValueKind.String || !JsonElementValidation.IsValidJsonString(saltElement))
+        {
+            return false;
+        }
+
+        var salt = saltElement.GetString();
+        return !string.IsNullOrWhiteSpace(salt);
+    }
+
+    private static string? TryReadValidDisclosureClaimName(JsonElement nameElement)
+    {
+        if (nameElement.ValueKind != JsonValueKind.String || !JsonElementValidation.IsValidJsonString(nameElement))
+        {
+            return null;
+        }
+
+        var name = nameElement.GetString();
+        if (name is null || string.IsNullOrWhiteSpace(name) || name is "_sd" or "_sd_alg" or "...")
+        {
+            return null;
+        }
+
+        return name;
+    }
+
+    private static void MapSlotPathsRecursive(
+        JsonElement obj,
+        string currentPath,
+        int depth,
+        ParsedDisclosureSlot[] slots,
+        int disclosureCount,
+        bool[] mapped,
+        string[] pathByIndex,
+        ref HashSet<string>? nestedPaths,
+        ref HashSet<string>? arrayPaths)
+    {
+        if (depth >= 64)
+        {
+            throw new SdJwtException("Disclosure reconstruction failed", ErrorCode.MalformedDisclosure);
+        }
+
+        if (obj.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        if (obj.TryGetProperty("_sd"u8, out var sdArray) && sdArray.ValueKind == JsonValueKind.Array)
+        {
+            if (depth == 0 && string.Equals(currentPath, "cnf", StringComparison.Ordinal))
+            {
+                throw new SdJwtException("Disclosure reconstruction failed", ErrorCode.MalformedDisclosure);
+            }
+
+            foreach (var digestElem in sdArray.EnumerateArray())
+            {
+                if (!RawDigest.TryDecodeCanonical(digestElem, GetDigestLengthAlg(slots[0].Digest.Length), out var rawDigest))
+                {
+                    continue;
+                }
+
+                var slotIndex = FindMatchingSlot(slots, disclosureCount, in rawDigest);
+                if (slotIndex < 0)
+                {
+                    continue;
+                }
+
+                if (mapped[slotIndex] || slots[slotIndex].IsArrayElement)
+                {
+                    throw new SdJwtException("Disclosure reconstruction failed", ErrorCode.MalformedDisclosure);
+                }
+
+                var array = slots[slotIndex].Document!.RootElement;
+                var claimName = array[1].GetString()!;
+                if (depth == 0 && Constants.IsReservedClaim(claimName))
+                {
+                    throw new SdJwtException("Disclosure reconstruction failed", ErrorCode.MalformedDisclosure);
+                }
+
+                if (obj.TryGetProperty(claimName, out _))
+                {
+                    throw new SdJwtException("Disclosure reconstruction failed", ErrorCode.MalformedDisclosure);
+                }
+
+                var fullPath = string.IsNullOrEmpty(currentPath) ? claimName : $"{currentPath}.{claimName}";
+                mapped[slotIndex] = true;
+                pathByIndex[slotIndex] = fullPath;
+
+                if (depth > 0)
+                {
+                    nestedPaths ??= [with(StringComparer.Ordinal)];
+                    _ = nestedPaths.Add(fullPath);
+                }
+
+                var disclosedValue = array[2];
+                if (disclosedValue.ValueKind == JsonValueKind.Object)
+                {
+                    MapSlotPathsRecursive(disclosedValue, fullPath, depth + 1, slots, disclosureCount, mapped, pathByIndex, ref nestedPaths, ref arrayPaths);
+                }
+                else if (disclosedValue.ValueKind == JsonValueKind.Array)
+                {
+                    MapArraySlotPaths(disclosedValue, fullPath, depth + 1, slots, disclosureCount, mapped, pathByIndex, ref nestedPaths, ref arrayPaths);
+                }
+            }
+        }
+
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (prop.NameEquals("_sd"u8) || prop.NameEquals("_sd_alg"u8))
+            {
+                continue;
+            }
+
+            if (depth == 0 && prop.Name.Length == 0 && HasDirectSdControl(prop.Value))
+            {
+                throw new SdJwtException("Disclosure reconstruction failed", ErrorCode.MalformedDisclosure);
+            }
+
+            var childPath = string.IsNullOrEmpty(currentPath) ? prop.Name : $"{currentPath}.{prop.Name}";
+            if (prop.Value.ValueKind == JsonValueKind.Object)
+            {
+                if (depth == 0 && prop.NameEquals("cnf"u8) && prop.Value.TryGetProperty("_sd"u8, out _))
+                {
+                    throw new SdJwtException("Disclosure reconstruction failed", ErrorCode.MalformedDisclosure);
+                }
+
+                MapSlotPathsRecursive(prop.Value, childPath, depth + 1, slots, disclosureCount, mapped, pathByIndex, ref nestedPaths, ref arrayPaths);
+            }
+            else if (prop.Value.ValueKind == JsonValueKind.Array)
+            {
+                MapArraySlotPaths(prop.Value, childPath, depth + 1, slots, disclosureCount, mapped, pathByIndex, ref nestedPaths, ref arrayPaths);
+            }
+        }
+    }
+
+    private static void MapArraySlotPaths(
+        JsonElement arrayElement,
+        string arrayPath,
+        int depth,
+        ParsedDisclosureSlot[] slots,
+        int disclosureCount,
+        bool[] mapped,
+        string[] pathByIndex,
+        ref HashSet<string>? nestedPaths,
+        ref HashSet<string>? arrayPaths)
+    {
+        if (depth >= 64)
+        {
+            throw new SdJwtException("Disclosure reconstruction failed", ErrorCode.MalformedDisclosure);
+        }
+
+        var index = 0;
+        foreach (var item in arrayElement.EnumerateArray())
+        {
+            var elementPath = $"{arrayPath}[{index}]";
+            if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("..."u8, out var digestElem))
+            {
+                if (RawDigest.TryDecodeCanonical(digestElem, GetDigestLengthAlg(slots[0].Digest.Length), out var rawDigest))
+                {
+                    var slotIndex = FindMatchingSlot(slots, disclosureCount, in rawDigest);
+                    if (slotIndex >= 0)
+                    {
+                        if (mapped[slotIndex] || !slots[slotIndex].IsArrayElement)
+                        {
+                            throw new SdJwtException("Disclosure reconstruction failed", ErrorCode.MalformedDisclosure);
+                        }
+
+                        mapped[slotIndex] = true;
+                        pathByIndex[slotIndex] = elementPath;
+                        arrayPaths ??= [with(StringComparer.Ordinal)];
+                        _ = arrayPaths.Add(elementPath);
+
+                        var elemVal = slots[slotIndex].Document!.RootElement[1];
+                        if (elemVal.ValueKind == JsonValueKind.Object)
+                        {
+                            MapSlotPathsRecursive(elemVal, elementPath, depth + 1, slots, disclosureCount, mapped, pathByIndex, ref nestedPaths, ref arrayPaths);
+                        }
+                        else if (elemVal.ValueKind == JsonValueKind.Array)
+                        {
+                            MapArraySlotPaths(elemVal, elementPath, depth + 1, slots, disclosureCount, mapped, pathByIndex, ref nestedPaths, ref arrayPaths);
+                        }
+                    }
+                }
+            }
+            else if (item.ValueKind == JsonValueKind.Object)
+            {
+                MapSlotPathsRecursive(item, elementPath, depth + 1, slots, disclosureCount, mapped, pathByIndex, ref nestedPaths, ref arrayPaths);
+            }
+            else if (item.ValueKind == JsonValueKind.Array)
+            {
+                MapArraySlotPaths(item, elementPath, depth + 1, slots, disclosureCount, mapped, pathByIndex, ref nestedPaths, ref arrayPaths);
+            }
+
+            index++;
+        }
+    }
+
+    private static bool HasDirectSdControl(JsonElement value)
+    {
+        if (value.ValueKind == JsonValueKind.Object)
+        {
+            return value.TryGetProperty("_sd"u8, out _);
+        }
+
+        if (value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in value.EnumerateArray())
+            {
+                if (IsArrayPlaceholderElement(item))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static HashAlgorithm GetDigestLengthAlg(int byteLength) => byteLength switch
+    {
+        32 => HashAlgorithm.Sha256,
+        48 => HashAlgorithm.Sha384,
+        64 => HashAlgorithm.Sha512,
+        _ => throw new InvalidOperationException("Unexpected digest byte length.")
+    };
+
+    private static int FindMatchingSlot(ParsedDisclosureSlot[] slots, int disclosureCount, in RawDigest digest)
+    {
+        for (var i = 0; i < disclosureCount; i++)
+        {
+            if (slots[i].Digest.FixedTimeEquals(in digest))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
 }

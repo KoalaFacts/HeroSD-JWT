@@ -45,6 +45,7 @@ public class HandleAndSpanBenchmarks
     private SdJwtPresentation _presentationObj = null!;
     private string _hmacPresentation = null!;
     private string _ecdsaPresentation = null!;
+    private string _ecdsaKidPresentation = null!;
     private string _rsaPresentation = null!;
     private string _edPresentation = null!;
     private char[] _formatBuffer = null!;
@@ -82,6 +83,7 @@ public class HandleAndSpanBenchmarks
 
         _hmacPresentation = SdJwtIssuerBuilder.Create().WithClaims(_claims5).MakeSelective(_selective5).SignWith(_hmacSign).Build().ToPresentation(_selective5);
         _ecdsaPresentation = _sdJwt5.ToPresentation(_selective5);
+        _ecdsaKidPresentation = SdJwtIssuerBuilder.Create().WithClaims(_claims5).MakeSelective(_selective5).WithKeyId("ec-bench").SignWith(_ecdsaSign).Build().ToPresentation(_selective5);
         _rsaPresentation = SdJwtIssuerBuilder.Create().WithClaims(_claims5).MakeSelective(_selective5).SignWith(_rsaSign).Build().ToPresentation(_selective5);
         _edPresentation = SdJwtIssuerBuilder.Create().WithClaims(_claims5).MakeSelective(_selective5).SignWith(_edSign).Build().ToPresentation(_selective5);
 
@@ -169,6 +171,15 @@ public class HandleAndSpanBenchmarks
     [Benchmark]
     public VerificationResult VerifyEcdsaHandleSpan() =>
         _asymVerifier.TryVerifyPresentation(_ecdsaPresentation.AsSpan(), _ecdsaVerify);
+
+    [Benchmark]
+    public VerificationResult VerifyEcdsaHandleSpanWithResolver()
+    {
+        return _asymVerifier.TryVerifyPresentation(_ecdsaKidPresentation.AsSpan(), ResolveEcdsa);
+    }
+
+    private SdJwtVerificationKey? ResolveEcdsa(ReadOnlySpan<char> kid) =>
+        kid.SequenceEqual("ec-bench".AsSpan()) ? _ecdsaVerify : null;
 
     [Benchmark]
     public VerificationResult VerifyEd25519HandleSpan() =>

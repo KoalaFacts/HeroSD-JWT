@@ -36,7 +36,11 @@ public sealed class DigestCalculator : IDigestCalculator
     internal static int ComputeHashBytes(string disclosure, HashAlgorithm algorithm, Span<byte> hashDestination)
     {
         ArgumentNullException.ThrowIfNull(disclosure);
+        return ComputeHashBytes(disclosure.AsSpan(), algorithm, hashDestination);
+    }
 
+    internal static int ComputeHashBytes(ReadOnlySpan<char> disclosure, HashAlgorithm algorithm, Span<byte> hashDestination)
+    {
         // Direct callers can supply far more text than a verifier accepts on
         // the wire. Bound UTF-8 size before allocating its proportional buffer.
         // Each UTF-16 code unit needs at most three UTF-8 bytes, so ordinary
@@ -50,7 +54,7 @@ public sealed class DigestCalculator : IDigestCalculator
                 nameof(disclosure));
         }
 
-        if (string.IsNullOrWhiteSpace(disclosure))
+        if (disclosure.IsEmpty || disclosure.IsWhiteSpace())
         {
             throw new ArgumentException("Disclosure cannot be empty or whitespace.", nameof(disclosure));
         }
@@ -62,7 +66,7 @@ public sealed class DigestCalculator : IDigestCalculator
         if (disclosure.Length <= StackDisclosureLimit)
         {
             Span<byte> disclosureScratch = stackalloc byte[StackDisclosureLimit * 3];
-            var written = GetStrictUtf8Bytes(disclosure.AsSpan(), disclosureScratch);
+            var written = GetStrictUtf8Bytes(disclosure, disclosureScratch);
             return HashSpan(disclosureScratch[..written], algorithm, hashDestination);
         }
 
@@ -106,19 +110,7 @@ public sealed class DigestCalculator : IDigestCalculator
         }
     }
 
-    private static int GetStrictUtf8Bytes(string disclosure, byte[] destination)
-    {
-        try
-        {
-            return _strictUtf8.GetBytes(disclosure, 0, disclosure.Length, destination, 0);
-        }
-        catch (EncoderFallbackException ex)
-        {
-            throw new ArgumentException("Disclosure contains invalid UTF-16 text.", nameof(disclosure), ex);
-        }
-    }
-
-    private static int GetStrictUtf8ByteCount(string disclosure)
+    private static int GetStrictUtf8ByteCount(ReadOnlySpan<char> disclosure)
     {
         try
         {

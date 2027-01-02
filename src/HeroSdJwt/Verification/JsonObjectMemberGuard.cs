@@ -1,3 +1,6 @@
+#if NET9_0_OR_GREATER || NETSTANDARD
+using System.Runtime.InteropServices;
+#endif
 using System.Text.Json;
 
 namespace HeroSdJwt.Verification;
@@ -42,17 +45,7 @@ internal static class JsonObjectMemberGuard
         }
         else if (value.ValueKind == JsonValueKind.String)
         {
-            try
-            {
-                // JSON parsing accepts escaped unpaired surrogates but GetString
-                // cannot decode them. Reject these inside signed claim values,
-                // including nested strings that consumers may access later.
-                _ = value.GetString();
-            }
-            catch (InvalidOperationException)
-            {
-                return true;
-            }
+            return !Internal.JsonElementValidation.IsValidJsonString(value);
         }
 
         return false;
@@ -65,6 +58,133 @@ internal static class JsonObjectMemberGuard
             return true;
         }
 
+#if NET9_0_OR_GREATER || NETSTANDARD
+        return HasInvalidOrDuplicateNamesUtf8(JsonMarshal.GetRawUtf8Value(value));
+#else
+        return HasInvalidOrDuplicateNamesManaged(value);
+#endif
+    }
+
+#if NET9_0_OR_GREATER || NETSTANDARD
+    private static bool HasInvalidOrDuplicateNamesUtf8(ReadOnlySpan<byte> objectUtf8)
+    {
+        var reader = new Utf8JsonReader(objectUtf8, isFinalBlock: true, state: default);
+        if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+        {
+            return true;
+        }
+
+        Span<int> nameStarts = stackalloc int[MAX_SMALL_OBJECT_MEMBERS];
+        Span<int> nameLengths = stackalloc int[MAX_SMALL_OBJECT_MEMBERS];
+        var memberCount = 0;
+
+        while (reader.Read())
+        {
+            if (reader.TokenType == JsonTokenType.EndObject)
+            {
+                return false;
+            }
+
+            if (reader.TokenType != JsonTokenType.PropertyName)
+            {
+                return true;
+            }
+
+            if (reader.HasValueSequence || memberCount >= MAX_SMALL_OBJECT_MEMBERS)
+            {
+                return HasInvalidOrDuplicateNamesUtf8Large(objectUtf8);
+            }
+
+            var rawName = reader.ValueSpan;
+            if (rawName.IndexOf((byte)'\\') >= 0)
+            {
+                return HasInvalidOrDuplicateNamesUtf8Large(objectUtf8);
+            }
+
+            var start = (int)reader.TokenStartIndex + 1;
+            var length = rawName.Length;
+            for (var i = 0; i < memberCount; i++)
+            {
+                if (nameLengths[i] == length && objectUtf8.Slice(nameStarts[i], length).SequenceEqual(rawName))
+                {
+                    return true;
+                }
+            }
+
+            nameStarts[memberCount] = start;
+            nameLengths[memberCount] = length;
+            memberCount++;
+
+            if (!reader.Read())
+            {
+                return true;
+            }
+
+            if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray &&
+                !reader.TrySkip())
+            {
+                return true;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool HasInvalidOrDuplicateNamesUtf8Large(ReadOnlySpan<byte> objectUtf8)
+    {
+        try
+        {
+            var reader = new Utf8JsonReader(objectUtf8, isFinalBlock: true, state: default);
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+            {
+                return true;
+            }
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            while (reader.Read())
+            {
+                if (reader.TokenType == JsonTokenType.EndObject)
+                {
+                    return false;
+                }
+
+                if (reader.TokenType != JsonTokenType.PropertyName)
+                {
+                    return true;
+                }
+
+                var name = reader.GetString();
+                if (name is null || !seen.Add(name))
+                {
+                    return true;
+                }
+
+                if (!reader.Read())
+                {
+                    return true;
+                }
+
+                if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray &&
+                    !reader.TrySkip())
+                {
+                    return true;
+                }
+            }
+
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            return true;
+        }
+        catch (JsonException)
+        {
+            return true;
+        }
+    }
+#else
+    private static bool HasInvalidOrDuplicateNamesManaged(JsonElement value)
+    {
         try
         {
             var count = 0;
@@ -112,4 +232,5 @@ internal static class JsonObjectMemberGuard
             return true;
         }
     }
+#endif
 }

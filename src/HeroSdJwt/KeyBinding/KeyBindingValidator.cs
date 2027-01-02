@@ -175,6 +175,41 @@ public sealed class KeyBindingValidator(TimeProvider timeProvider) : IKeyBinding
             expNbfClockSkew: clockSkew);
     }
 
+    internal bool ValidateKeyBinding(
+        ReadOnlySpan<char> keyBindingJwt,
+        byte[] holderPublicKey,
+        ReadOnlySpan<char> expectedSdJwtHash,
+        ReadOnlySpan<char> expectedAudience,
+        ReadOnlySpan<char> expectedNonce,
+        TimeSpan clockSkew)
+    {
+        ArgumentNullException.ThrowIfNull(holderPublicKey);
+
+        if (clockSkew < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(clockSkew), clockSkew, "Clock skew cannot be negative.");
+        }
+
+        if (expectedSdJwtHash.IsEmpty || expectedSdJwtHash.IsWhiteSpace() ||
+            keyBindingJwt.Length > Constants.MAX_JWT_SIZE_BYTES ||
+            expectedAudience.IsEmpty || expectedAudience.IsWhiteSpace() ||
+            expectedNonce.IsEmpty || expectedNonce.IsWhiteSpace())
+        {
+            return false;
+        }
+
+        return ValidateKeyBindingCoreSpan(
+            keyBindingJwt,
+            holderPublicKey,
+            holderVerificationKey: null,
+            expectedSdJwtHash,
+            expectedAudience,
+            expectedAudiences: null,
+            expectedNonce,
+            iatClockSkew: clockSkew,
+            expNbfClockSkew: clockSkew);
+    }
+
     private bool ValidateKeyBindingCoreSpan(
         ReadOnlySpan<char> keyBindingJwt,
         byte[]? holderPublicKey,

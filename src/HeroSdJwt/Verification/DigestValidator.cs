@@ -18,7 +18,7 @@ public sealed class DigestValidator(IDigestCalculator digestCalculator) : IDiges
 {
     private readonly IDigestCalculator _digestCalculator = digestCalculator ?? throw new ArgumentNullException(nameof(digestCalculator));
 
-    private bool IsBuiltInCalculator => _digestCalculator.GetType() == typeof(DigestCalculator);
+    internal bool IsBuiltInCalculator => _digestCalculator.GetType() == typeof(DigestCalculator);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DigestValidator"/> class.
