@@ -1,6 +1,15 @@
 # HeroSD-JWT Architecture & Roadmap
 
-This document tracks the current state of **HeroSD-JWT** across the v3.x series and candidate improvements for future releases.
+This document defines the long-term direction of **HeroSD-JWT** across the v3.x series and beyond.
+
+## North Star
+
+> **Become the de facto .NET production engine for IETF RFC 9901 (SD-JWT) and SD-JWT VC** through three non-negotiable pillars:
+> 1. **Authoritative conformance & cross-ecosystem interop** — official IETF test vectors and wire-level compatibility verified continuously in CI.
+> 2. **True end-to-end zero-allocation performance** — `ReadOnlySpan<char>` / UTF-8 hot paths backed by reproducible BenchmarkDotNet data.
+> 3. **Zero-friction production readiness** — seamless issuance, discovery, status checking, distributed replay/revocation, and observability without bloating the core package.
+
+Every milestone strictly preserves **zero core dependency bloat** (`HeroCrypt` only on `.NET 9–11`), **100% Native AOT** (zero `IL2026`/`IL3050` suppressions), and **security-first fail-closed defaults**.
 
 ## Shipped Milestones
 
@@ -21,10 +30,32 @@ This document tracks the current state of **HeroSD-JWT** across the v3.x series 
 - **JOSE `x5c` X.509 certificate chain validation**: zero-dependency pure ASN.1 DER TLV `subjectPublicKeyInfo` and SAN (`2.5.29.17`) parser, explicit root pinning (`CustomRootTrust` on `net8+`, strict terminal root check on `netstandard2.0/2.1`), CA/KeyUsage/self-signed rejection, RFC 3986 `AbsoluteUri` issuer SAN binding, and `SdJwtVcVerifier.VerifyWithX5cAsync`.
 - **ASP.NET Core authentication integration**: `UseJwksKeyResolver`, `AsyncKeyResolver`, and `VerifiableCredential` (with DI `IStatusListProvider` and `x5c`) wired directly into `SdJwtAuthenticationHandler`.
 - **Zero-dependency BCL observability & Span preflight RSI**: `SdJwtTelemetry` (`Meter` + `ActivitySource` on `net8+`, zero-overhead no-ops on `netstandard2.0/2.1`) and zero-allocation `ReadOnlySpan<char>` presentation framing preflight in `SdJwtVerifier`.
+- **NuGet storefront overhaul**: 30-second quick start, capability matrix, dedicated `HeroSD-JWT.AspNetCore` README, updated metadata/tags, and absolute GitHub URLs.
 
-## Future Candidates (v3.3+)
+## Planned Waves
 
-- **Zero-allocation end-to-end `ReadOnlySpan<char>` verifier core**: eliminate the remaining `presentation.ToString()` bridge after preflight on `SdJwtVerifier` span overloads.
-- **OpenID4VP / OpenID4VCI interoperability helpers**: optional profile presets for common credential presentation policies.
-- **Strongly typed `KeyId` value object** (additive opt-in overload alongside existing `string` APIs).
-- **Optional `HeroCrypt` algorithm expansions** (e.g., additional post-quantum or COSE profiles as finalized by IETF and `HeroCrypt`).
+### Wave 1 — v3.3.0 (Conformance, True Zero-Allocation & VC Discovery)
+Strict SemVer minor release: **zero breaking changes** and **zero new NuGet dependencies**.
+
+- **Milestone 1 — Official IETF Conformance & Cross-Ecosystem Interop Suite**:
+  - Normative RFC 9901 §4.2.1 / §4.2.2 / §4.3 / §6 / §7 / §8 test vectors (exact wire disclosures, whitespace-verbatim hashing, nested/recursive `_sd`, decoy digests, `sd_hash` binding, rejection cases, and Flattened/General JSON interop).
+  - Normative Token Status List (`draft-ietf-oauth-status-list` / RFC 10100) §4.1 bitstring vectors (`bits=1` `eNrbuRgAAhcBXQ`, `bits=2` `eNo76fITAAPfAgc`, `bits=4/8` LSB-first), `dc+sd-jwt` vs legacy `vc+sd-jwt`, `vct#integrity` SRI, and external RFC 7517 JWKS verification.
+- **Milestone 2 — End-to-End Zero-Allocation `ReadOnlySpan<char>` Verifier Core**:
+  - Eliminate the remaining `presentation.ToString()` bridge and intermediate `string[]` component allocations after preflight on `SdJwtVerifier` span overloads.
+  - Publish reproducible BenchmarkDotNet latency and allocation figures in `README.md`.
+- **Milestone 3 — SD-JWT VC Issuer Metadata Discovery (`draft-ietf-oauth-sd-jwt-vc` §5)**:
+  - Core `JwtVcIssuerMetadataParser`, `JwtVcIssuerMetadataUriBuilder` (`/.well-known/jwt-vc-issuer`), and `SdJwtVcIntegrity.VerifyIntegrity` byte-hash verification.
+  - SSRF-hardened ASP.NET Core `HttpJwtVcIssuerMetadataProvider` reusing `JwksUriGuard`.
+- **Milestone 4 — v3.3.0 Release Readiness**:
+  - Documentation updates, CI verification, tag release, and isolated-cache live NuGet.org Native AOT smoke tests.
+
+### Wave 2 — v3.4.0 (Production Last-Mile Ecosystem — Opt-In Packages)
+Delivered as separate opt-in packages to keep `HeroSD-JWT` and `HeroSD-JWT.AspNetCore` lean.
+
+- **Official Atomic Redis Adapter** (e.g., `HeroSD-JWT.Caching.StackExchangeRedis`): AOT-compatible implementation of `IAtomicDistributedCache` and `IAtomicRevocationCache` with atomic `SET NX PX` and monotonic TTL extension scripts.
+- **OpenID4VP 1.0 / DCQL Selective-Disclosure Matcher**: query-driven minimal disclosure selection for holders and policy verification helpers for verifiers.
+
+### Wave 3 — Long-Term Evolution
+- **Final RFC alignment**: track `sd-jwt-vc` and `status-list` completion as IETF RFCs with additive, non-breaking updates.
+- **Post-quantum JOSE/COSE alignment**: evolve `ML-DSA` and future algorithm profiles alongside IETF standards and `HeroCrypt`.
+- **Continuous security assurance**: retain red-team security audits and CsCheck chaos fuzzing as release gates on every minor version.
