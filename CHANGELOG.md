@@ -2,6 +2,34 @@
 
 ## [Unreleased]
 
+## [3.2.0] - 2027-01-02
+
+Strict SemVer minor release: **zero breaking changes** and **zero new NuGet dependencies** across both `HeroSD-JWT` (`netstandard2.0;netstandard2.1;net8.0;net9.0;net10.0;net11.0`) and `HeroSD-JWT.AspNetCore` (`net8.0;net9.0;net10.0;net11.0`), remaining 100% Native AOT compatible.
+
+- [JSON Serialization, x5c, ASP.NET Core VC, and Observability guide](docs/users/json-serialization-x5c-observability.md).
+
+### Added
+
+- **RFC 9901 §8 SD-JWT JSON Serialization** (`HeroSdJwt.Serialization`):
+  - Added `SdJwtJsonSerializer`, `SdJwtJsonDocument`, `SdJwtJsonSignature`, `SdJwtJsonFormat`, and `SdJwtJsonSerializationOptions` supporting Flattened (§8.2) and General multi-signature (§8.1) serialization, parsing, `CreateGeneral` / `AddSignature` (via internal `JwtSigner.SignExistingPayload`), `ToPresentation` / `ToCompactPresentation`, and single-key, multi-key, and `VerificationKeyResolver` verification.
+- **JOSE `x5c` X.509 Certificate Chains** (`HeroSdJwt.VerifiableCredentials`):
+  - Added `SdJwtIssuerBuilder.WithX509CertificateChain` overloads (`X509Certificate2` and DER `byte[]`), `JoseHeaderReader` `x5c` extraction, zero-dependency ASN.1 DER SPKI/SAN parser (`X509DerHelper`), `X5cCertificateValidator`, `X5cValidationOptions`, `X5cValidationResult`, and `SdJwtVcVerifier.VerifyWithX5cAsync` / `TryVerifyWithX5cAsync`.
+- **ASP.NET Core JWKS, `AsyncKeyResolver` & SD-JWT VC Authentication** (`HeroSdJwt.AspNetCore.Authentication`):
+  - Extended `SdJwtAuthenticationOptions` with `UseJwksKeyResolver`, `AsyncKeyResolver`, and `VerifiableCredential`, integrating DI-registered `IJwksKeyResolver`, `IStatusListProvider`, and `x5c` chain validation inside `SdJwtAuthenticationHandler` without changing its constructor signature.
+- **Zero-Dependency BCL Observability** (`HeroSdJwt.Diagnostics`):
+  - Added `SdJwtTelemetry` exposing `METER_NAME = "HeroSdJwt"`, `ACTIVITY_SOURCE_NAME = "HeroSdJwt"`, inbox `Meter` and `ActivitySource` on `.NET 8+` with 6 instruments (`herosdjwt.verification.total`, `herosdjwt.verification.duration`, `herosdjwt.jwks.cache`, `herosdjwt.statuslist.cache`, `herosdjwt.statuslist.checks`, `herosdjwt.x5c.validations`), and zero-overhead no-op stubs on `.NET Standard 2.0/2.1`.
+  - Refreshed `docs/contributors/roadmap.md` to reflect shipped v3.0–v3.2 milestones and future direction.
+
+### Security
+
+- **JSON Serialization fail-closed validation**: rejects mixed Flattened/General structures, misplaced top-level `disclosures` or `kb_jwt`, recursive duplicate/invalid JSON member names, duplicate `header.disclosures` across signature entries, and unverified signatures in multi-signature General documents.
+- **`x5c` chain hardening**: defaults to explicit root pinning (`X509ChainTrustMode.CustomRootTrust` on `.NET 8+`, `ExtraStore` + `CryptographicOperations.FixedTimeEquals` terminal root check on `netstandard2.0/2.1`), rejects CA leaf certificates (`BasicConstraints CA=true`), missing `DigitalSignature` KeyUsage, self-signed leaf certificates, wildcard DNS SANs by default, oversized chains/certificates, and enforces issuer URI/DNS SAN binding with RFC 3986 `AbsoluteUri` trailing-slash normalization.
+- **ASP.NET Core VC & `kid` hardening**: locks `SdJwtVcVerificationOptions.CoreOptions` to scheme `VerificationOptions` in VC mode and pre-validates `kid` via `JoseHeaderReader` + `KeyIdGuard.EnsureValid` before invoking resolvers.
+
+### Performance
+
+- Added zero-allocation `TryPreflightPresentationSpan` across all 4 `ReadOnlySpan<char>` verification overloads on `SdJwtVerifier` (rejecting oversized payloads, invalid `~` framing, malformed compact JWTs, non-canonical Base64Url payloads, and excessive disclosure slots before allocating a `string`) and pre-sized the parsed disclosures list.
+
 ## [3.1.0] - 2027-01-02
 
 Strict SemVer minor release: **zero breaking changes** and **zero new NuGet dependencies** across both `HeroSD-JWT` (`netstandard2.0;netstandard2.1;net8.0;net9.0;net10.0;net11.0`) and `HeroSD-JWT.AspNetCore` (`net8.0;net9.0;net10.0;net11.0`), remaining 100% Native AOT compatible.

@@ -51,6 +51,10 @@ SD-JWT enables privacy-preserving credential sharing by allowing holders to sele
 - Powered by [HeroCrypt](https://www.nuget.org/packages/HeroCrypt/) (Apache-2.0) across all 6 core target frameworks; `net9.0`–`net11.0` add no other dependencies, `net8.0` adds `Microsoft.Bcl.Memory`, and `netstandard2.0`/`netstandard2.1` add official Microsoft BCL polyfills (see [Requirements](#requirements))
 - **SD-JWT VC & Token Status List** - Additive support for `draft-ietf-oauth-sd-jwt-vc` (`dc+sd-jwt`, `vct`, `vct#integrity`) and `draft-ietf-oauth-status-list` (`statuslist+jwt`, 1/2/4/8-bit ZLib bitstrings) with SSRF-hardened `HttpStatusListProvider`
 - **RFC 7517 JWKS Parser & Auto-Rotating Resolver** - Zero-dependency `JwksParser` (EC P-256/384/521, RSA, Ed25519) and ASP.NET Core `AddSdJwtJwksKeyResolver(...)` with single-flight refresh and DNS-rebinding guards
+- **RFC 9901 §8 JSON Serialization** - Flattened and General multi-signature serialize, parse, and fail-closed verification via `SdJwtJsonSerializer`
+- **JOSE `x5c` X.509 Certificate Chains** - Explicit root-pinned chain validation, key-usage/basic-constraint checks, and issuer SAN binding in `X5cCertificateValidator` and `SdJwtVcVerifier.VerifyWithX5cAsync`
+- **ASP.NET Core Native JWKS & VC Auth** - `UseJwksKeyResolver`, `AsyncKeyResolver`, and `VerifiableCredential` (DI `IStatusListProvider` and `x5c`) on `SdJwtAuthenticationOptions`
+- **Zero-Dependency BCL Observability** - `HeroSdJwt.Diagnostics.SdJwtTelemetry` exposing inbox `Meter` and `ActivitySource` on `.NET 8+` (OpenTelemetry compatible; no-op on `.NET Standard 2.0/2.1`)
 - **Reusable zero-allocation key handles & Span APIs** - `SdJwtSigningKey`, `SdJwtVerificationKey`, Span-based `VerificationKeyResolver`, `SdJwtVerifier` `ReadOnlySpan<char>` overloads, `SdJwtPresenter.TryFormatPresentation`, `Base64UrlEncoder.TryEncode`/`TryDecodeBytes`, `Utf8JsonReader` JOSE/KB-JWT parsing, and `ValueTask<VerificationResult>` async APIs
 - **100% Native AOT compatible** - `<IsAotCompatible>true</IsAotCompatible>` on both `HeroSD-JWT` and `HeroSD-JWT.AspNetCore` with zero `IL2026`/`IL3050` suppressions
 - Constant-time comparison for security-critical operations
@@ -627,6 +631,7 @@ Comprehensive documentation is available in the [docs/](docs/) directory:
 
 - **[Getting Started Guide](docs/users/getting-started.md)** - Installation and first steps
 - **[SD-JWT VC, Token Status List & JWKS](docs/users/sd-jwt-vc-and-jwks.md)** - Issuing/verifying `dc+sd-jwt` credentials, `statuslist+jwt` revocation checks, and auto-rotating JWKS
+- **[JSON Serialization, x5c, ASP.NET Core VC & Observability](docs/users/json-serialization-x5c-observability.md)** - RFC 9901 §8 Flattened/General JSON, X.509 `x5c` chains, ASP.NET Core VC auth, and OpenTelemetry-compatible `Meter`/`ActivitySource`
 - **[Examples](docs/users/examples.md)** - Detailed code examples for various scenarios
 - **[Security Best Practices](docs/users/security.md)** - Important security considerations
 - **[API Reference](docs/users/api-reference.md)** - Complete API documentation
